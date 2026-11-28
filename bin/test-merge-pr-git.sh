@@ -336,6 +336,134 @@ echo d >d; q add d; q commit -qm d; q push -q origin main 2>/dev/null
 bash "$DIR/merge-pr.sh" prep 7 >/dev/null 2>&1; rc=$?
 eq "conflict aborts the merge" "$rc:$(git -C "$R/wt" rev-parse -q --verify MERGE_HEAD >/dev/null && echo mid || echo clean)" "64:clean"
 
+# #15: a conflict limited to WF_REGEN_GLOBS is resolved by the base's version plus wf_regen; anything else aborts as M1.
+# Start from the M1 state resolved: the PR head contains main, so each case below makes exactly one new conflict.
+(cd "$R/wt" && q merge -q -X theirs --no-edit origin/main >/dev/null 2>&1 && q push -q 2>/dev/null)
+CFG="$R/main/.claude/issue-workflow.sh"; cp "$CFG" "$T/cfg.orig"
+regen_cfg() { cp "$T/cfg.orig" "$CFG"; cat >>"$CFG" <<'CFGEOF'
+WF_REGEN_GLOBS=('snap/**')
+wf_regen() { echo "$*" >>"$T/regen.log"; [ ! -f "$T/regenfail" ] || return 1; [ ! -f "$T/regenout" ] || echo x >>a
+  [ ! -f "$T/regennew" ] || echo n >snap/new.png; [ ! -f "$T/regenstray" ] || echo s >stray.txt
+  [ -f "$T/regennoop" ] || for f; do echo "regen $(cat "$f")" >"$f"; done
+  [ ! -f "$T/regencommit" ] || { echo y >>a; git commit -qam self; }; }
+wf_install() { echo install >>"$T/regen.log"; [ ! -f "$T/lockrw" ] || echo rw >>package-lock.json; }
+CFGEOF
+}
+k=0
+conflict() { # conflict <path>...: main and the PR head both change each path differently
+  k=$((k + 1)); local p
+  for p; do mkdir -p "$R/main/$(dirname "$p")"; echo "main-$k" >"$R/main/$p"; done
+  q -C "$R/main" add -A -- "$@"; q -C "$R/main" commit -qm "main $k"; q -C "$R/main" push -q origin main 2>/dev/null
+  for p; do mkdir -p "$R/wt/$(dirname "$p")"; echo "wt-$k" >"$R/wt/$p"; done
+  (cd "$R/wt" && q add -A -- "$@" && q commit -qm "wt $k" && q push -q 2>/dev/null)
+  git -C "$R/main" fetch -q origin; pushed_before=$(git -C "$R/main" rev-parse origin/feat/7-x); head_before=$(git -C "$R/wt" rev-parse HEAD)
+}
+rp() { rm -f "$T/regen.log"; out=$(cd "$R/main" && bash "$DIR/merge-pr.sh" prep 7 2>&1); rc=$?; git -C "$R/main" fetch -q origin; }
+clean_state() { git -C "$R/wt" rev-parse -q --verify MERGE_HEAD >/dev/null && echo mid || echo clean; }
+pushed() { [ "$(git -C "$R/main" rev-parse origin/feat/7-x)" = "$pushed_before" ] && echo no || echo yes; }
+unpushed_reset() { # resolve to main's side by hand (also a modify/delete) and push, so the next case starts up to date
+  (cd "$R/wt" && { q merge -q -X theirs --no-edit origin/main >/dev/null 2>&1 || { git checkout -q origin/main -- . && q commit -qm resolve; }; } && q push -q 2>/dev/null); }
+
+# default config (no WF_REGEN_GLOBS, no wf_regen): a PNG-only conflict aborts as today
+conflict snap/a.png; rp
+eq "regen off: conflict aborts as today" "$rc:$(clean_state):$(printf '%s' "$out" | grep -c 'merge conflict with origin/main'):$(pushed)" "64:clean:1:no"
+unpushed_reset
+
+regen_cfg
+conflict snap/a.png snap/b.png; rp
+eq "regen: prep goes on and is ready" "$rc:$(printf '%s' "$out" | grep -c '^ready:')" "0:1"
+eq "regen: names the regenerated files" "$(printf '%s' "$out" | grep -c '^regenerated after a conflict limited to WF_REGEN_GLOBS: snap/a.png snap/b.png$')" 1
+eq "regen: wf_regen got the conflicted paths" "$(cat "$T/regen.log")" "snap/a.png snap/b.png"
+eq "regen: wf_regen started from the base's version" "$(git -C "$R/wt" show HEAD:snap/a.png)" "regen main-$k"
+eq "regen: a merge commit then one regenerate commit" "$(git -C "$R/wt" log -1 --format=%p HEAD~1 | wc -w | tr -d ' '):$(git -C "$R/wt" log -1 --format=%s)" "2:chore: regenerate snap/a.png snap/b.png after merging origin/main (merge-pr.sh prep)"
+eq "regen: verified and pushed" "$(printf '%s' "$out" | grep -c verify-ok):$(git -C "$R/main" rev-parse origin/feat/7-x)" "1:$(git -C "$R/wt" rev-parse HEAD)"
+rp; eq "regen: a rerun is up to date, no second regen" "$rc:$([ -f "$T/regen.log" ] && echo ran || echo none)" "0:none"
+
+# a conflict outside the globs too: abort as today, wf_regen never runs
+conflict snap/a.png d; rp
+eq "regen: a conflict outside the globs aborts" "$rc:$(clean_state):$([ -f "$T/regen.log" ] && echo ran || echo none):$(pushed)" "64:clean:none:no"
+unpushed_reset
+
+# wf_regen fails: merge undone, nothing pushed
+conflict snap/a.png; touch "$T/regenfail" "$T/regennew"; rp; rm -f "$T/regenfail" "$T/regennew"
+eq "regen fails: dies naming the hook, head reset, nothing pushed" "$rc:$(printf '%s' "$out" | grep -c 'wf_regen failed'):$(git -C "$R/wt" rev-parse HEAD):$(pushed)" "64:1:$head_before:no"
+eq "regen fails: tree clean, no stray new baseline" "$(git -C "$R/wt" status --porcelain)" ""
+unpushed_reset
+
+# wf_regen touches a tracked file outside the globs: reset, named
+conflict snap/a.png; touch "$T/regenout"; rp; rm -f "$T/regenout"
+eq "regen writes outside the globs: dies naming the file, head reset" "$rc:$(printf '%s' "$out" | grep -c 'outside WF_REGEN_GLOBS: a'):$(git -C "$R/wt" rev-parse HEAD):$(pushed)" "64:1:$head_before:no"
+eq "regen writes outside the globs: tree clean" "$(git -C "$R/wt" status --porcelain --untracked-files=no)" ""
+unpushed_reset
+
+# a new baseline inside the globs is committed, an untracked file outside them is left alone
+conflict snap/a.png; touch "$T/regennew" "$T/regenstray"; rp; rm -f "$T/regennew" "$T/regenstray"
+eq "regen: new baseline committed, stray file left untracked" "$rc:$(git -C "$R/wt" ls-files snap/new.png):$(git -C "$R/wt" status --porcelain)" "0:snap/new.png:?? stray.txt"
+rm -f "$R/wt/stray.txt"
+
+# wf_regen changes nothing: the merge commit alone
+conflict snap/a.png; touch "$T/regennoop"; rp; rm -f "$T/regennoop"
+eq "regen no-op: only the merge commit" "$rc:$(git -C "$R/wt" log -1 --format=%p HEAD | wc -w | tr -d ' '):$(git -C "$R/wt" show HEAD:snap/a.png)" "0:2:main-$k"
+
+# modify/delete on a glob path (no base version): abort as today
+k=$((k + 1)); echo "main-$k" >"$R/main/snap/a.png"; q -C "$R/main" commit -qam "main $k"; q -C "$R/main" push -q origin main 2>/dev/null
+(cd "$R/wt" && q rm -q snap/a.png && q commit -qm "wt $k" && q push -q 2>/dev/null)
+git -C "$R/main" fetch -q origin; pushed_before=$(git -C "$R/main" rev-parse origin/feat/7-x); rp
+eq "regen: a delete on one side aborts as today" "$rc:$(clean_state):$([ -f "$T/regen.log" ] && echo ran || echo none):$(pushed)" "64:clean:none:no"
+unpushed_reset
+
+# tracked local changes in the worktree: #86's dirty-worktree refusal stops prep before the merge (local change kept);
+# a WF_DIRTY_OK_GLOBS file passes that refusal, and regen then stays out (its reset must never drop it) and says why
+conflict snap/a.png; echo local >>"$R/wt/b"; rp
+eq "regen: a dirty worktree is refused before the merge, local change kept" "$rc:$([ -f "$T/regen.log" ] && echo ran || echo none):$(git -C "$R/wt" diff --name-only):$(clean_state):$(printf '%s' "$out" | grep -c 'has uncommitted changes: b')" "1:none:b:clean:1"
+git -C "$R/wt" checkout -q -- b
+echo "WF_DIRTY_OK_GLOBS=(b)" >>"$CFG"; echo local >>"$R/wt/b"; rp
+eq "regen: an allowed dirty file aborts as today, local change kept" "$rc:$([ -f "$T/regen.log" ] && echo ran || echo none):$(git -C "$R/wt" diff --name-only)" "64:none:b"
+eq "regen: the allowed dirty file is named as the reason" "$(printf '%s' "$out" | grep -c 'regen skipped: tracked local changes')" 1
+git -C "$R/wt" checkout -q -- b; unpushed_reset
+conflict snap/a.png d; echo local >>"$R/wt/b"; rp
+eq "regen: no skip note when the conflict is outside the globs anyway" "$rc:$(printf '%s' "$out" | grep -c 'regen skipped')" "64:0"
+git -C "$R/wt" checkout -q -- b; unpushed_reset; regen_cfg
+
+# an untracked file inside the globs from before prep (a local --update-snapshots run): never deleted, never committed.
+# A stray one is refused before the merge (#86); one an earlier prep verify left (prep-output) passes that, and regen stays out.
+conflict snap/a.png; echo mine >"$R/wt/snap/local.png"; rp
+eq "regen: an untracked glob file before prep is refused, file kept" "$rc:$([ -f "$T/regen.log" ] && echo ran || echo none):$(cat "$R/wt/snap/local.png"):$(clean_state)" "1:none:mine:clean"
+pout="$(cd "$R/wt" && git rev-parse --absolute-git-dir)/prep-output"; cp "$pout" "$T/pout.bak" 2>/dev/null || : >"$T/pout.bak"
+echo snap/local.png >>"$pout"; rp
+eq "regen: an earlier verify's untracked glob file aborts as today, file kept" "$rc:$([ -f "$T/regen.log" ] && echo ran || echo none):$(cat "$R/wt/snap/local.png"):$(printf '%s' "$out" | grep -c 'regen skipped: untracked files inside WF_REGEN_GLOBS: snap/local.png')" "64:none:mine:1"
+cp "$T/pout.bak" "$pout"; rm -f "$R/wt/snap/local.png"; unpushed_reset
+conflict snap/a.png; echo mine >"$R/wt/snap/ü local.png"; rp
+eq "regen: a non-ASCII untracked glob file is seen too" "$rc:$([ -f "$T/regen.log" ] && echo ran || echo none):$(cat "$R/wt/snap/ü local.png")" "1:none:mine"
+rm -f "$R/wt/snap/ü local.png"; unpushed_reset
+
+# wf_regen commits by itself: undone, nothing pushed
+conflict snap/a.png; touch "$T/regencommit"; rp; rm -f "$T/regencommit"
+eq "regen commits by itself: dies, head reset, nothing pushed" "$rc:$(printf '%s' "$out" | grep -c 'wf_regen moved HEAD'):$(git -C "$R/wt" rev-parse HEAD):$(pushed)" "64:1:$head_before:no"
+unpushed_reset
+
+# the base brings a package.json change: wf_install runs before wf_regen, once; a lockfile it rewrites is not wf_regen's
+# change and is not committed (as after prep's own install)
+basedep() { k=$((k + 1)); echo "main-$k" >"$R/main/snap/a.png"; echo "{\"v\":$k}" >"$R/main/package.json"; echo "lock $k" >"$R/main/package-lock.json"
+  q -C "$R/main" add -A; q -C "$R/main" commit -qm "main $k"; q -C "$R/main" push -q origin main 2>/dev/null
+  echo "wt-$k" >"$R/wt/snap/a.png"; (cd "$R/wt" && q commit -qam "wt $k" && q push -q 2>/dev/null)
+  git -C "$R/main" fetch -q origin; pushed_before=$(git -C "$R/main" rev-parse origin/feat/7-x); head_before=$(git -C "$R/wt" rev-parse HEAD); }
+# #79's case above committed a lockfile on the PR branch only: drop it, so the base's new one merges cleanly
+(cd "$R/wt" && q rm -q --ignore-unmatch package-lock.json && q commit -qm "drop lock" && q push -q 2>/dev/null)
+basedep; touch "$T/lockrw"; rp; rm -f "$T/lockrw"
+eq "regen: wf_install before wf_regen, once" "$rc:$(tr '\n' ' ' <"$T/regen.log")" "0:install snap/a.png "
+eq "regen: the install's lockfile rewrite stays uncommitted" "$(git -C "$R/wt" show HEAD:package-lock.json):$(git -C "$R/wt" diff --name-only)" "lock $k:package-lock.json"
+git -C "$R/wt" checkout -q -- package-lock.json
+# that install's rewrite outside WF_DIRTY_OK_GLOBS: NOT READY as after prep's own install (#86), nothing pushed
+echo "WF_DIRTY_OK_GLOBS=()" >>"$CFG"; basedep; touch "$T/lockrw"; rp; rm -f "$T/lockrw"
+eq "regen: the install's rewrite outside WF_DIRTY_OK_GLOBS is NOT READY" "$rc:$(printf '%s' "$out" | grep -c 'wf_install changed tracked files in .*: package-lock.json'):$(pushed)" "1:1:no"
+git -C "$R/wt" checkout -q -- package-lock.json; git -C "$R/wt" reset -q --hard "$head_before"; regen_cfg
+# wf_regen fails after that install: undone, and the dependencies are installed again for the pre-merge tree
+basedep; touch "$T/regenfail"; rp; rm -f "$T/regenfail"
+eq "regen fails after an install: reinstalled for the reset tree" "$rc:$(tr '\n' ' ' <"$T/regen.log"):$(git -C "$R/wt" rev-parse HEAD)" "64:install snap/a.png install :$head_before"
+unpushed_reset
+cp "$T/cfg.orig" "$CFG"
+
 # I4: after, invoked from the PR worktree, acts on the main checkout.
 git -C "$R/wt" rev-parse HEAD >"$OIDFILE" # the PR head GitHub merged
 out=$(cd "$R/wt" && bash "$DIR/merge-pr.sh" after 7 "done" 2>&1)

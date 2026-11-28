@@ -20,7 +20,9 @@ Every change that makes the bump major has an entry under `### Breaking` that sa
 ## While working
 
 Each PR that changes what a user sees adds a line to `## [Unreleased]` in `CHANGELOG.md`, in the section it belongs
-to (`Breaking`, `Added`, `Changed`, `Fixed`, `Removed`). Internal refactors and test changes do not.
+to (`Breaking`, `Added`, `Changed`, `Fixed`, `Removed`). Internal refactors and test changes do not. Parallel PRs
+that each add a line merge without a conflict: `.gitattributes` gives `CHANGELOG.md` git's `union` driver, which keeps
+the added lines of both sides (it can leave a subsection heading twice; step 4 of the release cleans that up).
 
 ## Supported tool versions
 
@@ -52,7 +54,8 @@ Run from a clean checkout of `main`. `X.Y.Z` is the new version, without the `v`
 3. Pick the version from the Unreleased section with the table above (any `Breaking` entry: major). The first
    release is `1.0.0`.
 4. Edit `CHANGELOG.md`: rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` (today) and put a new, empty
-   `## [Unreleased]` above it. Keep `### Breaking` first in the section. Remove empty subsections.
+   `## [Unreleased]` above it. Keep `### Breaking` first in the section. Remove empty subsections, merge a subsection
+   heading that appears twice (left by the `union` merge) and drop a line that appears twice.
 5. Commit and push: `git commit -am "chore(release): vX.Y.Z"` and `git push origin main` (a docs-only commit goes
    straight to `main`), then wait for its `test` run to turn green.
 6. Tag that commit and push the tag: `git tag -a vX.Y.Z -m "vX.Y.Z"` and `git push origin vX.Y.Z`.
