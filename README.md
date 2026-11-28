@@ -44,7 +44,7 @@ A question only you can answer **parks** the issue as a comment. Answer there an
 | When the session ends | the run stops; run `/aw-coordinate <issues>` again to go on | Orca wakes the coordinator; many issues run as waves |
 | Decisions | the issue parks; `~/.claude/agent-workflow/bin/decide.sh status` lists what waits; rerun the skill after answering | the coordinator sends one digest and restarts the worker after your answer |
 | Settings | all in [Settings](#settings) | all |
-| Profile sections | all but "Orchestration" | all |
+| Profile sections | all | all |
 
 Without `orca` on PATH, `/aw-coordinate 12 15 #18` runs in subagent mode: it screens and batches the issues, runs each stage as a subagent (up to `WF_MAX_WORKERS` at once, `1` for one after the other), parks on decision requests, routes the review through `/code-review` and merges. The word `subagents` in the input picks that mode with Orca too. Both modes follow [reference/coordination.md](reference/coordination.md).
 
