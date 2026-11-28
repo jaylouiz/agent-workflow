@@ -14,7 +14,8 @@
 #        failing review-check or a fix round without its delta-review (rounds.sh; subagent mode only: no round markers,
 #        no refusal; an unreadable round state refuses), or a PR worktree with uncommitted changes or untracked, not-ignored
 #        files (WF_DIRTY_OK_GLOBS and output of an earlier prep verify allowed; not checked on a rerun for the head it
-#        verified) or a wf_install that changed a tracked file; then, in the PR's worktree (wf_install first when the base brought a package.json change),
+#        verified) or a wf_install that changed a tracked file, or (after the base merge) a CHANGELOG.md line the PR adds
+#        outside `## [Unreleased]`; then, in the PR's worktree (wf_install first when the base brought a package.json change),
 #        fast-forward to a remote head that moved ahead (gh pr update-branch; diverged = exit 64, nothing pushed),
 #        merge the base branch in when behind (no rebase, no force-push; a conflict only in WF_REGEN_GLOBS: regen_conflict), wf_verify (+ wf_build when
 #        wf_build_needed) on every head prep has not verified itself (also an up-to-date pushed one; a rerun on the same
@@ -40,8 +41,9 @@
 #   -R <owner/repo> | --repo <owner/repo>, -C <dir> (anywhere on the line, as with gh)
 #        run as if started in a checkout of another repo (a cross-repo PR): its config, worktrees, main
 #        checkout, coordination logs and GitHub repo. -C names any checkout or worktree of it; -R alone finds one
-#        itself (the current checkout when its origin is that repo, else the checkout merge-pr.sh lives in) and
-#        pins every gh call to it (GH_REPO, WF_REPO); -R and -C together must name the same repo.
+#        itself (the current checkout when its origin is that repo, else the checkout merge-pr.sh lives in). Every gh
+#        call is pinned to that checkout's origin (GH_REPO, WF_REPO; one the caller exported is replaced); -R and -C
+#        together must name the same repo. File arguments stay relative to the caller's directory.
 # Project facts: <repo>/.claude/issue-workflow.sh (template: agent-workflow reference/project-config.sh).
 set -uo pipefail
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -301,11 +303,12 @@ worktree_of() { # worktree path that has <branch> checked out
   git worktree list --porcelain | awk -v b="refs/heads/$1" '/^worktree /{p=substr($0,10)} $0=="branch " b {print p; exit}'
 }
 
-origin_slug() { # origin_slug <dir>: owner/repo of the dir's GitHub origin (lower case); fails when it has none
+origin_slug() { # origin_slug <dir>: owner/repo of the dir's GitHub origin, as the URL spells it; fails when it has none
   local u
   u=$(git -C "$1" remote get-url origin 2>/dev/null) || return 1
-  case "$u" in *github.com[:/]*/*) u=${u%/}; u=${u%.git}; printf '%s\n' "${u#*github.com[:/]}" | tr '[:upper:]' '[:lower:]' ;; *) return 1 ;; esac
+  case "$u" in *github.com[:/]*/*) u=${u%/}; u=${u%.git}; printf '%s\n' "${u#*github.com[:/]}" ;; *) return 1 ;; esac
 }
+lc() { printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]'; }
 
 # -R/--repo and -C, anywhere on the line (cross-repo PRs); every other word stays in order
 repo_opt=""; dir_opt=""; args=()
@@ -323,45 +326,48 @@ if [ -n "$repo_opt" ] || [ -n "$dir_opt" ]; then
   want=""
   if [ -n "$repo_opt" ]; then
     case "$repo_opt" in */*/* | /* | */ | *[!A-Za-z0-9_./-]*) die "-R $repo_opt: not owner/repo" ;; */*) ;; *) die "-R $repo_opt: not owner/repo" ;; esac
-    want=$(printf '%s\n' "$repo_opt" | tr '[:upper:]' '[:lower:]')
+    want=$(lc "$repo_opt")
   fi
   if [ -n "$dir_opt" ]; then
     target=$(git -C "$dir_opt" rev-parse --show-toplevel 2>/dev/null) || die "-C $dir_opt: not a git checkout"
-    if [ -n "$want" ] && [ "$(origin_slug "$target" || :)" != "$want" ]; then
+    if [ -n "$want" ] && [ "$(lc "$(origin_slug "$target" || :)")" != "$want" ]; then
       die "-C $dir_opt is a checkout of $(origin_slug "$target" || echo 'no GitHub repo'), not $repo_opt"
     fi
   else
     target=""
     for c in "$PWD" "$DIR/.."; do
       t=$(git -C "$c" rev-parse --show-toplevel 2>/dev/null) || continue
-      [ "$(origin_slug "$t" || :)" = "$want" ] && { target=$t; break; }
+      [ "$(lc "$(origin_slug "$t" || :)")" = "$want" ] && { target=$t; break; }
     done
     [ -n "$target" ] || die "no local checkout of $repo_opt found (neither the current one nor merge-pr.sh's own): pass -C <checkout of $repo_opt>"
   fi
   cd "$target" || die "cd $target failed"
-  # gh, rounds.sh, decide.sh and sweep.sh read the same repo (-C alone: that checkout's origin, as gh resolves it)
-  [ -z "$repo_opt" ] || export GH_REPO=$repo_opt WF_REPO=$repo_opt
+  # gh, rounds.sh, decide.sh and sweep.sh read the target's repo, spelled as its origin spells it (the coordination-log
+  # dir is case-sensitive), never a GH_REPO/WF_REPO the caller exported for its own repo; -C on a checkout without a
+  # GitHub origin: gh resolves it there
+  if slug=$(origin_slug "$target"); then export GH_REPO=$slug WF_REPO=$slug; else unset GH_REPO WF_REPO; fi
 fi
+inarg() { case "$1" in /*) printf '%s\n' "$1" ;; *) printf '%s\n' "$CALLER_PWD/$1" ;; esac; } # a file argument: the caller's
 
 cmd=${1:-}; shift || true
 wf_load
 case "$cmd" in
   route)
     if [ "${1:-}" = --files ]; then
-      [ -f "${2:-}" ] || die "route --files <file>"
+      f=$(inarg "${2:-}"); [ -n "${2:-}" ] && [ -f "$f" ] || die "route --files <file>"
       lines=0; [ "${3:-}" = --lines ] && lines=${4:?}
-      route_files "$2" "$lines"
+      route_files "$f" "$lines"
     else
       [ -n "${1:-}" ] || die "route <pr>"
       route_pr "$1"
     fi ;;
   issues-of)
-    [ -f "${1:-}" ] || die "issues-of <body file>"
-    issues_of "$1" ;;
+    f=$(inarg "${1:-}"); [ -n "${1:-}" ] && [ -f "$f" ] || die "issues-of <body file>"
+    issues_of "$f" ;;
   review-check)
-    [ -f "${1:-}" ] || die "review-check <body file> [--route lead|reviewer]"
+    f=$(inarg "${1:-}"); [ -n "${1:-}" ] && [ -f "$f" ] || die "review-check <body file> [--route lead|reviewer]"
     want=""; [ "${2:-}" = --route ] && want=${3:-}
-    review_check "$1" "$want" ;;
+    review_check "$f" "$want" ;;
   prep)
     pr=${1:?usage: prep <pr>}
     info=$(gh pr view "$pr" --json state,headRefName,baseRefName,labels,body) || die "gh pr view $pr failed"

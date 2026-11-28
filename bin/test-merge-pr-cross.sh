@@ -73,12 +73,21 @@ eq "cross-repo misuse never reached gh" "$(cat "$T/gh.log" 2>/dev/null | wc -l |
 # cross-repo: -C (a worktree of B): B's config, B's worktrees, gh on that checkout's origin (no GH_REPO)
 mp prep 5 -C "$T/Bwt"
 eq "cross-repo -C: B's verify, not A's, ready" "$rc:$(c 'verify-B in Bwt'):$(c verify-A):$(c '^ready: gh pr merge 5')" "0:1:0:1"
-eq "cross-repo -C alone pins no repo" "$(grep -c '^GH_REPO= ' "$T/gh.log"):$(grep -vc '^GH_REPO= ' "$T/gh.log")" "$(wc -l <"$T/gh.log" | tr -d ' '):0"
+eq "cross-repo -C alone pins gh to that checkout's origin" "$(grep -vc '^GH_REPO=acme/tools ' "$T/gh.log")" 0
 : >"$T/gh.log"
+# a GH_REPO/WF_REPO the caller exported (the coordinator's own repo) does not leak into the -C repo's calls
+out=$(cd "$T/A" && GH_REPO=acme/widgets WF_REPO=acme/widgets bash "$DIR/merge-pr.sh" prep 5 -C "$T/Bwt" 2>&1); rc=$?
+eq "cross-repo -C alone overrides an inherited GH_REPO/WF_REPO" "$rc:$(c '^ready:'):$(grep -vc '^GH_REPO=acme/tools ' "$T/gh.log")" "0:1:0"
+: >"$T/gh.log"
+# relative file arguments still mean the caller's directory after the change into the other checkout
+printf 'Closes #9\n' >"$T/A/body.md"; printf 'b\n' >"$T/A/files.txt"
+eq "cross-repo issues-of: a relative file is the caller's" "$(cd "$T/A" && bash "$DIR/merge-pr.sh" issues-of body.md -C "$T/B")" 9
+eq "cross-repo route --files: a relative file is the caller's" "$(cd "$T/A" && bash "$DIR/merge-pr.sh" route --files files.txt -C "$T/B" | cut -d: -f1)" lead
+eq "cross-repo review-check: a relative file is the caller's" "$(cd "$T/A" && bash "$DIR/merge-pr.sh" review-check body.md -C "$T/B" 2>&1 | grep -c 'section missing')" 1
 # -R and -C together, before the subcommand, any case: every gh call pinned
 mp -R ACME/Tools -C "$T/B" prep 5
 eq "cross-repo -R -C before the subcommand: ready, A's verify never ran" "$rc:$(c verify-A):$(c '^ready:')" "0:0:1"
-eq "cross-repo -R pins every gh call (GH_REPO)" "$(grep -vc '^GH_REPO=ACME/Tools ' "$T/gh.log")" 0
+eq "cross-repo -R pins every gh call to the origin's spelling (GH_REPO)" "$(grep -vc '^GH_REPO=acme/tools ' "$T/gh.log")" 0
 # the last -C wins (as gh's last flag does)
 mp prep 5 -C "$T/A" -C "$T/B"; eq "cross-repo -C twice: the last wins" "$rc:$(c '^ready:')" "0:1"
 # -R alone: the checkout merge-pr.sh lives in (a copy inside B's main checkout, untracked and excluded)
