@@ -5,7 +5,7 @@
 <!-- Read by the agent-workflow skills; /aw-setup writes and updates it. Project facts only
      (docs/vocabulary.md "Generic vs project"): reference CLAUDE.md instead of copying it; delete a section that does not apply (a missing
      section means the step does not apply). A "ui" tag comment under a heading marks a section only a project with a
-     UI needs, "orca" one only Orca orchestration needs. Settings (models, max workers, digest cap): settings.sh show.
+     UI needs. Settings (models, max workers, digest cap): settings.sh show.
 
      Template version: the `profile-template` line above; /aw-setup update bumps it. `settings.sh show` and
      `settings.sh profile` print one line when a profile has an older version or none.
@@ -124,9 +124,8 @@
 <canvas skill and its profile path, or "none">
 
 ## Orchestration
-<!-- orca -->
 
-- runner: <Orca or other>; max workers come from `WF_MAX_WORKERS` (settings): note here only why this repo differs
+- runner: <Orca, subagents or other>; max workers come from `WF_MAX_WORKERS` (settings): note here only why this repo differs
 - executable facts (ports, risk globs, verify, after-merge, deploy check, PR-body check): `.claude/issue-workflow.sh` (template `reference/project-config.sh`)
 - merge gate: <what the pre-merge hook runs, overrides, CI status note>
 
