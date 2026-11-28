@@ -30,7 +30,7 @@ cd "$R/main" || exit 1
 q checkout -q -b main
 mkdir .claude
 cat >.claude/issue-workflow.sh <<'EOF'
-wf_verify() { [ ! -f FAILVERIFY ] || { echo verify-failed; return 1; }; echo verify-ok; }
+wf_verify() { [ ! -f FAILVERIFY ] || { echo verify-failed; return 1; }; [ ! -f "$T/mkcov" ] || : >cov.out; echo verify-ok; }
 wf_after_merge() { echo "after-merge in $(basename "$PWD") on $(git branch --show-current) keep=$WF_KEEP_CWD"; [ -z "${WF_TEST_RM:-}" ] || rm -rf "$WF_TEST_RM"; }
 EOF
 echo a >a; q add -A; q commit -qm init; q push -q origin main 2>/dev/null
@@ -156,8 +156,12 @@ eq "#48 rerun on the same head: no verify, says so" "$rc:$(printf '%s' "$out" | 
 (cd "$R/wt" && echo l2 >l2 && q add l2 && q commit -qm l2 && q push -q 2>/dev/null)
 ck '[{"name":"e2e","bucket":"pass"}]'
 eq "#48 a new commit on the head is verified again" "$rc:$(printf '%s' "$out" | grep -c verify-ok)" "0:1"
+(cd "$R/wt" && echo l2b >l2b && q add l2b && q commit -qm l2b && q push -q 2>/dev/null)
+touch "$T/mkcov"; ck '[{"name":"e2e","bucket":"pass"}]'; ck '[{"name":"e2e","bucket":"pass"}]'
+eq "#48 files verify itself creates do not block the record" "$rc:$(printf '%s' "$out" | grep -c 'verified before by prep')" "0:1"
+rm -f "$T/mkcov" "$R/wt/cov.out"
 # #14: no check reported on a young head while .github/workflows has workflows: WAIT; old head, no workflows or WF_NO_WAIT_CI: as before
-mkdir -p "$R/wt/.github/workflows"; printf 'on: push\n' >"$R/wt/.github/workflows/rel.yml"
+mkdir -p "$R/wt/.github/workflows"; printf '# not before pull_request merges\non: [push, pull_request_review]\n' >"$R/wt/.github/workflows/rel.yml"
 (cd "$R/wt" && q add .github && q commit -qm rel && q push -q 2>/dev/null)
 rm -f "$T/checks"; out=$(bash "$DIR/merge-pr.sh" prep 7 2>&1); rc=$?
 eq "#14 a workflow that never runs on PRs: no WAIT" "$rc:$(printf '%s' "$out" | grep -c '^ready:')" "0:1"
@@ -173,14 +177,17 @@ eq "#14 fresh head (lead's push), no check, a pull_request workflow: WAIT" "$rc:
 out=$(bash "$DIR/merge-pr.sh" prep 7 2>&1); rc=$?
 eq "#14 ... a rerun inside the window waits too" "$rc" 2
 touch "$T/namesfail"; out=$(bash "$DIR/merge-pr.sh" prep 7 2>&1); rc=$?
-eq "#14 checks unreadable inside the window: WAIT, not a hard failure" "$rc:$(printf '%s' "$out" | grep -c 'cannot read the checks of the head yet')" "2:1"
+eq "#14 checks unreadable inside the window: WAIT with gh's reason, not a hard failure" "$rc:$(printf '%s' "$out" | grep -c 'cannot read the checks of the head yet'):$(printf '%s' "$out" | grep -c 'HTTP 502')" "2:1:1"
+echo "$(git -C "$R/wt" rev-parse HEAD)" >"$(git -C "$R/wt" rev-parse --absolute-git-dir)/prep-seen"
+out=$(bash "$DIR/merge-pr.sh" prep 7 2>&1); rc=$?
+eq "#14 a prep-seen without a time restarts the window" "$rc:$(printf '%s' "$out" | grep -c 'no check registered on head')" "2:1"
 echo 'WF_NO_WAIT_CI=1' >>"$R/main/.claude/issue-workflow.sh"
 out=$(bash "$DIR/merge-pr.sh" prep 7 2>&1); rc=$?
 sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; rm -f "$R/main/.claude/issue-workflow.sh.bak"
 eq "#14 ... WF_NO_WAIT_CI=1: no WAIT" "$rc:$(printf '%s' "$out" | grep -c '^ready:')" "0:1"
 (cd "$R/wt" && echo l4 >l4 && q add l4 && GIT_COMMITTER_DATE="@$(($(date +%s) - 3600)) +0000" q commit -qm l4 && q push -q 2>/dev/null)
 out=$(bash "$DIR/merge-pr.sh" prep 7 2>&1); rc=$?
-eq "#14 an old commit pushed just now: the window starts when prep first sees it" "$rc" 2
+eq "#14 an old commit pushed just now: the window starts when prep first sees it" "$rc:$(printf '%s' "$out" | grep -c 'no check registered on head')" "2:1"
 echo "$(git -C "$R/wt" rev-parse HEAD) $(($(date +%s) - 700))" >"$(git -C "$R/wt" rev-parse --absolute-git-dir)/prep-seen"
 out=$(bash "$DIR/merge-pr.sh" prep 7 2>&1); rc=$?
 eq "#14 seen more than 10 min ago, no check: ready as before" "$rc:$(printf '%s' "$out" | grep -c '^ready:')" "0:1"

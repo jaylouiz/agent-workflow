@@ -105,7 +105,7 @@ case "$cmd" in
         # round): a started round may get the fix worker's commits later (a lost session, a late push), which a skip never reviews
         if [ "$what" = skipped ]; then
           if [ "$sha" != "$startsha" ]; then moved=" and PR #$pr has commits since it started ($startsha, head $sha)"; else moved=""; fi
-          echo "rounds.sh: fix round $k of PR #$pr has no FIXED recorded$moved: a skip comes only after the fix worker's FIXED was read and recorded (rounds.sh fixed); without one run plan.sh $n for the next step, the delta-review (nothing written)" >&2; exit 1
+          echo "rounds.sh: fix round $k of PR #$pr has no FIXED recorded$moved: a skip comes only after the fix worker's FIXED was read and recorded (rounds.sh fixed); without one run plan.sh $n for the next step: the fix worker while a finding is -> open, else the delta-review (nothing written)" >&2; exit 1
         fi
         mark "$n" "$pr" "round: delta $k $what"; echo "round=$k delta $what" ;;
       delta:none) echo "round=0 no fix round in flight (nothing written)" ;;
