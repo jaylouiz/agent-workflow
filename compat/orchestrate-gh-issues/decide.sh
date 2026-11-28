@@ -1,1 +1,0 @@
-../../bin/decide.sh

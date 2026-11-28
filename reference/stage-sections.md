@@ -10,6 +10,7 @@ pointer is followed only when the step needs it. Derived from the "the profile's
 | Specify | Sources, Jobs, Risk areas, Default ACs, Screenshots, Verification (sizing), Decisions |
 | Build | Branches, Components, Design quality, Pattern check, Design feedback, Copy (Build line), Screenshots, Verification, Pull requests |
 | Orchestrate | Labels, Orchestration, Decisions, Pull requests, Risk areas, Design quality |
+| Inbox | Labels |
 | Retro | Retro, Context files |
 
 A section that one row alone reads (Prototype: Design; Orchestration: Orchestrate) is the best split candidate; a long

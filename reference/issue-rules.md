@@ -1,6 +1,6 @@
 # Issue rules
 
-Loaded by every stage skill (`/aw-ui-design`, `/aw-specify`, `/aw-build`, `/aw-coordinate`, `/gh-inbox-dispatcher`). The human overview is the [README](../README.md); the vocabulary and the diagrams are in [docs/vocabulary.md](../docs/vocabulary.md).
+Loaded by every stage skill (`/aw-ui-design`, `/aw-specify`, `/aw-build`, `/aw-coordinate`, `/aw-inbox`). The human overview is the [README](../README.md); the vocabulary and the diagrams are in [docs/vocabulary.md](../docs/vocabulary.md).
 
 ## Issue standard
 
@@ -17,12 +17,12 @@ An issue body has two main parts: **`## Problem`** (why: stays solution-free) an
 - **Infer, then record.** A missing layer is inferred from the codebase, the profile's "Sources" and "Jobs", related and closed issues and the design backlog. Each inferred item is marked `(inferred)`; one bundled `agent-decided` record per stage lists them all (two-way, never blocks). If even the problem cannot be named from context, it is fog.
 - **Tech-only** (refactor, infra, tooling, no user-visible change): Problem = what hurts technically and why it matters; `Job:` the job it protects, or `none (tech-only)`; no stories; UACs = "user-visible behaviour unchanged" plus measurable checks.
 - **Bugs**: the job the bug breaks; the story may be the broken expectation; UACs = the correct behaviour plus a regression check.
-- **Who writes**: only stage workers (Design, Specify, a lead). Triage, the coordinator and `/gh-inbox-dispatcher` never write layers; they route an incomplete issue to `needs-spec` (or `needs-design`) and may tell its worker to complete it.
+- **Who writes**: only stage workers (Design, Specify, a lead). Triage, the coordinator and `/aw-inbox` never write layers; they route an incomplete issue to `needs-spec` (or `needs-design`) and may tell its worker to complete it.
 - Existing issues are not retrofitted; the standard applies when a stage next touches an issue.
 
 ## Triage rule
 
-Applied by `/gh-inbox-dispatcher`, orchestrator screening, each skill's guard, or the user.
+Applied by `/aw-inbox`, orchestrator screening, each skill's guard, or the user.
 
 - **Before routing an `inbox` finding**: check its premise with one `rg` (the entry point, the claimed behaviour); a wrong premise is closed, not laned (a fix for a surface nobody can open is wasted work).
 - **Fog** (the problem or outcome is unclear even with full context, many directions, more than one session): no lane. Comment what is unclear (the open questions about problem, outcome or direction), ask the user to set the direction, and mark it: `~/.claude/agent-workflow/bin/issue-status.sh fog <n>` sets the label `needs-direction` (a lane label the issue already has stays). The label goes when the issue gets a lane: whoever lanes it removes it, and a stage that starts does so by itself. How they chart it (on their own, in a conversation, or with a tool of their choice) is their call; agents never decide the direction themselves.
