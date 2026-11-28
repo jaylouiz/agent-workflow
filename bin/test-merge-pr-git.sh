@@ -147,7 +147,7 @@ mkdir -p .github/workflows; printf 'on: push\njobs:\n  c0:\n  c1:\n  c2:\n' >.gi
 printf '3\n3\n' >"$T/lenseq"
 ck '[]'
 eq "#81 workflows changed, every old name still in them: nothing dropped" "$rc:$(printf '%s' "$out" | grep -c 'no longer name')" "0:0"
-printf 'on: push\njobs:\n  c0:\n  c1:\n  c9:\n' >.github/workflows/ci.yml; q add .github; q commit -qm ci-rename; q push -q origin main 2>/dev/null
+printf 'on: push\njobs:\n  c0:\n  c1:\n  c20:\n' >.github/workflows/ci.yml; q add .github; q commit -qm ci-rename; q push -q origin main 2>/dev/null
 printf '3\n1\n' >"$T/lenseq"
 ck '[]'
 eq "#81 a name the changed workflows dropped is not waited for, the others are" "$rc:$(printf '%s' "$out" | grep -c 'the workflows no longer name c2: not waited for'):$(printf '%s' "$out" | grep -c 'has not registered c1 on the pushed head')" "2:1:1"
@@ -178,7 +178,7 @@ ck '[{"name":"e2e","bucket":"pass"}]'
 eq "#48 ... the rerun on the same head skips verify, its left-behind output is no dirt" "$rc:$(printf '%s' "$out" | grep -c 'verified before by prep'):$(printf '%s' "$out" | grep -c uncommitted)" "0:1:0"
 (cd "$R/wt" && echo l2c >l2c && q add l2c && q commit -qm l2c && q push -q 2>/dev/null)
 ck '[{"name":"e2e","bucket":"pass"}]'
-eq "#79 ... on a new head that output is dirt: NOT READY, no verify" "$rc:$(printf '%s' "$out" | grep -c "has uncommitted changes: cov.out: commit or discard"):$(printf '%s' "$out" | grep -c verify-ok)" "1:1:0"
+eq "#79 ... nor on a new head (prep's own verify made it): verifies, ready" "$rc:$(printf '%s' "$out" | grep -c uncommitted):$(printf '%s' "$out" | grep -c verify-ok)" "0:0:1"
 rm -f "$R/wt/cov.out"
 # #79: a dirty worktree is refused before anything is merged, verified or pushed (main moves on first: prep would merge)
 echo n1 >n1; q add n1; q commit -qm n1; q push -q origin main 2>/dev/null
@@ -230,17 +230,21 @@ sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; rm -f "$R/main/.claude/issu
 (cd "$R/main" && echo a2 >a && q commit -qam a2 && q push -q origin main 2>/dev/null)
 echo 'WF_DIRTY_OK_GLOBS=(a)' >>"$R/main/.claude/issue-workflow.sh"; echo local >>"$R/wt/a"
 ck '[{"name":"e2e","bucket":"pass"}]'
-eq "#79 an allowed dirty file the base merge would overwrite: exit 64, names it, no conflict route" "$rc:$(printf '%s' "$out" | grep -c 'git refused to start, it would overwrite the local changes to a: restore them'):$(printf '%s' "$out" | grep -c 'merge conflict')" "64:1:0"
+eq "#79 an allowed dirty file the base merge would overwrite: exit 64, names it, no conflict route" "$rc:$(printf '%s' "$out" | grep -c 'git refused to start: error: Your local changes to the following files would be overwritten by merge: a: restore or remove'):$(printf '%s' "$out" | grep -c 'merge conflict')" "64:1:0"
 sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; rm -f "$R/main/.claude/issue-workflow.sh.bak"; git -C "$R/wt" checkout -q -- a
 # changes wf_install makes are not blamed on verify; the rerun skips
 (cd "$R/wt" && echo y >yarn.lock && q add yarn.lock && q commit -qm yarn && q push -q 2>/dev/null)
 (cd "$R/main" && echo '{}' >package.json && q add package.json && q commit -qm pkg && q push -q origin main 2>/dev/null)
 echo 'wf_install() { echo i >>yarn.lock; }' >>"$R/main/.claude/issue-workflow.sh"
 ck '[{"name":"e2e","bucket":"pass"}]'
-eq "#79 a lockfile wf_install rewrote: noted, not blamed on verify, ready" "$rc:$(printf '%s' "$out" | grep -c 'wf_install changed tracked files in .*: yarn.lock'):$(printf '%s' "$out" | grep -c 'verify or build changed'):$(printf '%s' "$out" | grep -c '^ready:')" "0:1:0:1"
+eq "#79 a committed file wf_install rewrote: NOT READY before verify, nothing pushed" "$rc:$(printf '%s' "$out" | grep -c 'wf_install changed tracked files in .*: yarn.lock: commit them'):$(printf '%s' "$out" | grep -c verify-ok):$(git -C "$R/origin.git" merge-base --is-ancestor origin/main refs/heads/feat/7-x 2>/dev/null; git -C "$R/origin.git" merge-base --is-ancestor refs/heads/main refs/heads/feat/7-x && echo pushed || echo not-pushed)" "1:1:0:not-pushed"
+git -C "$R/wt" checkout -q -- yarn.lock; git -C "$R/wt" reset -q --hard HEAD^ # undo the local base merge
+echo 'WF_DIRTY_OK_GLOBS=(yarn.lock)' >>"$R/main/.claude/issue-workflow.sh"
 ck '[{"name":"e2e","bucket":"pass"}]'
-eq "#79 ... the rerun skips, no dirt refusal" "$rc:$(printf '%s' "$out" | grep -c 'verified before by prep')" "0:1"
-sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; rm -f "$R/main/.claude/issue-workflow.sh.bak"; git -C "$R/wt" checkout -q -- yarn.lock
+eq "#79 ... allowed in WF_DIRTY_OK_GLOBS: verifies, ready" "$rc:$(printf '%s' "$out" | grep -c verify-ok):$(printf '%s' "$out" | grep -c '^ready:')" "0:1:1"
+ck '[{"name":"e2e","bucket":"pass"}]'
+eq "#79 ... the rerun skips" "$rc:$(printf '%s' "$out" | grep -c 'verified before by prep')" "0:1"
+sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; rm -f "$R/main/.claude/issue-workflow.sh.bak"; git -C "$R/wt" checkout -q -- yarn.lock
 # #81 item 2: a verify that rewrites a tracked file and restores it (and runs git status itself) is not recorded
 (cd "$R/wt" && echo l2e >l2e && q add l2e && q commit -qm l2e && q push -q 2>/dev/null)
 touch -t 200001010000 "$R/wt/a"; git -C "$R/wt" status -s >/dev/null

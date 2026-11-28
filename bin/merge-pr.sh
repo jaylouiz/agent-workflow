@@ -13,7 +13,8 @@
 #        refuse on a hold label, an open needs-decision, no `Closes #<n>` (opt-out: `No-issue: <reason>` or `Part of #<n>`), a
 #        failing review-check or a fix round without its delta-review (rounds.sh; subagent mode only: no round markers,
 #        no refusal; an unreadable round state refuses), or a PR worktree with uncommitted changes or untracked, not-ignored
-#        files (WF_DIRTY_OK_GLOBS allowed); then, in the PR's worktree (wf_install first when the base brought a package.json change),
+#        files (WF_DIRTY_OK_GLOBS and output of an earlier prep verify allowed; not checked on a rerun for the head it
+#        verified) or a wf_install that changed a tracked file; then, in the PR's worktree (wf_install first when the base brought a package.json change),
 #        fast-forward to a remote head that moved ahead (gh pr update-branch; diverged = exit 64, nothing pushed),
 #        merge the base branch in when behind (no rebase, no force-push), wf_verify (+ wf_build when
 #        wf_build_needed) on every head prep has not verified itself (also an up-to-date pushed one; a rerun on the same
@@ -179,12 +180,31 @@ pr_trigger() { # pr_trigger <dir> <base ref>: print the first PR event a committ
 }
 
 dirty_paths() { # dirty_paths <dir> [--tracked]: tracked files changed against HEAD (staged or not, deleted included) and,
-  # without --tracked, untracked files that are not ignored; minus WF_DIRTY_OK_GLOBS (setup-made, e.g. a rewritten lockfile)
-  local p
+  # without --tracked, untracked files that are not ignored and no earlier prep verify created (prep-output in the
+  # worktree's git dir); minus WF_DIRTY_OK_GLOBS (setup-made, e.g. a rewritten lockfile)
+  local p out
+  out="$(cd "$1" && git rev-parse --absolute-git-dir)/prep-output"
   { git -C "$1" diff --name-only --no-renames -z HEAD; [ "${2:-}" = --tracked ] || git -C "$1" ls-files --others --exclude-standard -z; } |
     while IFS= read -r -d '' p; do
-      wf_match "$p" "${WF_DIRTY_OK_GLOBS[@]+"${WF_DIRTY_OK_GLOBS[@]}"}" || printf '%s\n' "$p"
+      wf_match "$p" "${WF_DIRTY_OK_GLOBS[@]+"${WF_DIRTY_OK_GLOBS[@]}"}" && continue
+      [ "${2:-}" != --tracked ] && [ -f "$out" ] && grep -qxF -- "$p" "$out" && continue
+      printf '%s\n' "$p"
     done
+}
+
+untracked() { git -C "$1" ls-files --others --exclude-standard | sort; } # untracked <dir>: untracked, not-ignored files
+
+wf_checks() { # wf_checks: the check names the workflow text on stdin declares, one per line: job ids (first-indent keys
+  # under a top-level `jobs:`) and every `name:` value
+  awk -v q="'" '
+    function unq(s) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); if (s ~ ("^[\"" q "].*[\"" q "]$")) s = substr(s, 2, length(s) - 2); return s }
+    { sub(/^#.*/, ""); sub(/[[:space:]]#.*/, "") }
+    /^[^[:space:]]/ { jobs = ($0 ~ /^jobs[[:space:]]*:/); jind = -1 }
+    /^[[:space:]]*(- )?name[[:space:]]*:/ { v = $0; sub(/^[^:]*:/, "", v); v = unq(v); if (v != "") print v }
+    jobs && /^[[:space:]]+[^[:space:]]/ {
+      match($0, /^[[:space:]]*/); if (jind < 0) jind = RLENGTH
+      if (RLENGTH == jind) { k = substr($0, jind + 1); sub(/[[:space:]]*:.*/, "", k); print unq(k) }
+    }'
 }
 
 wf_text() { # wf_text <dir> <ref>: the workflow files of <ref>, concatenated
@@ -301,20 +321,29 @@ case "$cmd" in
     if [ $behind = 1 ]; then
       echo "behind origin/$base: merging it in ($wt)"
       premerge=$(git -C "$wt" rev-parse HEAD)
-      if ! git -C "$wt" merge -q --no-edit "origin/$base"; then
+      if ! git -C "$wt" merge -q --no-edit "origin/$base" 2>"$gitdir/prep-merge.err"; then
+        cat "$gitdir/prep-merge.err" >&2
         if git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null; then
           git -C "$wt" merge --abort
           die "merge conflict with origin/$base in $wt (merge aborted): route to a fix worker (spec.sh fix --extra: merge origin/$base, resolve, verify, push)"
         fi
-        # no merge started: git refused because the merge would overwrite a local change (an allowed WF_DIRTY_OK_GLOBS file)
-        die "cannot merge origin/$base in $wt: git refused to start, it would overwrite the local changes to $(git -C "$wt" diff --name-only HEAD | short_list): restore them (git -C $wt checkout -- <path>), then rerun prep (nothing merged or pushed)"
+        # no merge started: git refused (mostly a local change the merge would overwrite, an allowed WF_DIRTY_OK_GLOBS file)
+        why=$(grep -v '^[[:space:]]' "$gitdir/prep-merge.err" | head -1 | sed 's/:$//'); named=$(grep '^[[:space:]]' "$gitdir/prep-merge.err" | sed 's/^[[:space:]]*//' | short_list)
+        rm -f "$gitdir/prep-merge.err"
+        die "cannot merge origin/$base in $wt: git refused to start: $why${named:+: $named}: restore or remove the files it names (git -C $wt checkout HEAD -- <path>), then rerun prep (nothing merged or pushed)"
       fi
     fi
+    rm -f "$gitdir/prep-merge.err"
     # a worktree with its own node_modules misses dependencies the merge brought in (verify: command not found)
     if [ $behind = 1 ] && wf_has wf_install && git -C "$wt" diff --name-only "$premerge" HEAD | grep -qxE 'package(-lock)?\.json'; then
       (cd "$wt" && wf_run wf_install) || die "dependency install failed in $wt (nothing pushed)"
+      # an install that rewrites a committed file (a lockfile out of sync with package.json): verify would run on a tree
+      # the push does not carry. A setup-made path the project allows (WF_DIRTY_OK_GLOBS) stays allowed.
       inst=$(dirty_paths "$wt" --tracked)
-      [ -z "$inst" ] || echo "note: wf_install changed tracked files in $wt: $(short_list <<<"$inst") (not committed; verify runs with them)"
+      if [ -n "$inst" ]; then
+        printf 'NOT READY #%s:\nwf_install changed tracked files in %s: %s: commit them, or name a setup-made path in WF_DIRTY_OK_GLOBS, then rerun prep (base merged locally, nothing pushed)\n' "$pr" "$wt" "$(short_list <<<"$inst")"
+        exit 1
+      fi
     fi
     # the head GitHub merges must be the verified one: a lead's or fixer's own run may have been partial, so every head
     # prep has not verified itself is verified here (a rerun after a WAIT on the same SHA and the same tracked changes skips)
@@ -332,30 +361,37 @@ case "$cmd" in
       # recorded only when verify and build left the tracked files as they found them, not even touched (a file rewritten
       # and restored was another tree while they ran; a WF_DIRTY_OK_GLOBS file the setup rewrote may stay dirty: the same
       # tree is then not verified again). A tracked file they changed is NOT READY: the pushed commit is not the tree that
-      # passed (changes wf_install made before are not its doing). Untracked files (verify output, reports) are no dirt.
-      dirt_pre=$(dirty_paths "$wt" --tracked)
+      # passed. Untracked files they create (verify output, reports) are no dirt, now or on a later prep (prep-output).
+      ut_pre=$(untracked "$wt")
       (cd "$wt" && wf_run wf_verify) || { rm -f "$idxcopy"; die "verify failed on the head in $wt (nothing pushed)"; }
       if wf_has wf_build_needed && (cd "$wt" && wf_build_needed "origin/$base"); then
         (cd "$wt" && wf_run wf_build) || { rm -f "$idxcopy"; die "build failed on the head in $wt (nothing pushed)"; }
       fi
       touched_after=$(touched); rm -f "$idxcopy"
-      dirt=$(dirty_paths "$wt" --tracked | grep -vxF -f <(printf '%s\n' "$dirt_pre"))
+      { untracked "$wt" | comm -13 <(printf '%s\n' "$ut_pre") -; cat "$gitdir/prep-output" 2>/dev/null || :; } | { grep . || :; } | sort -u >"$gitdir/prep-output.t" &&
+        mv "$gitdir/prep-output.t" "$gitdir/prep-output"
+      dirt=$(dirty_paths "$wt" --tracked)
       if [ -n "$dirt" ]; then
         printf 'NOT READY #%s:\nverify or build changed tracked files in %s: %s: the head is not the tree that passed; commit or discard them, then rerun prep (nothing pushed)\n' "$pr" "$wt" "$(short_list <<<"$dirt")"
         exit 1
       fi
       if [ $idx_ok = 1 ] && [ "$(tree_fp)" = "$fp_before" ] && [ "$touched_after" = "$touched_before" ]; then echo "$now_sha $fp_before" >"$gitdir/prep-verified"
+      elif [ $idx_ok = 0 ]; then echo "note: the index of $wt could not be copied: this verify is not recorded, the next prep verifies again"
       else echo "note: verify or build touched tracked files in $wt: this verify is not recorded, the next prep verifies again"; fi
     fi
     rm -f "$idxcopy"
     if [ $behind = 1 ] || [ $unpushed = 1 ]; then
       if pre=$(check_names "$pr"); then pre_state=known; else pre_state=unknown; pre=""; fi
       # workflows that differ from the old head's (a base merge or the PR renamed a check): a name the old workflows
-      # had and the new ones no longer have is no expectation; the others (also names of apps outside the workflows) stay
+      # declared (job id or `name:`, exact) and the new ones do not is no expectation, nor a matrix leg `<declared> (…)`
+      # of them (its legs may have changed); names neither declares (other apps' checks) stay
       if [ $pre_state = known ] && [ -n "$pre" ] && ! git -C "$wt" diff --quiet "origin/$head" HEAD -- .github/workflows 2>/dev/null; then
-        old_wf=$(wf_text "$wt" "origin/$head"); new_wf=$(wf_text "$wt" HEAD)
+        old_ck=$(wf_text "$wt" "origin/$head" | wf_checks | sort -u); new_ck=$(wf_text "$wt" HEAD | wf_checks | sort -u)
         gone=$(printf '%s\n' "$pre" | while IFS= read -r n; do
-          [ -n "$n" ] && grep -qF -- "$n" <<<"$old_wf" && ! grep -qF -- "$n" <<<"$new_wf" && printf '%s\n' "$n"; done)
+          [ -n "$n" ] || continue
+          if grep -qxF -- "$n" <<<"$old_ck"; then grep -qxF -- "$n" <<<"$new_ck" || printf '%s\n' "$n"
+          elif [ "${n% (*)}" != "$n" ] && grep -qxF -- "${n% (*)}" <<<"$old_ck"; then printf '%s\n' "$n"; fi
+        done)
         if [ -n "$gone" ]; then
           pre=$(printf '%s\n' "$pre" | grep -vxF -f <(printf '%s\n' "$gone"))
           echo "note: the workflows no longer name $(short_list <<<"$gone"): not waited for"
@@ -392,7 +428,7 @@ case "$cmd" in
     fi
     if [ "${WF_NO_WAIT_CI:-0}" != 1 ]; then
       exp_state=""
-      read -r es _ exp_state <"$gitdir/prep-expect" 2>/dev/null && [ "$es" = "$mine" ] || exp_state=""
+      { read -r es _ exp_state <"$gitdir/prep-expect"; } 2>/dev/null && [ "$es" = "$mine" ] || exp_state=""
       if [ $(($(date +%s) - since)) -lt 600 ]; then
         cur=$(check_names "$pr") || { printf 'WAIT #%s: cannot read the checks of the head yet (rerun prep)\n' "$pr"; exit 2; }
         if [ "$exp_state" = known ]; then
