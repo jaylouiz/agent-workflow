@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Fix and delta-review rounds of a PR in aw-coordinate's subagent mode (skills/aw-coordinate/subagent-mode.md): the one
-# place that writes the round markers on an issue's coordination log (`decide.sh log`) and reads them back. plan.sh and
-# `merge-pr.sh prep` route on `state`; the coordinator writes with `start`, `fixed` and `delta`, never by hand.
+# Fix and delta-review rounds of a PR: the one place that writes the round markers on an issue's coordination log
+# (`decide.sh log`) and reads them back. plan.sh and `merge-pr.sh prep` route on `state`; the lead that runs its own
+# reviewer route (task-template.md, lead step 3), or the coordinator in its fallback stages, writes with `start`,
+# `fixed` and `delta`, never by hand.
 #
 #   rounds.sh state <pr> <issue>...     one line: `<rounds used> <round in flight, or 0> <started|settled|none>`, the
 #                                       rounds of that PR over the logs of all the issues named (a batch PR closes

@@ -13,6 +13,12 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
   default, safe to rerun); `/aw-setup` detects whether a repo has issue statuses and recommends `WF_PHASE_LABELS=off`
   only then. This repo runs with the switch off. Steps: docs/phase-label-cutover.md.
 
+### Changed
+
+- `/aw-coordinate`: on the `reviewer` route the lead now starts its own independent reviewer (an Orca helper worker,
+  or a subagent in subagent mode), fixes the findings itself and has each fix round delta-reviewed, so the PR reaches
+  the merge queue without the coordinator starting reviewer, fix or delta-review workers. Helpers take no worker slot.
+
 ## [1.0.0] - 2026-11-28
 
 ### Breaking
