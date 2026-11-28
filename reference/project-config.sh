@@ -14,6 +14,7 @@ WF_PROTO_PORTS=3111-3119              # prototype previews that stay up while a 
 WF_RISK_GLOBS=()                      # quoted globs, e.g. ('store/**' 'server/**'): PRs touching them get a separate reviewer; ** = any depth
 WF_IGNORE_GLOBS=(package-lock.json)   # not counted for the diff-size route
 WF_REGEN_GLOBS=()                     # generated files, e.g. ('tests/e2e/**/*.png'): a prep merge conflict limited to them takes the base's version and runs wf_regen (below); empty = abort as for any conflict
+WF_DIRTY_OK_GLOBS=(package-lock.json) # uncommitted files merge-pr.sh prep allows in the PR worktree (setup-made, e.g. a lockfile `npm install` rewrote); any other change or untracked, not-ignored file is NOT READY
 WF_REVIEW_LINES=400                   # changed lines above which the route is reviewer
 WF_HOLD_LABELS="on-hold on-hold-after-spec do-not-merge"   # PR or issue labels that hold a merge (on-hold always counts, and also stops every stage start)
 # WF_PHASE_LABELS=on                               # off = no phase:design / phase:build writes; GitHub's issue status carries the phase alone
