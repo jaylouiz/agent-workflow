@@ -85,7 +85,7 @@ Observable acceptance: round screenshots on the issue and a decision request (`n
 <!-- stage:review -->
 Target: PR #{{PR}} for issue #{{N}}, in worktree {{WT}}. You are the independent reviewer (route `reviewer`).
 Change: run `/code-review {{PR}}` (never `ultra`), findings only: no code edits, no `--fix`; if it forks a background agent, wait with Monitor. Classify each finding by severity and introduced-by-PR and check it against the issue's ACs (`gh issue view {{N}}`; the review fork does not know the spec and flags spec'd behaviour). Run E2E or a browser repro only to confirm a suspected finding of medium or higher. GitHub CI: read `gh pr checks {{PR}}` once and report what it shows; never wait or end the turn for CI (nothing wakes you, the coordinator checks CI at merge). Compare the PR-body lines the project's `wf_pr_body_check` requires (e.g. one naming the E2E specs for the merge gate) with the diff and the spec's "E2E at risk" line and add what is missing to that line in place, without running it. UI PRs: a missing design-gate result in the PR body is an open finding.
-Then write only the `## Review` section of the PR body (replace the lead's `route: reviewer` line), in this format:
+Then write only the `## Review` section of the PR body (replace the lead's `route: reviewer` line; replace the block from the line-leading `## Review` heading to the next `## ` heading, never match the text inside a backtick span; afterwards `gh pr view --json body` must still show the Summary, ACs and `Closes` line and the new section), in this format:
 ```
 ## Review
 route: reviewer · by: {{MODEL}}
