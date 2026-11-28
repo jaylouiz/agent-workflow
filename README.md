@@ -33,13 +33,13 @@ A question only you can answer **parks** the issue as a comment. Answer there an
 - macOS: `brew install gh jq python`; the system `bash` and `git` do.
 - Linux: `sudo apt install jq python3 lsof`, and `gh` from [GitHub's apt/rpm repository](https://github.com/cli/cli/blob/trunk/docs/install_linux.md) (distribution packages are older than `GH_MIN`); `lsof` is only for prototype previews.
 - `bash install.sh --check` (run in your clone of this repo) checks all of it and changes nothing. CI runs the test suite on macOS and Ubuntu.
-- Optional, not shipped here: `/gh-inbox-dispatcher`, `/ui-canvas`, `harvesting-session-knowledge` and the Impeccable plugin. `/code-review` is built into Claude Code. A step whose tool is missing is skipped or reported, or takes the fallback its skill names.
+- Optional, not shipped here: `/ui-canvas`, `harvesting-session-knowledge` and the Impeccable plugin. `/code-review` is built into Claude Code. A step whose tool is missing is skipped or reported, or takes the fallback its skill names.
 
 ## Without and with Orca
 
 | | Without Orca | With Orca |
 |---|---|---|
-| Skills | `/aw-setup`, `/aw-ui-design`, `/aw-specify`, `/aw-build`, `/aw-retro`, `/code-review`, and `/aw-coordinate <issues>` in subagent mode | the same; `/aw-coordinate` runs the stages as Orca workers |
+| Skills | `/aw-setup`, `/aw-ui-design`, `/aw-specify`, `/aw-build`, `/aw-inbox`, `/aw-retro`, `/code-review`, and `/aw-coordinate <issues>` in subagent mode | the same; `/aw-coordinate` runs the stages as Orca workers |
 | Workers of `/aw-coordinate` | background subagents, each in its own git worktree; they report once, at the end | Orca workers in their own terminals: you can watch and message them |
 | When the session ends | the run stops; run `/aw-coordinate <issues>` again to go on | Orca wakes the coordinator; many issues run as waves |
 | Decisions | the issue parks; `~/.claude/agent-workflow/bin/decide.sh status` lists what waits; rerun the skill after answering | the coordinator sends one digest and restarts the worker after your answer |

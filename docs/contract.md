@@ -131,7 +131,7 @@ order (first match wins):
 | Phase | Rule | Set by |
 |---|---|---|
 | Done | issue closed | the merge (`Closes #n`) |
-| Inbox | `inbox`, or open with no lane label (a fog issue keeps its lane, so it is not Inbox) | filing, `/gh-inbox-dispatcher` |
+| Inbox | `inbox`, or open with no lane label (a fog issue keeps its lane, so it is not Inbox) | filing, `/aw-inbox` |
 | UX Design | status In progress with the lane `needs-design`, else `phase:design` | `/aw-ui-design` at its start (it also sets the lane `needs-design`); at the handover the status goes back to Backlog and the label is removed |
 | Build | status In progress (any other lane) or In review, else `phase:build`, or an open PR with `Closes #n` | `/aw-specify` or `/aw-build` at its start (In progress), Build after `gh pr create` (In review); kept until close |
 | Backlog | a lane label, no started status and no `phase:*` | triage, the Design handover |

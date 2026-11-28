@@ -512,6 +512,14 @@ for path in "$CLAUDE_DIR"/skills/*; do
     [ -e "$path" ] || { rm "$path"; changed "removed stale $path"; ! is_old_name "$(basename "$path")" || RENAMED=1; } ;;
   esac
 done
+# A skill the user kept by hand under an old name (a real folder, or a link that does not point into this checkout; no
+# compat path): never touched, one note per run that the shipped skill replaces it.
+while read -r old new; do
+  path="$CLAUDE_DIR/skills/$old"
+  { [ -d "$path" ] && [ ! -e "$ROOT/compat/$old" ]; } || continue
+  case "$(phys_target "$path")" in "$ROOT" | "$ROOT"/*) continue ;; esac
+  warn "$path is your own copy of a skill that now ships as /$new; it was left as is and can be removed: rm -r \"$path\""
+done < <(renames)
 link "$ROOT" "$CLAUDE_DIR/agent-workflow"
 
 remove_hook

@@ -117,6 +117,23 @@ new; mkdir -p "$C/skills/aw-build"; run --yes; rc=$?
 eq "real dir: exit 0" "$rc" 0
 check "real dir: left alone and named" '[ -d "$C/skills/aw-build" ] && [ ! -L "$C/skills/aw-build" ] && grep -q "skills/aw-build" "$T/out"'
 
+# the inbox skill: linked like the others; a copy the user kept by hand under its old name (compat/renames) is never
+# overwritten or deleted, and install says once that it can go
+OLD_INBOX=$(renames | awk '$2 == "aw-inbox" { print $1 }')
+check "inbox: the map names the old name" '[ -n "$OLD_INBOX" ] && [ ! -e "$ROOT/compat/$OLD_INBOX" ]'
+new; run --yes
+check "inbox: aw-inbox linked" '[ "$(readlink "$C/skills/aw-inbox")" = "$ROOT/skills/aw-inbox" ]'
+check "inbox: no own copy, no note" '! grep -q "own copy" "$T/out"'
+new; mkdir -p "$C/skills/$OLD_INBOX"; echo "mine" >"$C/skills/$OLD_INBOX/SKILL.md"; run --yes; rc=$?
+eq "inbox own copy: exit 0" "$rc" 0
+check "inbox own copy: kept as it was" '[ -d "$C/skills/$OLD_INBOX" ] && [ ! -L "$C/skills/$OLD_INBOX" ] && [ "$(cat "$C/skills/$OLD_INBOX/SKILL.md")" = mine ]'
+check "inbox own copy: aw-inbox linked next to it" '[ "$(readlink "$C/skills/aw-inbox")" = "$ROOT/skills/aw-inbox" ]'
+eq "inbox own copy: one note that it can be removed" "$(grep -c "skills/$OLD_INBOX is your own copy of a skill that now ships as /aw-inbox.*can be removed" "$T/out")" 1
+check "inbox own copy: no rename map" '! grep -q "skills were renamed" "$T/out"'
+run --yes; check "inbox own copy: a rerun keeps it" '[ "$(cat "$C/skills/$OLD_INBOX/SKILL.md")" = mine ]'
+new; mkdir -p "$C/skills" "$T/own-inbox"; ln -s "$T/own-inbox" "$C/skills/$OLD_INBOX"; run --yes
+check "inbox own link elsewhere: kept and noted" '[ "$(readlink "$C/skills/$OLD_INBOX")" = "$T/own-inbox" ] && grep -q "own copy" "$T/out"'
+
 # a link to a removed skill of this checkout is dropped
 new; mkdir -p "$C/skills"; ln -s "$ROOT/skills/gone-skill" "$C/skills/gone-skill"; run --yes
 check "stale link removed" '[ ! -L "$C/skills/gone-skill" ]'
@@ -124,8 +141,8 @@ check "stale link of an unknown name: no rename map" '! grep -q "skills were ren
 
 # rename migration: an install from before the rename has one link per old skill name into skills/; a rerun removes
 # them, links the new names, turns the old coordinator skill's link into the compat link and prints the rename map
-eq "rename map: seven skills" "$(renames | awk '{ print $2 }' | sort -u | wc -l | tr -d ' ')" 7
-eq "rename map: eight old names (the coordinator skill was renamed twice)" "$(renames | awk '{ print $1 }' | sort -u | wc -l | tr -d ' ')" 8
+eq "rename map: eight skills" "$(renames | awk '{ print $2 }' | sort -u | wc -l | tr -d ' ')" 8
+eq "rename map: nine old names (the coordinator skill was renamed twice)" "$(renames | awk '{ print $1 }' | sort -u | wc -l | tr -d ' ')" 9
 new; mkdir -p "$C/skills"
 renames | while read -r old _; do ln -s "$ROOT/skills/$old" "$C/skills/$old"; done
 run --yes --dev; rc=$?
@@ -294,11 +311,11 @@ eq "interactive: heavy answered" "$(setting WF_MODEL_HEAVY)" opus
 check "interactive: heavy prompt names the opus fallback" 'grep -q "heavy (.*no Fable access: opus) \[claude-fable-5-2\]" "$T/out"'
 # the global-rules question: one summary line per rule of global/CLAUDE.md (global/rules.txt), `needs:` where a rule
 # names an optional skill; every heading has its line, no line is stale, and a rule naming an optional skill says so
-RULES_TXT="$ROOT/global/rules.txt"; OPTIONAL_SKILLS="gh-inbox-dispatcher ui-canvas impeccable harvesting-session-knowledge"
+RULES_TXT="$ROOT/global/rules.txt"; OPTIONAL_SKILLS="ui-canvas impeccable harvesting-session-knowledge"
 sed -n '/^Global rules (/,/^Use them/p' "$T/out" | grep '^  - ' >"$T/rules"
 eq "rules prompt: one line per rule" "$(wc -l <"$T/rules" | tr -d ' ')" "$(grep -c '^## ' "$ROOT/global/CLAUDE.md")"
-check "rules prompt: the inbox rule is a sentence, with what it needs" 'grep -q "^  - a side finding outside the task becomes a GitHub issue labelled .inbox. .*; needs: /gh-inbox-dispatcher (optional" "$T/rules"'
-eq "rules prompt: only that rule needs an optional skill" "$(grep -c "; needs: " "$T/rules")" 1
+check "rules prompt: the inbox rule is a sentence that names /aw-inbox" 'grep -q "^  - a side finding outside the task becomes a GitHub issue labelled .inbox. .*/aw-inbox" "$T/rules"'
+eq "rules prompt: no rule needs an optional skill" "$(grep -c "; needs: " "$T/rules")" 0
 check "rules prompt: no rule falls back to its bare heading" '! grep -q -e "->" -e "^  - Waiting in shell loops" "$T/rules"'
 check "rules prompt: the question still follows" 'grep -q "^Use them? (y/n) \[n\]" "$T/out"'
 while IFS= read -r h; do
