@@ -87,7 +87,7 @@ wf_seconds() { # wf_seconds <2h | 90m | 300s | 300>: seconds; fails (quietly) on
 # Supported tool versions, the one place they are written down (docs/releasing.md says when they change).
 # ORCA_MIN: below it install.sh --check and the /aw-coordinate preflight warn (they never block).
 # ORCA_TESTED: the Orca version the workflow was last reviewed against, read from the snapshot /aw-orca-review
-# commits (empty when the file cannot be reached, e.g. through an old compat/ script path).
+# commits (empty when the file cannot be reached).
 # GH_MIN: the gh release that added `--attach` to `gh issue comment` (screenshots in Design rounds and Look comments).
 ORCA_MIN=1.4.269
 GH_MIN=2.99.0

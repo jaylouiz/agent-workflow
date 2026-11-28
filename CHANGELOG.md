@@ -7,6 +7,15 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ## [Unreleased]
 
+### Breaking
+
+- The old script paths are gone: `~/.claude/skills/orchestrate-gh-issues/<script>`,
+  `~/.claude/skills/aw-orchestrate/<script>` and `~/.claude/skills/workflow-retro/ledger.sh` (the `compat/` folders
+  that served them for v1.0.0). Use `~/.claude/agent-workflow/bin/<script>` for the shared scripts,
+  `~/.claude/skills/aw-coordinate/` for the coordinator's own and `~/.claude/skills/aw-retro/ledger.sh` for the
+  ledger. Run `install.sh --update` (it drops the leftover links, never a real folder) and restart open sessions and
+  coordinators. The skill rename map stays in [compat/renames](compat/renames).
+
 ### Added
 
 - New skill `/aw-inbox`: triages the open `inbox` issues (screens all first, then routes each into a lane, merges,

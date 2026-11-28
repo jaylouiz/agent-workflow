@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Tests for install.sh in a throwaway CLAUDE_CONFIG_DIR: links, recorded choices, dev mode, global rules, uninstall,
-# the rename migration (stale links, rename map, compat link), the CLAUDE_CONFIG_DIR warning (throwaway HOME), the
-# version and external-skill notes of --check, the systemd user unit (stubbed uname and systemctl, redirected unit dir)
-# and --update (throwaway origin and clones). Nothing here reads or writes the real ~/.claude or the real login agents.
+# Tests for install.sh in a throwaway CLAUDE_CONFIG_DIR: links, recorded choices, dev mode, global rules, uninstall, the
+# rename migration (stale links, rename map, the removed old script paths), the CLAUDE_CONFIG_DIR warning (throwaway
+# HOME), the version and external-skill notes of --check, the systemd user unit (stubbed uname and systemctl, redirected
+# unit dir) and --update (throwaway origin and clones). Nothing here reads or writes the real ~/.claude or the real
+# login agents.
 # Run: bash .claude/test-install.sh
 set -u
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -134,11 +135,16 @@ run --yes; check "inbox own copy: a rerun keeps it" '[ "$(cat "$C/skills/$OLD_IN
 new; mkdir -p "$C/skills" "$T/own-inbox"; ln -s "$T/own-inbox" "$C/skills/$OLD_INBOX"; run --yes
 check "inbox own link elsewhere: kept" '[ "$(readlink "$C/skills/$OLD_INBOX")" = "$T/own-inbox" ]'
 eq "inbox own link elsewhere: one note" "$(grep -c "own copy" "$T/out")" 1
-# old names this checkout owns get no note: a compat link, and a real folder under a compat name (link() names that)
+# the removed old script paths (compat/<old name>/, gone after v1.0.0): a leftover link is dropped, with the map; a real
+# folder under such a name is never touched
 OLD_RETRO=$(renames | awk '$2 == "aw-retro" { print $1 }')
-new; mkdir -p "$C/skills/$OLD_RETRO"; run --yes
-check "compat name, real folder: kept, no own-copy note" '[ -d "$ROOT/compat/$OLD_RETRO" ] && [ -d "$C/skills/$OLD_RETRO" ] && [ ! -L "$C/skills/$OLD_RETRO" ] && ! grep -q "own copy" "$T/out"'
-run --yes; check "compat links: no own-copy note" '! grep -q "own copy" "$T/out"'
+new; mkdir -p "$C/skills"; ln -s "$ROOT/compat/$OLD_RETRO" "$C/skills/$OLD_RETRO"; run --yes
+check "old script path link: the compat folder is gone" '[ -n "$OLD_RETRO" ] && [ ! -e "$ROOT/compat/$OLD_RETRO" ]'
+check "old script path link: dropped" '[ ! -L "$C/skills/$OLD_RETRO" ] && [ ! -e "$C/skills/$OLD_RETRO" ]'
+check "old script path link: the map says the old paths are gone" 'grep -qxF "  /$OLD_RETRO -> /aw-retro" "$T/out" && grep -q "old script paths under skills/<old name>/ are gone" "$T/out"'
+check "old script path link: no own-copy note" '! grep -q "own copy" "$T/out"'
+new; mkdir -p "$C/skills/$OLD_RETRO"; echo "mine" >"$C/skills/$OLD_RETRO/notes"; run --yes
+check "real folder under an old script path name: kept" '[ -d "$C/skills/$OLD_RETRO" ] && [ ! -L "$C/skills/$OLD_RETRO" ] && [ "$(cat "$C/skills/$OLD_RETRO/notes")" = mine ]'
 # a pre-v1 install that also keeps the hand-made copy: the rename map leaves that line out
 OLD_DESIGN=$(renames | awk '$2 == "aw-ui-design" { print $1 }')
 new; mkdir -p "$C/skills/$OLD_INBOX"; ln -s "$ROOT/skills/$OLD_DESIGN" "$C/skills/$OLD_DESIGN"; run --yes
@@ -151,7 +157,7 @@ check "stale link removed" '[ ! -L "$C/skills/gone-skill" ]'
 check "stale link of an unknown name: no rename map" '! grep -q "skills were renamed" "$T/out"'
 
 # rename migration: an install from before the rename has one link per old skill name into skills/; a rerun removes
-# them, links the new names, turns the old coordinator skill's link into the compat link and prints the rename map
+# them, links the new names and prints the rename map
 eq "rename map: eight skills" "$(renames | awk '{ print $2 }' | sort -u | wc -l | tr -d ' ')" 8
 eq "rename map: nine old names (the coordinator skill was renamed twice)" "$(renames | awk '{ print $1 }' | sort -u | wc -l | tr -d ' ')" 9
 new; mkdir -p "$C/skills"
@@ -163,43 +169,30 @@ while read -r old new_name; do
   check "rename: $new_name linked" '[ "$(readlink "$C/skills/$new_name")" = "$ROOT/skills/$new_name" ]'
   check "rename: map line for $old" 'grep -qxF "  /$old -> /$new_name" "$T/out"'
   check "rename: no skill under the old name $old" '[ ! -e "$C/skills/$old/SKILL.md" ] && [ ! -e "$ROOT/skills/$old" ]'
-  if [ -d "$ROOT/compat/$old" ]; then
-    check "rename: $old is the compat link" '[ "$(readlink "$C/skills/$old")" = "$ROOT/compat/$old" ]'
-  else
-    check "rename: old link $old removed" '[ ! -L "$C/skills/$old" ]'
-  fi
+  check "rename: old link $old removed" '[ ! -L "$C/skills/$old" ]'
 done <<EOF2
 $(renames)
 EOF2
 check "rename: every installed skill starts with aw-" '[ -z "$(for d in "$C"/skills/*/; do [ -f "$d/SKILL.md" ] && basename "$d"; done | grep -v "^aw-")" ]'
 run --yes; check "rename: a second run prints no map" '! grep -q "skills were renamed" "$T/out"'
-# the coordinator skill's second rename, from the install as it is before it: every aw- skill linked, the coordinator
-# under its previous aw- name, the first old names as compat links. A rerun links the new name, turns the previous name
-# into its compat link (old script paths keep running) and prints the map.
+# the install as it was before the coordinator skill's second rename and the removal of the old script paths: every
+# aw- skill linked, the coordinator under its previous aw- name, the old script path folders linked. A rerun links the
+# new name, drops every old-name link and prints the map.
 PREV=$(renames | awk '$2 == "aw-coordinate" && $1 ~ /^aw-/ { print $1 }')
-check "second rename: the map names the previous aw- name" '[ -n "$PREV" ] && [ -d "$ROOT/compat/$PREV" ]'
+check "second rename: the map names the previous aw- name" '[ -n "$PREV" ]'
 new; mkdir -p "$C/skills"
 for d in "$ROOT"/skills/*/; do b=$(basename "$d"); [ "$b" != aw-coordinate ] || b=$PREV; ln -s "$ROOT/skills/$b" "$C/skills/$b"; done
-for d in "$ROOT"/compat/*/; do d=${d%/}; b=$(basename "$d"); [ "$b" = "$PREV" ] || ln -s "$d" "$C/skills/$b"; done
+for o in $(renames | awk '$2 == "aw-coordinate" || $2 == "aw-retro" { print $1 }'); do [ -L "$C/skills/$o" ] || ln -s "$ROOT/compat/$o" "$C/skills/$o"; done
 run --yes --dev; rc=$?
 eq "second rename: exit 0" "$rc" 0
 check "second rename: aw-coordinate linked" '[ "$(readlink "$C/skills/aw-coordinate")" = "$ROOT/skills/aw-coordinate" ]'
-check "second rename: the previous name is the compat link" '[ "$(readlink "$C/skills/$PREV")" = "$ROOT/compat/$PREV" ]'
-check "second rename: no skill under the previous name" '[ ! -e "$C/skills/$PREV/SKILL.md" ]'
+check "second rename: no link left under an old name" '[ -z "$(renames | while read -r o _; do [ -L "$C/skills/$o" ] && echo "$o"; done)" ]'
 check "second rename: the map is printed with the previous name" 'grep -qxF "  /$PREV -> /aw-coordinate" "$T/out"'
-bash "$C/skills/$PREV/next.sh" bogus >/dev/null 2>&1; eq "second rename: an old coordinator script path runs through the install" "$?" 64
 check "second rename: the other skills keep their links" '[ "$(readlink "$C/skills/aw-build")" = "$ROOT/skills/aw-build" ] && [ "$(readlink "$C/skills/aw-orca-review")" = "$ROOT/skills/aw-orca-review" ]'
 run --yes --dev; check "second rename: a second run prints no map" '! grep -q "skills were renamed" "$T/out"'
-run --uninstall; check "second rename: uninstall removes the compat link too" '[ ! -L "$C/skills/$PREV" ] && [ ! -L "$C/skills/aw-coordinate" ]'
 new; run --yes
 check "fresh install: no rename map" '! grep -q "skills were renamed" "$T/out"'
-for d in "$ROOT"/compat/*/; do
-  d=${d%/}; b=$(basename "$d")
-  check "compat: $b linked on a fresh install" '[ "$(readlink "$C/skills/$b")" = "$d" ]'
-  check "compat: $b registers no skill" '[ ! -e "$C/skills/$b/SKILL.md" ]'
-  [ ! -e "$d/settings.sh" ] || check "compat: an old script path runs through the install" '[ "$(bash "$C/skills/$b/settings.sh" get WF_MODEL_FAST)" = haiku ]'
-  [ ! -e "$d/ledger.sh" ] || check "compat: the old ledger path runs through the install" 'bash "$C/skills/$b/ledger.sh" kinds | grep -q .'
-done
+check "fresh install: no link under an old name" '[ -z "$(renames | while read -r o _; do [ -e "$C/skills/$o" ] && echo "$o"; done)" ]'
 check "the settings hint names the bin path" 'grep -qF "bash $C/agent-workflow/bin/settings.sh show" "$T/out"'
 check "the bin path runs through the checkout link" '[ "$(WF_GLOBAL_SETTINGS=$C/agent-workflow-settings.sh bash "$C/agent-workflow/bin/settings.sh" get WF_MODEL_FAST)" = haiku ]'
 

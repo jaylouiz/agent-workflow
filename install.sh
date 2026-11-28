@@ -27,7 +27,8 @@
 # A real file or directory where a link belongs is left alone and reported: the script never overwrites.
 # CLAUDE_CONFIG_DIR is not supported: the links follow it, but the hooks, permission patterns and skill paths name
 # ~/.claude, so the script warns (also with --check) when it points elsewhere.
-# compat/ holds the old script paths (linked next to the skills, no skill) and the skill rename map.
+# compat/renames holds the skill rename map; the old script paths (compat/<old skill name>/) were removed after v1.0.0,
+# and a rerun drops their leftover links.
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P) # physical: run through the ~/.claude/agent-workflow link, ROOT must not be the link itself
@@ -498,25 +499,19 @@ for skill in "$ROOT"/skills/*/; do
   if [ "$name" = aw-orca-review ] && [ "$DEV" != 1 ]; then unlink_ours "$CLAUDE_DIR/skills/$name"; continue; fi
   link "$skill" "$CLAUDE_DIR/skills/$name"
 done
-# The old script paths (compat/<old skill name>/, no SKILL.md: no skill is registered) stay reachable next to the skills.
-for dir in "$ROOT"/compat/*/; do
-  [ -d "$dir" ] || continue
-  dir=${dir%/}; path="$CLAUDE_DIR/skills/$(basename "$dir")"
-  case "$(phys_target "$path")" in "$ROOT"/skills/*) RENAMED=1 ;; esac # the old skill's link becomes the compat link
-  link "$dir" "$path"
-done
-# Drop links to skills that were removed or renamed here.
+# Drop links to skills that were removed or renamed here, and to the removed old script paths (compat/<old name>/).
+# Only links: a real folder is never touched.
 for path in "$CLAUDE_DIR"/skills/*; do
   [ -L "$path" ] || continue
-  case "$(phys_target "$path")" in "$ROOT"/skills/*)
+  case "$(phys_target "$path")" in "$ROOT"/skills/* | "$ROOT"/compat/*)
     [ -e "$path" ] || { rm "$path"; changed "removed stale $path"; ! is_old_name "$(basename "$path")" || RENAMED=1; } ;;
   esac
 done
-# A skill the user kept by hand under an old name (a real folder, or a link that does not point into this checkout; no
-# compat path): never touched, one note per run that the shipped skill replaces it.
+# A skill the user kept by hand under an old name (a real folder, or a link that does not point into this checkout):
+# never touched, one note per run that the shipped skill replaces it.
 while read -r old new; do
   path="$CLAUDE_DIR/skills/$old"
-  { [ -d "$path" ] && [ ! -e "$ROOT/compat/$old" ]; } || continue
+  [ -d "$path" ] || continue
   case "$(phys_target "$path")" in "$ROOT" | "$ROOT"/*) continue ;; esac
   warn "$path is your own copy of a skill that now ships as /$new; it was left as is and can be removed: rm -r \"$path\""
 done < <(renames)
@@ -543,10 +538,10 @@ if [ "$RENAMED" = 1 ]; then
   say ""
   say "The skills were renamed (type /aw- to list them); the old names are gone:"
   renames | while read -r old new; do
-    { [ -e "$CLAUDE_DIR/skills/$old" ] && [ ! -e "$ROOT/compat/$old" ]; } && continue # the user's own copy, noted above
+    [ ! -e "$CLAUDE_DIR/skills/$old" ] || continue # the user's own copy, noted above
     say "  /$old -> /$new"
   done
-  say "The shared scripts moved to $CLAUDE_DIR/agent-workflow/bin/; the old script paths keep working for one release."
+  say "The shared scripts live in $CLAUDE_DIR/agent-workflow/bin/; the old script paths under skills/<old name>/ are gone."
 fi
 note=$(config_dir_note); [ -z "$note" ] || { say ""; warn "WARNING: $note"; }
 say ""
