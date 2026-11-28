@@ -14,7 +14,7 @@
 #        failing review-check or a fix round without its delta-review (rounds.sh; subagent mode only: no round markers,
 #        no refusal; an unreadable round state refuses); then, in the PR's worktree (wf_install first when the base brought a package.json change),
 #        fast-forward to a remote head that moved ahead (gh pr update-branch; diverged = exit 64, nothing pushed),
-#        merge the base branch in when behind (no rebase, no force-push), wf_verify (+ wf_build when
+#        merge the base branch in when behind (no rebase, no force-push; a conflict only in WF_REGEN_GLOBS: regen_conflict), wf_verify (+ wf_build when
 #        wf_build_needed) on every head prep has not verified itself (also an up-to-date pushed one; a rerun on the same
 #        SHA and the same tracked changes skips it), push when it merged or the head was unpushed, wait until GitHub reports the commit as the PR head
 #        and, for 10 min after prep first saw that head, every check name the old head had and at least one check when
@@ -137,6 +137,41 @@ has_pr_workflows() { # has_pr_workflows <dir>: the committed HEAD there has a Gi
   return 1
 }
 
+regen_conflict() { # regen_conflict <wt> <base> <premerge> <tracked changes before the merge>, inside a failed merge of
+  # origin/<base>: when every conflicted file matches WF_REGEN_GLOBS (generated files, e.g. visual baselines) and the
+  # project has wf_regen, take the base's version, commit the merge, run `wf_regen <files>` and commit what it changed
+  # inside the globs (#15). 1 = not this case (the caller aborts the merge as before). A failure after the merge commit
+  # resets to <premerge> and dies; a clean tree before the merge is required, so that reset never drops local work.
+  local wt=$1 base=$2 pre=$3 f out new
+  local -a files=()
+  [ ${#WF_REGEN_GLOBS[@]} -gt 0 ] && wf_has wf_regen && [ -z "$4" ] || return 1
+  git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null || return 1
+  while IFS= read -r f; do [ -n "$f" ] && files+=("$f"); done < <(git -C "$wt" diff --name-only --diff-filter=U)
+  [ ${#files[@]} -gt 0 ] || return 1
+  for f in "${files[@]}"; do
+    wf_match "$f" "${WF_REGEN_GLOBS[@]}" || return 1
+    # both sides must have the file (a modify/delete has no version to regenerate from)
+    [ "$(git -C "$wt" ls-files -u -- "$f" | awk '$3==2||$3==3{print $3}' | sort -u | tr -d '\n')" = 23 ] || return 1
+  done
+  git -C "$wt" checkout -q --theirs -- "${files[@]}" && git -C "$wt" add -- "${files[@]}" && git -C "$wt" commit -q --no-edit || return 1
+  undo() { # the files wf_regen created inside the globs go too, so the next merge is not refused over them
+    git -C "$wt" ls-files -z --others --exclude-standard | while IFS= read -r -d '' f; do
+      ! wf_match "$f" "${WF_REGEN_GLOBS[@]}" || rm -f "$wt/$f"; done
+    git -C "$wt" reset -q --hard "$pre"; die "$1 in $wt: merge undone, nothing pushed; route to a fix worker (merge origin/$base, resolve, verify, push)"
+  }
+  echo "conflict limited to WF_REGEN_GLOBS (${files[*]}): base version taken, running wf_regen"
+  (cd "$wt" && wf_regen "${files[@]}") || undo "wf_regen failed"
+  out=$(git -C "$wt" diff --name-only HEAD | while IFS= read -r f; do wf_match "$f" "${WF_REGEN_GLOBS[@]}" || echo "$f"; done | tr '\n' ' ')
+  [ -z "$out" ] || undo "wf_regen changed files outside WF_REGEN_GLOBS: ${out% }"
+  git -C "$wt" add -u -- . || undo "git add failed"
+  git -C "$wt" ls-files -z --others --exclude-standard | while IFS= read -r -d '' new; do
+    ! wf_match "$new" "${WF_REGEN_GLOBS[@]}" || git -C "$wt" add -- "$new"; done
+  if ! git -C "$wt" diff --cached --quiet; then
+    git -C "$wt" commit -q -m "chore: regenerate ${files[*]} after merging origin/$base (merge-pr.sh prep)" || undo "commit of the regenerated files failed"
+  fi
+  echo "regenerated after a conflict limited to WF_REGEN_GLOBS: ${files[*]}"
+}
+
 worktree_of() { # worktree path that has <branch> checked out
   git worktree list --porcelain | awk -v b="refs/heads/$1" '/^worktree /{p=substr($0,10)} $0=="branch " b {print p; exit}'
 }
@@ -223,8 +258,8 @@ case "$cmd" in
     unpushed=0; [ "$(git -C "$wt" rev-parse HEAD)" = "$(git -C "$wt" rev-parse "origin/$head")" ] || unpushed=1
     if [ $behind = 1 ]; then
       echo "behind origin/$base: merging it in ($wt)"
-      premerge=$(git -C "$wt" rev-parse HEAD)
-      if ! git -C "$wt" merge -q --no-edit "origin/$base"; then
+      premerge=$(git -C "$wt" rev-parse HEAD); dirty=$(git -C "$wt" status --porcelain --untracked-files=no)
+      if ! git -C "$wt" merge -q --no-edit "origin/$base" && ! regen_conflict "$wt" "$base" "$premerge" "$dirty"; then
         git -C "$wt" merge --abort
         die "merge conflict with origin/$base in $wt (merge aborted): route to a fix worker (spec.sh fix --extra: merge origin/$base, resolve, verify, push)"
       fi

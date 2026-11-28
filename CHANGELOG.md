@@ -18,6 +18,9 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ### Added
 
+- `merge-pr.sh prep` can resolve a merge conflict limited to generated files (e.g. visual baseline PNGs): set
+  `WF_REGEN_GLOBS` and `wf_regen` in `.claude/issue-workflow.sh` (template: `reference/project-config.sh`) and prep
+  takes the base's version, runs `wf_regen` and commits the result instead of stopping for a fix worker. Off by default.
 - New skill `/aw-inbox`: triages the open `inbox` issues (screens all first, then routes each into a lane, merges,
   splits or closes it with evidence, or keeps it with a question). It ships here now and replaces a
   `gh-inbox-dispatcher` skill you may have kept by hand: `install.sh` leaves such a copy in `~/.claude/skills/`
