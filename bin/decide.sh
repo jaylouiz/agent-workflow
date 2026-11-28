@@ -182,7 +182,9 @@ pending() { { scan needs-decision open; scan "" open; } | awk -F'\037' '!seen[$1
 # exit 0 held, 1 not held, 2 the labels could not be read (a failed read is not "not held")
 held_issue() {
   local v; v=$(gh issue view "$1" --json number,url,comments,labels) || return 2
-  printf '%s' "$v" | jq -e --arg l "$WF_STOP_LABEL" 'any(.labels[]?; .name == $l)' >/dev/null
+  local r=0; printf '%s' "$v" | jq -e --arg l "$WF_STOP_LABEL" 'any(.labels[]?; .name == $l)' >/dev/null || r=$?
+  [ "$r" -le 1 ] || return 2 # jq failed on what gh printed (not JSON): unreadable too
+  return "$r"
 }
 held_list() { gh issue list --label "$WF_STOP_LABEL" --state open --limit 100 --json number --jq '.[].number'; }
 
@@ -277,7 +279,7 @@ case "$cmd" in
       exit 0
     fi
     while IFS=$'\x1f' read -r n _url _kind id _q _secs ans _prev _choices; do
-      "$0" resolve "$n" "$ans" "$id" </dev/null
+      "$0" resolve "$n" "$ans" "$id" </dev/null || exit $? # held or unreadable between the two reads: nothing was taken
     done <<<"$done_rows"
     log_tail
     ;;

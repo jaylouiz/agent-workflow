@@ -19,7 +19,7 @@ cat >"$T/bin/gh" <<'STUB'
 T=$(dirname "$(dirname "$0")")
 case "$1 $2" in
   "issue list") case "$*" in *--label*on-hold*) [ ! -f "$T/held" ] || cat "$T/held" ;; *agent-decided*comments*) cat "$T/agent.json" ;; *--label*needs-decision*) [ -e "$T/nolabel" ] && echo '[]' || cat "$T/needs.json" ;; *comments*) cat "$T/needs.json" ;; *--jq*) echo 0 ;; *) echo '[]' ;; esac ;;
-  "issue view") case "$*" in *"--json comments"*) jq '.[0].comments' "$T/needs.json" ;; *"--json number,url,comments"*) [ ! -e "$T/viewfail" ] || { echo "gh: could not read the issue" >&2; exit 1; }; jq '.[0]' "$T/needs.json" ;; *) cat "$T/state-$3" 2>/dev/null || echo OPEN ;; esac ;;
+  "issue view") case "$*" in *"--json comments"*) jq '.[0].comments' "$T/needs.json" ;; *"--json number,url,comments"*) [ ! -e "$T/viewjunk" ] || { echo "<html>"; exit 0; }; [ ! -e "$T/viewfail" ] || { echo "gh: could not read the issue" >&2; exit 1; }; jq '.[0]' "$T/needs.json" ;; *) cat "$T/state-$3" 2>/dev/null || echo OPEN ;; esac ;;
   "issue comment") while [ $# -gt 0 ]; do [ "$1" = --body-file ] && cat "$2" >>"$T/posted"; shift; done ;;
   "issue edit") echo "$*" >>"$T/edits" ;;
   "label create") ;;
@@ -372,6 +372,9 @@ rm -f "$T/held"
 thread "$T/needs.json" 'req D1' 'Decision D1: B'; : >"$T/posted"; : >"$T/edits"; touch "$T/viewfail"
 out=$(bash "$D" resolve 7 B 2>&1); code=$?; rm -f "$T/viewfail"
 eq "resolve with an unreadable issue: exit 1, nothing written" "$code/$(wrote)/$(printf '%s' "$out" | grep -c 'cannot read the labels')" "1/0/0/1"
+thread "$T/needs.json" 'req D1' 'Decision D1: B'; : >"$T/posted"; : >"$T/edits"; touch "$T/viewjunk"
+out=$(bash "$D" resolve 7 B 2>&1); code=$?; rm -f "$T/viewjunk"
+eq "resolve with a non-JSON label read: exit 1, nothing written" "$code/$(wrote)" "1/0/0"
 eq "the usage lists held" "$(bash "$D" | grep -c 'held  #<n>: label on-hold. (the issue')" 1
 
 # ---- golden fixtures of the board client contract (docs/contract.md, docs/contract-fixtures/) ----
