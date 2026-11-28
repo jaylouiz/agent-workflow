@@ -16,7 +16,7 @@
 #        fast-forward to a remote head that moved ahead (gh pr update-branch; diverged = exit 64, nothing pushed),
 #        merge the base branch in when behind (no rebase, no force-push), wf_verify (+ wf_build when
 #        wf_build_needed) on every head prep has not verified itself (also an up-to-date pushed one; a rerun on the same
-#        SHA skips it), push when it merged or the head was unpushed, wait until GitHub reports the commit as the PR head
+#        SHA and the same tracked changes skips it), push when it merged or the head was unpushed, wait until GitHub reports the commit as the PR head
 #        and, for 10 min after prep first saw that head, every check name the old head had and at least one check when
 #        a committed workflow names pull_request (else exit 2 WAIT); then
 #        reads the checks of the head it leaves (WF_REQUIRED_CHECKS): failed or cancelled = NOT READY (exit 1; a failed check of
@@ -234,20 +234,23 @@ case "$cmd" in
       (cd "$wt" && wf_run wf_install) || die "dependency install failed in $wt (nothing pushed)"
     fi
     # the head GitHub merges must be the verified one: a lead's or fixer's own run may have been partial, so every head
-    # prep has not verified itself is verified here (prep-verified: the SHA of the last head that passed; a rerun after a WAIT skips)
+    # prep has not verified itself is verified here (prep-verified: "<sha> <fingerprint of the tracked changes>" of the last head
+    # that passed; a rerun after a WAIT on the same SHA and the same tracked changes skips)
     gitdir=$(cd "$wt" && git rev-parse --absolute-git-dir); now_sha=$(git -C "$wt" rev-parse HEAD)
-    if [ "$(cat "$gitdir/prep-verified" 2>/dev/null)" = "$now_sha" ]; then
+    tree_fp() { { git -C "$wt" diff HEAD; git -C "$wt" status --porcelain --untracked-files=no; } | git hash-object --stdin; }
+    fp_before=$(tree_fp)
+    if [ "$(cat "$gitdir/prep-verified" 2>/dev/null)" = "$now_sha $fp_before" ]; then
       echo "verified before by prep: $(git -C "$wt" rev-parse --short HEAD)"
     else
-      # tracked changes before or after (verify or build rewrote a tracked file): the pass is not the commit's.
-      # Untracked files (verify output, reports) are no dirt.
-      dirty=$(git -C "$wt" status --porcelain --untracked-files=no)
+      # recorded only when verify and build left the tracked files as they found them (also when they were already dirty,
+      # e.g. a lockfile the setup rewrote: the same tree is then not verified again). A run that rewrote a tracked file
+      # is not the tree it started with. Untracked files (verify output, reports) are no dirt.
       (cd "$wt" && wf_run wf_verify) || die "verify failed on the head in $wt (nothing pushed)"
       if wf_has wf_build_needed && (cd "$wt" && wf_build_needed "origin/$base"); then
         (cd "$wt" && wf_run wf_build) || die "build failed on the head in $wt (nothing pushed)"
       fi
-      if [ -z "$dirty" ] && [ -z "$(git -C "$wt" status --porcelain --untracked-files=no)" ]; then echo "$now_sha" >"$gitdir/prep-verified"
-      else echo "note: uncommitted changes to tracked files in $wt: this verify is not recorded, the next prep verifies again"; fi
+      if [ "$(tree_fp)" = "$fp_before" ]; then echo "$now_sha $fp_before" >"$gitdir/prep-verified"
+      else echo "note: verify or build changed tracked files in $wt: this verify is not recorded, the next prep verifies again"; fi
     fi
     if [ $behind = 1 ] || [ $unpushed = 1 ]; then
       if pre=$(check_names "$pr"); then pre_state=known; else pre_state=unknown; pre=""; fi

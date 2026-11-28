@@ -167,7 +167,12 @@ rm -f "$T/mkcov" "$R/wt/cov.out"
 touch "$T/rewrite"; ck '[{"name":"e2e","bucket":"pass"}]'; rm -f "$T/rewrite"
 eq "#48 a verify that rewrites a tracked file is not recorded" "$rc:$(printf '%s' "$out" | grep -c 'this verify is not recorded')" "0:1"
 ck '[{"name":"e2e","bucket":"pass"}]'
-eq "#48 ... a tracked change before verify neither; the next prep verifies again" "$(printf '%s' "$out" | grep -c verify-ok):$(printf '%s' "$out" | grep -c 'this verify is not recorded')" "1:1"
+eq "#48 ... a tracked change before an unchanging verify is recorded (setup rewrote a lockfile)" "$(printf '%s' "$out" | grep -c verify-ok):$(printf '%s' "$out" | grep -c 'this verify is not recorded')" "1:0"
+ck '[{"name":"e2e","bucket":"pass"}]'
+eq "#48 ... the rerun on the same head and the same dirty tree skips" "$(printf '%s' "$out" | grep -c verify-ok):$(printf '%s' "$out" | grep -c 'verified before by prep')" "0:1"
+echo more >>"$R/wt/a"
+ck '[{"name":"e2e","bucket":"pass"}]'
+eq "#48 ... another tracked change on the same head is verified again" "$(printf '%s' "$out" | grep -c verify-ok)" "1"
 git -C "$R/wt" checkout -q -- a
 # #14: no check reported on a young head while .github/workflows has workflows: WAIT; old head, no workflows or WF_NO_WAIT_CI: as before
 mkdir -p "$R/wt/.github/workflows"; printf '# not before pull_request merges\non: [push, pull_request_review] # pull_request later\njobs:\n  r:\n    if: github.event_name == '"'pull_request'"' || github.event.pull_request.number\n' >"$R/wt/.github/workflows/rel.yml"
