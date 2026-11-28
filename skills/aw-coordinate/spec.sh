@@ -5,6 +5,8 @@
 #   spec.sh <lead|design|review|delta-review|fix> <issue> --ledger <run ledger dir>
 #           [--runner <orca|subagent>: default orca; subagent = a brief for a Claude Code subagent (subagent-mode.md), needs --branch]
 #           [--tier <text>] [--model <alias>: default the settings' WF_MODEL_STRONG for review and delta-review, else WF_MODEL_DEFAULT] [--branch <b>] [--pr <n>] [--wt <path>] [--extra <file>] [--batch <n,m,...>: lead only, the other issues of a batch] [--no-port] [--interactive]
+#           [--helper: review and delta-review only, needs --wt: the brief of a reviewer helper a lead starts itself (Orca worker or subagent
+#            of the lead, in the lead's worktree, reporting to the lead); reserves no port] [--port <p>: use the lead's port, reserve nothing]
 #   spec.sh release-port <port> --ledger <dir>     drop a reservation when its worker settled
 #
 # Assigns the first port in the project's WF_PORTS (.claude/issue-workflow.sh) that is neither listening nor
@@ -21,9 +23,9 @@ die() { echo "spec.sh: $*" >&2; exit 64; }
 stage=${1:-}; n=${2:-}
 [ -n "$stage" ] && [ -n "$n" ] || { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 64; }
 shift 2
-tier="Standard - default"; model=""; branch=""; pr=""; wt=""; ledger=""; extra=""; want_port=1; interactive=0; batch=""; runner=orca
+tier="Standard - default"; model=""; branch=""; pr=""; wt=""; ledger=""; extra=""; want_port=1; interactive=0; batch=""; runner=orca; helper=0; given_port=""
 while [ $# -gt 0 ]; do
-  case "$1" in --no-port|--interactive) ;; --*) case "${2-}" in ""|--*) die "$1 needs a value, got '${2-}' (an empty unquoted variable is dropped by zsh)" ;; esac ;; esac
+  case "$1" in --no-port|--interactive|--helper) ;; --*) case "${2-}" in ""|--*) die "$1 needs a value, got '${2-}' (an empty unquoted variable is dropped by zsh)" ;; esac ;; esac
   case "$1" in
     --tier) tier=${2:?}; shift 2 ;;
     --model) model=${2:?}; shift 2 ;;
@@ -35,6 +37,8 @@ while [ $# -gt 0 ]; do
     --batch) batch=${2:?}; shift 2 ;;
     --runner) runner=${2:?}; shift 2 ;;
     --no-port) want_port=0; shift ;;
+    --helper) helper=1; want_port=0; shift ;;
+    --port) given_port=${2:?}; shift 2 ;;
     --interactive) interactive=1; shift ;;
     *) die "unknown flag $1" ;;
   esac
@@ -48,12 +52,23 @@ if [ "$stage" = release-port ]; then
   grep -v "^$n " "$ledger/ports" >"$ledger/ports.tmp"; mv "$ledger/ports.tmp" "$ledger/ports"; exit 0
 fi
 case "$stage" in lead|design|review|delta-review|fix) ;; *) die "unknown stage '$stage'" ;; esac
+phrases=$runner
+if [ $helper = 1 ]; then
+  case "$stage" in review|delta-review) ;; *) die "--helper is for review and delta-review only (a lead fixes its own findings)" ;; esac
+  [ -n "$wt" ] || die "--helper needs --wt <the lead's worktree>"
+  case "$runner" in orca) ;; subagent) phrases=helper ;; *) die "unknown runner '$runner' (orca | subagent)" ;; esac
+else
 case "$runner" in orca) ;; subagent) [ -n "$branch" ] || die "--runner subagent needs --branch <branch> (wt.sh init puts it into the subagent's worktree)" ;; *) die "unknown runner '$runner' (orca | subagent)" ;; esac
+fi
+if [ -n "$given_port" ]; then
+  case "$given_port" in *[!0-9]*) die "--port needs a number, got '$given_port'" ;; esac
+  want_port=0
+fi
 grep -q "<!-- stage:$stage -->" "$DIR/task-template.md" || die "no template block for $stage"
 
 wf_load
 if [ -z "$model" ]; then case $stage in review|delta-review) model=$WF_MODEL_STRONG ;; *) model=$WF_MODEL_DEFAULT ;; esac; fi
-port=""
+port=$given_port
 if [ "$want_port" = 1 ]; then
   lo=${WF_PORTS%-*}; hi=${WF_PORTS#*-}
   for ((p = lo; p <= hi; p++)); do
@@ -93,7 +108,7 @@ fi
 
 TITLE=$title N=$n STAGE=$stage TIER=$tier MODEL=$model BRANCH=$branch PR=${pr:-"(see issue)"} WT=${wt:-"(this worktree)"} \
 PROTO_PORT=${proto:-none} MODEL_STRONG=$WF_MODEL_STRONG MODEL_FAST=$WF_MODEL_FAST PORT=${port:-"(none: no dev server for this stage)"} LEDGER=$ledger BINDIR="~/.claude/agent-workflow/bin" DECIDE="$decide" \
-QUESTIONS=$questions STAGEKEY=$stage RUNNER=$runner SKILLDIR="~/.claude/skills/aw-coordinate" python3 -I -c '
+QUESTIONS=$questions STAGEKEY=$stage RUNNER=$runner PHRASES=$phrases SKILLDIR="~/.claude/skills/aw-coordinate" python3 -I -c '
 import os, re, sys
 t = open(sys.argv[1], encoding="utf-8").read()
 def block(name):
@@ -101,7 +116,7 @@ def block(name):
     return m.group(1)
 out = block("common") + block("stage:" + os.environ["STAGEKEY"])
 # the phrases of the runner (KEY=text lines) fill their placeholders first; they may hold placeholders themselves
-phrases = dict(l.split("=", 1) for l in block("phrases:" + os.environ["RUNNER"]).splitlines() if "=" in l)
+phrases = dict(l.split("=", 1) for l in block("phrases:" + os.environ["PHRASES"]).splitlines() if "=" in l)
 phrases["SP"] = " "  # a trailing space in a phrase, kept visible in the template
 # a phrase is the template'"'"'s own text and may hold placeholders (up to 3 levels); a value from the environment (an issue
 # title) is final: a `{{X}}` in it stays as written
@@ -114,6 +129,9 @@ def expand(text, depth=0):
 out = expand(out)
 sys.stdout.write(out)
 ' "$DIR/task-template.md"
+if [ $helper = 1 ] && [ "$runner" = orca ]; then
+  echo "HELPER: the lead of #$n started you in its worktree $wt; your preamble's coordinator is that lead and your worker_done goes to it. Never switch, rename or reset the branch there."
+fi
 if [ -n "$batch" ]; then
   [ "$stage" = lead ] || die "--batch is for the lead stage only"
   b=$(printf "%s" "$batch" | tr ',' ' ' | sed 's/[^0-9 ]//g; s/ \{1,\}/, #/g; s/^/#/')

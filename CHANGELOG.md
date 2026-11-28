@@ -45,6 +45,12 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
   the 20000 cut, and says when the log it prints was created by this run. The board contract's Options line is read
   from visible text only, and the fog wording of the Phases table is corrected.
 
+### Changed
+
+- `/aw-coordinate`: on the `reviewer` route the lead now starts its own independent reviewer (an Orca helper worker,
+  or a subagent in subagent mode), fixes the findings itself and has each fix round delta-reviewed, so the PR reaches
+  the merge queue without the coordinator starting reviewer, fix or delta-review workers. Helpers take no worker slot.
+
 ## [1.0.0] - 2026-11-28
 
 ### Breaking

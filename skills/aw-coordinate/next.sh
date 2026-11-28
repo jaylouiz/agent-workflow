@@ -27,7 +27,8 @@
 #        after --max-secs (default: until a change), 1 on an unreadable worker-show.
 #   --force (start, settle): start a queued task although a non-terminal Task of the Run already names its issue.
 #
-# Step 5 starts queued tasks while a slot is free (dispatched workers in the Run < --max, default WF_MAX_WORKERS)
+# Step 5 starts queued tasks while a slot is free (dispatched top-level workers in the Run < --max, default WF_MAX_WORKERS;
+# a worker's own helpers take no slot)
 # and a port is free (spec.sh exit 3 leaves the task queued): spec.sh > <ledger>/<n>-<stage>.spec, task-create,
 # worker-start. A queued task whose issue (`#<n>` leading the title, `#7+#8` batch titles included, or the spec's own `Issue #<n>` header) another
 # non-terminal Task of the Run already names is skipped as `duplicate` (failed-starts, exit 1 at the end): a second
@@ -161,10 +162,15 @@ settle() {
   fi
 }
 
-count_active() { # sets ACTIVE: dispatched workers in the Run (no subshell: a failing stage must exit the script)
+count_active() { # sets ACTIVE: dispatched top-level workers in the Run (no subshell: a failing stage must exit the script)
+  # A helper a worker started itself (a lead's reviewer) carries `projection.parent.taskId` = its creator's Task and takes
+  # no slot: its lead idles meanwhile. A parent Task not in the list (another Run) counts the row as top-level.
   # shellcheck disable=SC2046
   orca_o slots worker-list --environment local --json --full --limit 100 $(run_flag)
-  ACTIVE=$(jq -r '[.result.workers[]? | select(.dispatchStatus == "dispatched")] | length' "$TMP/out") || fail slots "unreadable worker-list"
+  ACTIVE=$(jq -r '[.result.workers[]?.taskId] as $tasks
+    | [.result.workers[]? | select(.dispatchStatus == "dispatched")
+       | select((.projection.parent.taskId // null) as $p | $p == null or ($tasks | index($p)) == null)] | length' "$TMP/out") ||
+    fail slots "unreadable worker-list"
 }
 
 drop_line() { tail -n +2 "$ledger/queue" >"$ledger/queue.tmp"; mv "$ledger/queue.tmp" "$ledger/queue"; }

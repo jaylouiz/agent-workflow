@@ -13,6 +13,8 @@ NO_ASK=; no `ask` to the coordinator
 REPORT=worker_done body
 REPORT_IN=`worker_done`
 LEAD_DONE=worker_done --outcome succeeded with a body starting `READY #{{N}} PR <url> route=<lead|reviewer>` (or `PARKED #{{N}} D<k>`, `ROUTED #{{N}} needs-design`; could not finish (no PR, no access): --outcome failed, `FAILED #{{N}}: <reason>`). Every other stage: red checks or open findings are a `succeeded` report, never `failed`.
+HELPER_START=`orca orchestration worker-start --from <your orca_session_id> --spec-file <brief> --worktree current --agent claude --model {{MODEL_STRONG}} --task-title "#{{N}} <stage> (helper)" --json`, then end your turn: its `worker_done` wakes you (the Stop hook lets you end after a `worker-start`). Its questions reach you as `ask`s: answer with `reply`
+HELPER_STOP=; one still dispatched in `worker-list --run <your run>` (rows whose `projection.parent.taskId` is your task) is stopped with `orca orchestration worker-stop --dispatch <id>`
 <!-- /phrases -->
 <!-- phrases:subagent -->
 START=You are a Claude Code subagent of the coordinator session, in a git worktree of your own. Your first command: `{{SKILLDIR}}/wt.sh init {{BRANCH}}` (it puts the stage's branch into this worktree; on a non-zero exit change nothing and end with `FAILED #{{N}}: <its message>`). Your final message is your only report: its first line is the result line this brief names, then three sentences (what you did, what you found, what is left). Before it, commit and push the branch: the next stage takes the branch over from `origin`, and the harness may remove this worktree. A skill named here (`/aw-build {{N}}`) is called with the Skill tool; without that tool, read its `SKILL.md` under `~/.claude/skills/` and follow it. Then:{{SP}}
@@ -25,6 +27,22 @@ NO_ASK=
 REPORT=final message
 REPORT_IN=your final message
 LEAD_DONE=End with a final message starting `READY #{{N}} PR <url> route=<lead|reviewer>` (or `PARKED #{{N}} D<k>`, `ROUTED #{{N}} needs-design`; could not finish (no PR, no access): `FAILED #{{N}}: <reason>`). Red checks or open findings are still `READY`, never `FAILED`.
+HELPER_START=`Agent` with `subagent_type: "general-purpose"`, `model: {{MODEL_STRONG}}`, `run_in_background: false`, no `isolation` (it works in your worktree), `description: "#{{N}} <stage>"` and the prompt `Your task is the brief in <brief>: read it completely, then do exactly that.`; its final message is its report
+HELPER_STOP=
+<!-- /phrases -->
+<!-- phrases:helper -->
+START=You are a helper of the lead of #{{N}}, not of the coordinator. Work only in the lead's worktree {{WT}}: `cd {{WT}}` first; never switch, rename or reset its branch. Your final message is your only report: its first line is the result line this brief names, then three sentences (what you did, what you found, what is left). A skill named here is called with the Skill tool; without that tool, read its `SKILL.md` under `~/.claude/skills/` and follow it. Then:{{SP}}
+PARK=end with a final message starting `PARKED #{{N}} D<k>`
+TURN=Never end while a `run_in_background` job of your own (E2E, server) is still running: wait for it with Monitor. You cannot reach the lead mid-run: decide and `record` a two-way choice; a one-way one parks.
+REBASE=Never rebase or force-push.
+FINDINGS=Put longer findings into a file in the ledger's directory and name its path in your final message.
+BRANCH_STEP=
+NO_ASK=
+REPORT=final message
+REPORT_IN=your final message
+LEAD_DONE=
+HELPER_START=
+HELPER_STOP=
 <!-- /phrases -->
 <!-- common -->
 Issue #{{N}}: {{TITLE}}. Stage: {{STAGE}}. Tier: {{TIER}}.
@@ -38,9 +56,13 @@ Change, in order (skip a step whose result already exists: the issue is `ready` 
 1. Issue labelled `needs-spec`, or `ready` without the issue standard (`~/.claude/agent-workflow/reference/issue-rules.md`) (Problem & job, Solution, UACs): run `/aw-specify {{N}}` autonomously (its Complete track when only the standard is missing). Approach choices are two-way unless they hit a one-way item: choose, record (`## Decisions` + `decide.sh record`), continue{{NO_ASK}}. A route to `needs-design`: stop with {{REPORT}} `ROUTED #{{N}} needs-design`.
 2. Run `/aw-build {{N}}` in this worktree: {{BRANCH_STEP}}.
 3. Right after `gh pr create`: `{{BINDIR}}/merge-pr.sh route <pr>`.
-   - `reviewer`: add `## Review` with the single line `route: reviewer · <reason>` to the PR body (`gh pr edit <pr> --body-file`) and finish (step 5). A separate reviewer takes over.
+   - `reviewer`: add `## Review` with the single line `route: reviewer · <reason>` to the PR body (`gh pr edit <pr> --body-file`), then run the route yourself with an independent reviewer helper (it writes `## Review`; step 4 is the lead route's):
+     a. Brief: `{{SKILLDIR}}/spec.sh review {{N}} --helper --runner {{RUNNER}} --ledger {{LEDGER}} --pr <pr> --wt <this worktree's absolute path> [--port <your PORT, when it is a number>] > {{LEDGER}}/{{N}}-review.spec`. Your own dev server (a `run_in_background` job) holds that port: stop it first, by its port's PID, so the helper's server can start on it (you start yours again after the helper reported). Start the helper: {{HELPER_START}}. It reports `REVIEWED #{{N}} PR #<pr> open=<k>`; never edit its findings or its `route:` line.
+     b. `open=<k>` (k > 0): one fix round: `{{BINDIR}}/rounds.sh start {{N}} <pr>`; fix each `-> open` line (test first where it is logic, its sibling cases too, verify, push); only a line you fixed becomes `-> fixed <sha>`, you never dismiss one: a finding you think does not hold stays `-> open`, its evidence goes into a file you pass to the delta-review brief with `--extra <file>` (the helper decides, and may dismiss it); `rounds.sh fixed {{N}} <pr>`; then a delta-review helper the same way (`spec.sh delta-review …`, brief `{{LEDGER}}/{{N}}-delta-review.spec`) and `rounds.sh delta {{N}} <pr> open=<m>` with its count (`rounds.sh delta {{N}} <pr> skipped` instead of the helper only when every finding was fixed and the fix touches docs or comments only: a round that leaves a line unfixed is always delta-reviewed). At most 2 rounds (`rounds.sh start` refuses a third): a line still `-> open` then stays (the coordinator holds the merge).
+     c. The helper cannot be started (an error, nesting refused, no `Agent` tool): keep the `route: reviewer` line, put `reviewer: not started (<reason>)` into {{REPORT_IN}} and finish (step 5); the coordinator starts the reviewer.
+     d. Before step 5 you have read every helper's report{{HELPER_STOP}}.
    - `lead`: run `/code-review <pr>` (findings only: no `--fix`, never `ultra`; if it forks a background agent, wait with Monitor). Classify each finding by severity and introduced-by-PR, and check it against the issue's ACs (the review fork does not know the spec and flags spec'd behaviour). Fix every finding of medium or higher the PR introduced, plus confirmed regressions; at most 2 fix rounds, each followed by `/code-review` on the fix commits only. Other lows: list them; real defects outside the PR become `inbox` issues (when `gh issue create` is denied, put each under "Inbox to file" in the PR body and name them in {{REPORT_IN}}; the coordinator files them). Then check the PR-body lines the project's `wf_pr_body_check` requires as a reviewer would: when one names the E2E specs for the merge gate, `rg` the labels and test ids of every element the diff changes in the project's E2E specs, and run and add each spec that asserts on them.
-4. Write `## Review` into the PR body, exactly this format (merge-pr.sh parses it):
+4. Route `lead`: write `## Review` into the PR body, exactly this format (merge-pr.sh parses it):
    ```
    ## Review
    route: lead · by: <your model>
@@ -75,7 +97,7 @@ Observable acceptance: the `## Review` section; {{REPORT}} starting `REVIEWED #{
 <!-- /stage -->
 <!-- stage:delta-review -->
 Target: PR #{{PR}} for issue #{{N}}, in worktree {{WT}}: the fix commits since the last review only (`git diff <last reviewed sha>..HEAD`; `git range-diff` after a rebase), against the previous `## Review`.
-Change: findings only, no edits. Confirm each `-> fixed <sha>` line, set any finding the fix did not resolve back to `-> open`, add new findings the fix introduced. Update only the `## Review` section, same format, `by: {{MODEL}}`; replace the earlier `route:` line with yours. Check that each fix also covers the finding's sibling cases (other breakpoints, tiles, variants).
+Change: findings only, no edits. Confirm each `-> fixed <sha>` line, set any finding the fix did not resolve back to `-> open`, add new findings the fix introduced. A finding the lead left `-> open` with evidence in your brief (the fix worker may not dismiss it): set it `-> dismissed: <reason>` only when the evidence holds up against the code, else it stays `-> open`. Update only the `## Review` section, same format, `by: {{MODEL}}`; replace the earlier `route:` line with yours. Check that each fix also covers the finding's sibling cases (other breakpoints, tiles, variants).
 Ownership: the PR body's `## Review` section only.
 Observable acceptance: {{REPORT}} starting `REVIEWED #{{N}} PR #{{PR}} open=<count>`.
 <!-- /stage -->
