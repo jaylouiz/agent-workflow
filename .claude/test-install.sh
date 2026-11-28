@@ -132,7 +132,18 @@ eq "inbox own copy: one note that it can be removed" "$(grep -c "skills/$OLD_INB
 check "inbox own copy: no rename map" '! grep -q "skills were renamed" "$T/out"'
 run --yes; check "inbox own copy: a rerun keeps it" '[ "$(cat "$C/skills/$OLD_INBOX/SKILL.md")" = mine ]'
 new; mkdir -p "$C/skills" "$T/own-inbox"; ln -s "$T/own-inbox" "$C/skills/$OLD_INBOX"; run --yes
-check "inbox own link elsewhere: kept and noted" '[ "$(readlink "$C/skills/$OLD_INBOX")" = "$T/own-inbox" ] && grep -q "own copy" "$T/out"'
+check "inbox own link elsewhere: kept" '[ "$(readlink "$C/skills/$OLD_INBOX")" = "$T/own-inbox" ]'
+eq "inbox own link elsewhere: one note" "$(grep -c "own copy" "$T/out")" 1
+# old names this checkout owns get no note: a compat link, and a real folder under a compat name (link() names that)
+OLD_RETRO=$(renames | awk '$2 == "aw-retro" { print $1 }')
+new; mkdir -p "$C/skills/$OLD_RETRO"; run --yes
+check "compat name, real folder: kept, no own-copy note" '[ -d "$ROOT/compat/$OLD_RETRO" ] && [ -d "$C/skills/$OLD_RETRO" ] && [ ! -L "$C/skills/$OLD_RETRO" ] && ! grep -q "own copy" "$T/out"'
+run --yes; check "compat links: no own-copy note" '! grep -q "own copy" "$T/out"'
+# a pre-v1 install that also keeps the hand-made copy: the rename map leaves that line out
+OLD_DESIGN=$(renames | awk '$2 == "aw-ui-design" { print $1 }')
+new; mkdir -p "$C/skills/$OLD_INBOX"; ln -s "$ROOT/skills/$OLD_DESIGN" "$C/skills/$OLD_DESIGN"; run --yes
+check "own copy + old link: the map is printed" '[ -n "$OLD_DESIGN" ] && grep -qxF "  /$OLD_DESIGN -> /aw-ui-design" "$T/out"'
+check "own copy + old link: no map line for the kept copy" '! grep -qF "/$OLD_INBOX -> " "$T/out"'
 
 # a link to a removed skill of this checkout is dropped
 new; mkdir -p "$C/skills"; ln -s "$ROOT/skills/gone-skill" "$C/skills/gone-skill"; run --yes

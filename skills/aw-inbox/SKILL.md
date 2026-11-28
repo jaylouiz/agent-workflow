@@ -2,7 +2,7 @@
 name: aw-inbox
 description: Use when GitHub issues labelled `inbox` (unsorted out-of-scope findings) pile up and need triage, when asked to "dispatch", "sort", "triage" or "clean up the inbox", or before an orchestration run that should include inbox items. Routes each one into a lane, merges, splits or closes it with evidence, or keeps it with a question. Works in any repo the user owns with a GitHub tracker. Never designs, specifies or edits code.
 argument-hint: "[issue numbers to limit the run] [delete]"
-allowed-tools: Bash(gh issue *) Bash(gh label list *) Bash(gh label create *) Bash(gh pr list *) Bash(gh pr view *) Bash(gh repo view *) Bash(git log *) Bash(git grep *) Bash(git fetch *) Bash(git show *) Bash(rg *) Bash(~/.claude/agent-workflow/bin/issue-status.sh *) Bash(~/.claude/agent-workflow/bin/decide.sh *)
+allowed-tools: Bash(gh issue view *) Bash(gh issue list *) Bash(gh issue edit *) Bash(gh issue close *) Bash(gh issue create *) Bash(gh label list *) Bash(gh label create *) Bash(gh pr list *) Bash(gh pr view *) Bash(gh repo view *) Bash(git log *) Bash(git grep *) Bash(git fetch *) Bash(git show *) Bash(~/.claude/agent-workflow/bin/issue-status.sh *) Bash(~/.claude/agent-workflow/bin/decide.sh *)
 hooks:
   PreToolUse:
     - matcher: Bash
@@ -23,13 +23,13 @@ Lanes, triage rule and issue standard: `~/.claude/agent-workflow/reference/issue
 2. Lanes and hold labels: the profile's "Labels" (`needs-design` -> `needs-spec` -> `ready` by default; `on-hold` always holds).
 3. `gh label list --limit 200`: the lane and context labels you may use. Create at most the lane labels from step 2 (`gh label create <l> --force`); never invent area or type labels.
 4. Caller: **user** (invoked directly) or **agent** (an orchestrator or worker preamble, Task/Dispatch IDs, a calling agent's prompt, `/aw-coordinate` screening). This decides how questions are asked (section 3).
-5. `git fetch` the default branch; code evidence is read from `origin/<default>` (`git show`, `git grep`, or `rg` (if installed; otherwise `git grep`) on a clean checkout of it), never from the working tree.
+5. `git fetch` the default branch; code evidence is read from `origin/<default>` (`git grep <pattern> origin/<default>`, `git show origin/<default>:<path>`), never from the working tree (it may be a feature branch).
 
 ## 1. Screen everything first (no writes yet)
 
 1. `gh issue list --label inbox --state open --limit 200 --json number,title,body,labels,comments,createdAt` (or just the numbers passed in).
 2. Overlap context: `gh issue list --state open --limit 300 --json number,title,labels,body` and `gh issue list --state closed --limit 100 --json number,title,stateReason,closedAt`; `gh issue list --search "<keywords>" --state all` per inbox issue for older hits; `gh pr list --state all --search "<keywords>"` for fixes already made.
-3. Check each issue's premise first, as the triage rule says (the entry point, the claimed behaviour, on the default branch): a wrong premise is a **close**, not a lane.
+3. Check each issue's premise first, as the triage rule says (the entry point, the claimed behaviour), with one `git grep` on `origin/<default>`: a wrong premise is a **close**, not a lane.
 4. Per inbox issue decide one verdict:
 
 | Verdict | When | Action (section 2) |
@@ -50,9 +50,9 @@ Confidence rule: **close** needs proof (fixing commit or PR, code read on the de
 
 ## 2. Apply
 
-- **Promote:** `gh issue edit <n> --remove-label inbox --add-label <lane>[,<context labels>]`. An issue carrying a hold label gets nothing beyond removing `inbox` and adding context labels.
+- **Promote:** `gh issue edit <n> --remove-label inbox --add-label <lane>[,<context labels>]`. A hold label stays as it is: the issue still gets its lane (the hold keeps every stage from starting), so it is not lost when the hold is lifted.
 - **Fog:** `decide.sh note <n> "Triage: the direction is open. <the open questions about problem, outcome or direction>"`, then `gh issue edit <n> --remove-label inbox` and `~/.claude/agent-workflow/bin/issue-status.sh fog <n>`.
-- **Merge:** pick the clearest or oldest non-inbox issue as survivor; append each absorbed issue's substance to the survivor body under `## Absorbed from #x` (keep the original wording short, link it). Then `gh issue close <x> --duplicate-of <survivor>` and a note `Merged into #<survivor>.` If the survivor already has a spec (`ready`), note it there instead of rewriting its spec, and put it back to `needs-spec` only if the absorbed scope changes the spec.
+- **Merge:** pick the survivor: an existing non-inbox issue if one covers the work, else the clearest or oldest of the inbox issues (then its own verdict, usually promote, applies); append each absorbed issue's substance to the survivor body under `## Absorbed from #x` (keep the original wording short, link it). Then `gh issue close <x> --duplicate-of <survivor>` and a note `Merged into #<survivor>.` If the survivor already has a spec (`ready`), note it there instead of rewriting its spec, and put it back to `needs-spec` only if the absorbed scope changes the spec.
 - **Split:** `gh issue create` one issue per concern with that part's own verdict labels (`inbox` again only if the part is a **question**), body = the part's text + `Split from #<n>`. Then close the original (`--reason "not planned"`, a note listing the new issues) or, if one concern stays, narrow its body and note the split links.
 - **Close:** `gh issue close <n> --reason "not planned"` (obsolete, superseded, fixed elsewhere, wrong premise) or `--duplicate-of <x>`, plus one note with the evidence: `Fixed by <PR/commit>` / `Superseded by #x` / `Duplicate of #x` / `No longer applies: <file:line on <default>>`.
 - **Question:** keep `inbox`, note `Triage question: <one question, why it is unclear, options if any>`.
@@ -61,7 +61,7 @@ Confidence rule: **close** needs proof (fixing commit or PR, code read on the de
 
 ## 3. Open questions
 
-- **User caller:** after posting the notes, ask with `AskUserQuestion`, batched, at most 4 questions per call (one per issue, options = promote / close / keep). Apply the answers, then update the table.
+- **User caller:** after posting the notes, ask with `AskUserQuestion`, batched, at most 4 questions per call (one per issue, options = the lanes the triage rule allows for it (`needs-design`, `needs-spec`, `ready` only if the body meets the issue standard), close, keep in `inbox`). Apply the answers, then update the table.
 - **Agent caller:** never prompt the user. Send the questions to the calling agent through its ask channel (if one exists, e.g. the Orca preamble's `ask` command; otherwise list them in the final report). The issue notes stay either way.
 
 ## 4. Report

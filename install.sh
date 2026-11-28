@@ -542,7 +542,10 @@ say "Settings: $SETTINGS_FILE (bash $CLAUDE_DIR/agent-workflow/bin/settings.sh s
 if [ "$RENAMED" = 1 ]; then
   say ""
   say "The skills were renamed (type /aw- to list them); the old names are gone:"
-  renames | while read -r old new; do say "  /$old -> /$new"; done
+  renames | while read -r old new; do
+    { [ -e "$CLAUDE_DIR/skills/$old" ] && [ ! -e "$ROOT/compat/$old" ]; } && continue # the user's own copy, noted above
+    say "  /$old -> /$new"
+  done
   say "The shared scripts moved to $CLAUDE_DIR/agent-workflow/bin/; the old script paths keep working for one release."
 fi
 note=$(config_dir_note); [ -z "$note" ] || { say ""; warn "WARNING: $note"; }
