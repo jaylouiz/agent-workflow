@@ -112,6 +112,21 @@ check "over 15 KB: convention named" 'echo "$out" | grep -qF "Full text: .claude
 head -c 5000 /dev/zero | tr '\0' x >>"$P"
 check "over 20 KB: split now" 'bash "$S" profile "$P" | grep -q "over the 20 KB limit"'
 eq "missing profile is silent" "$(bash "$S" profile "$T/none.md")" ""
+# pointers and partials
+mkdir -p "$R/.claude/issue-workflow"
+printf '# p\n\n<!-- profile-template: %s -->\n\n## Big\n\nFull text: .claude/issue-workflow/big.md (read when: build)\n' "$want" >"$P"
+out=$(bash "$S" profile "$P")
+check "pointer without partial: named" 'echo "$out" | grep -qF "pointer without its partial: .claude/issue-workflow/big.md"'
+printf 'x\n' >"$R/.claude/issue-workflow/big.md"
+eq "pointer with partial: silent" "$(bash "$S" profile "$P")" ""
+printf 'x\n' >"$R/.claude/issue-workflow/old.md"
+out=$(bash "$S" profile "$P")
+check "partial without pointer: named" 'echo "$out" | grep -qF "partial no pointer names: .claude/issue-workflow/old.md"'
+check "partial without pointer: only that one" '[ "$(echo "$out" | wc -l | tr -d " ")" = 1 ]'
+printf '# p\n\n<!-- profile-template: %s -->\n\n## Big\n\nFull text: .claude/issue-workflow/old.md\n\nconvention `Full text: .claude/issue-workflow/<slug>.md (read when: x)`\n' "$want" >"$P"
+rm -f "$R/.claude/issue-workflow/big.md"
+eq "pointer without suffix, quoted convention: silent" "$(bash "$S" profile "$P")" ""
+rm -rf "$R/.claude/issue-workflow"
 # show ends with the check for the repo's own profile
 printf '# p\n\n## Labels\n' >"$R/.claude/issue-workflow.md"
 check "show prints the version line" 'bash "$S" show | grep -q "^profile older than the template"'
