@@ -50,6 +50,9 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ### Fixed
 
+- The guard hook lets a help call through (`gh pr create --help`, `gh issue comment 5 -h`, `gh pr merge 5 --help && …`)
+  instead of blocking it as the real command; a help word gh reads as a flag value (`--title --help`) or after `--`
+  is still checked.
 - The guard hook checks `gh pr create|edit` and `gh issue comment|edit|create` also when a flag sits before or
   between the command group and the subcommand (`gh pr -R owner/repo create`, `gh -R owner/repo issue comment`), and
   for the aliases `gh pr new` and `gh issue new`; before, those spellings skipped every check.
