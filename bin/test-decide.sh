@@ -19,7 +19,7 @@ cat >"$T/bin/gh" <<'STUB'
 T=$(dirname "$(dirname "$0")")
 case "$1 $2" in
   "issue list") case "$*" in *--label*on-hold*) [ ! -f "$T/held" ] || cat "$T/held" ;; *agent-decided*comments*) cat "$T/agent.json" ;; *--label*needs-decision*) [ -e "$T/nolabel" ] && echo '[]' || cat "$T/needs.json" ;; *comments*) cat "$T/needs.json" ;; *--jq*) echo 0 ;; *) echo '[]' ;; esac ;;
-  "issue view") case "$*" in *"--json comments"*) jq '.[0].comments' "$T/needs.json" ;; *"--json number,url,comments"*) [ ! -e "$T/viewfail" ] || { echo "gh: could not read the issue" >&2; exit 1; }; jq '.[0]' "$T/needs.json" ;; *) cat "$T/state-$3" 2>/dev/null || echo OPEN ;; esac ;;
+  "issue view") case "$*" in *"--json comments"*) jq '.[0].comments' "$T/needs.json" ;; *"--json number,url,comments"*) [ ! -e "$T/viewjunk" ] || { echo "<html>"; exit 0; }; [ ! -e "$T/viewfail" ] || { echo "gh: could not read the issue" >&2; exit 1; }; jq '.[0]' "$T/needs.json" ;; *) cat "$T/state-$3" 2>/dev/null || echo OPEN ;; esac ;;
   "issue comment") while [ $# -gt 0 ]; do [ "$1" = --body-file ] && cat "$2" >>"$T/posted"; shift; done ;;
   "issue edit") echo "$*" >>"$T/edits" ;;
   "label create") ;;
@@ -189,6 +189,8 @@ REQ
 : >"$T/posted"; eq "request prints its id" "$(bash "$D" request 7 "$T/multi.md" 2>&1)" "D1"
 cp "$T/posted" "$T/req-multi.md"
 eq "request keeps the marker on line 1" "$(head -1 "$T/posted")" "<!-- decision-request D1 -->"
+printf '<!-- decision-request D1 -->\nPick?\n<details><summary>Details</summary>\nOptions with screenshots: hidden\n</details>\n' >"$T/ovd.md"
+eq "reader: an Options line inside <details> is not the overview" "$(python3 -I "$DIR/contract_reader.py" "$T/ovd.md" | jq -r '.overview')" null
 eq "request links the overview instead of describing the options" "$(grep -c '^Options with screenshots: https://github.com/acme/widgets/issues/7#issuecomment-1$' "$T/posted")" 1
 eq "legend: one line per question, keywords in brackets, ★ bold" "$(grep -F '**1 Shell:**' "$T/posted")" "+ **1 Shell:** A (back on top, today) · **B ★ (footer bar)** · C (top stepper)"
 eq "answer block is prefilled with the recommendations" "$(sed -n '/^```$/,/^```$/p' "$T/posted" | tr '\n' '|')" '```|Decision D1:|1 Shell: B (footer bar)|2 Heading: A (hidden)|```|'
@@ -321,6 +323,16 @@ eq "resume passes a long answer on in full (status shows 1000 chars of it)" "$(p
 eq "the log keeps one screen of a long answer and marks the cut" "$(tail -1 "$T/logs/acme/widgets/7.md" | grep -c ' … (cut: the full answer is the comment on the issue)$')/$(tail -1 "$T/logs/acme/widgets/7.md" | wc -c | awk '{print ($1 < 1200) ? "short" : "long"}')" "1/short"
 jq -n --arg t "$now" --arg a "$(python3 -c 'print("x" * 20500)')" '[{number: 7, url: "u", comments: [{body: "<!-- decision-request D1 -->\nPick D1?", createdAt: $t}, {body: $a, createdAt: $t}]}]' >"$T/needs.json"; resume
 eq "an answer over 20000 chars is marked as cut" "$(printf '%s\n' "$out" | sed -n 1p | grep -c 'x … (cut: the full answer is the comment on the issue)$')" 1
+eq "status marks the cut of a long answer" "$(bash "$D" status | sed -n 1p | grep -c ' … (cut: the full answer is the comment on the issue)$')" 1
+jq -n --arg t "$now" --arg a "$(python3 -c 'print("x" * 20000)')" '[{number: 7, url: "u", comments: [{body: "<!-- decision-request D1 -->\nPick D1?", createdAt: $t}, {body: $a, createdAt: $t}]}]' >"$T/needs.json"; resume
+eq "an answer of exactly 20000 chars is not marked as cut" "$(printf '%s\n' "$out" | sed -n 1p | grep -c '(cut')" 0
+jq -n --arg t "$now" --arg a "$(python3 -c 'print("é" * 1500)')" '[{number: 7, url: "u", comments: [{body: "<!-- decision-request D1 -->\nPick D1?", createdAt: $t}, {body: $a, createdAt: $t}]}]' >"$T/needs.json"
+rm -rf "$T/logs"; out=$(LC_ALL=C bash "$D" resume 7 2>/dev/null)
+eq "C locale: the log keeps 1000 characters of a non-ASCII answer, whole" "$(tail -1 "$T/logs/acme/widgets/7.md" | grep -o 'é' | wc -l | tr -d ' ')" 1000
+eq "a log this run created is said so" "$(printf '%s\n' "$out" | sed -n 2p | grep -c 'no log on this machine before this run')" 1
+jq '.[0].state = "CLOSED"' "$T/needs.json" >"$T/c.json"; cp "$T/needs.json" "$T/n.bak"; cp "$T/c.json" "$T/needs.json"; : >"$T/posted"; : >"$T/edits"; resume
+eq "resume on a closed issue: closed, exit 2, nothing written" "$code/$(printf '%s\n' "$out" | sed -n 1p)/$(wrote)" "2/closed  #7/0/0"
+cp "$T/n.bak" "$T/needs.json"
 rm -rf "$T/logs"; mkdir -p "$T/logs/acme"; : >"$T/logs/acme/widgets" # the log cannot be written: a file sits where its directory goes
 thread "$T/needs.json" 'req D1' 'Decision D1: B'; : >"$T/posted"; : >"$T/edits"; out=$(bash "$D" resume 7 2>"$T/err"); code=$?
 eq "resume without a writable log still resolves and says there is no log" "$code/$(printf '%s\n' "$out" | tr '\n' '|')/$(grep -c 'No such file\|Not a directory' "$T/err" | tr -d ' ')" "0/resumed D1 with: Decision D1: B|log: $T/logs/acme/widgets/7.md (no log on this machine)|/0"
@@ -356,6 +368,13 @@ out=$(bash "$D" resolve 7 B D1 2>/dev/null); code=$?
 eq "resolve on an on-hold issue: held, exit 2, nothing written" "$code/$(printf '%s\n' "$out" | sed -n 1p)/$(wrote)" "2/held  #7: label on-hold/0/0"
 eq "status shows a held issue as held, not answered" "$(bash "$D" status 2>/dev/null | head -1)" "held     #7 D1: label on-hold (an answer is not taken while it holds)"
 rm -f "$T/held"
+# a failed label read is not "not held"
+thread "$T/needs.json" 'req D1' 'Decision D1: B'; : >"$T/posted"; : >"$T/edits"; touch "$T/viewfail"
+out=$(bash "$D" resolve 7 B 2>&1); code=$?; rm -f "$T/viewfail"
+eq "resolve with an unreadable issue: exit 1, nothing written" "$code/$(wrote)/$(printf '%s' "$out" | grep -c 'cannot read the labels')" "1/0/0/1"
+thread "$T/needs.json" 'req D1' 'Decision D1: B'; : >"$T/posted"; : >"$T/edits"; touch "$T/viewjunk"
+out=$(bash "$D" resolve 7 B 2>&1); code=$?; rm -f "$T/viewjunk"
+eq "resolve with a non-JSON label read: exit 1, nothing written" "$code/$(wrote)" "1/0/0"
 eq "the usage lists held" "$(bash "$D" | grep -c 'held  #<n>: label on-hold. (the issue')" 1
 
 # ---- golden fixtures of the board client contract (docs/contract.md, docs/contract-fixtures/) ----

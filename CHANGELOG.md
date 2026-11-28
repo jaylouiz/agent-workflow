@@ -7,11 +7,43 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ## [Unreleased]
 
+### Breaking
+
+- The old script paths are gone: `~/.claude/skills/orchestrate-gh-issues/<script>`,
+  `~/.claude/skills/aw-orchestrate/<script>` and `~/.claude/skills/workflow-retro/ledger.sh` (the `compat/` folders
+  that served them for v1.0.0). Use `~/.claude/agent-workflow/bin/<script>` for the shared scripts,
+  `~/.claude/skills/aw-coordinate/` for the coordinator's own and `~/.claude/skills/aw-retro/ledger.sh` for the
+  ledger. Run `install.sh --update` (it drops the leftover links, never a real folder) and restart open sessions and
+  coordinators. The skill rename map stays in [compat/renames](compat/renames).
+
 ### Added
 
+- New skill `/aw-inbox`: triages the open `inbox` issues (screens all first, then routes each into a lane, merges,
+  splits or closes it with evidence, or keeps it with a question). It ships here now and replaces a
+  `gh-inbox-dispatcher` skill you may have kept by hand: `install.sh` leaves such a copy in `~/.claude/skills/`
+  untouched and says it can be removed.
 - `issue-status.sh cutover [--apply]` moves the `phase:*` labels of open issues to GitHub issue statuses (dry run by
   default, safe to rerun); `/aw-setup` detects whether a repo has issue statuses and recommends `WF_PHASE_LABELS=off`
   only then. This repo runs with the switch off. Steps: docs/phase-label-cutover.md.
+- `settings.sh profile` reports a `Full text:` pointer whose partial is missing and a partial no pointer names.
+
+### Fixed
+
+- The task template lists the ledger kinds (a test keeps it in sync with `ledger.sh kinds`); `/aw-orca-review` finds the
+  installed Orca version on Linux through `orca --version` when there is no macOS app bundle.
+- `/aw-setup` writes the "Orchestration" section, `WF_PORTS` and asks for max workers without Orca too: the subagent
+  coordinator uses them.
+
+### Fixed
+
+- The guard hook checks `gh pr create|edit` and `gh issue comment|edit|create` also when a flag sits before or
+  between the command group and the subcommand (`gh pr -R owner/repo create`, `gh -R owner/repo issue comment`), and
+  for the aliases `gh pr new` and `gh issue new`; before, those spellings skipped every check.
+- `decide.sh status` marks an answer it cuts at 1000 characters (`… (cut: …)`), and the coordinator reads the full one
+  before it resolves. `decide.sh resolve` stops with exit 1 when it cannot read the issue's labels (it used to go on
+  as if the issue were not on hold); `resume` stops on a closed issue, counts characters (not bytes) for the log and
+  the 20000 cut, and says when the log it prints was created by this run. The board contract's Options line is read
+  from visible text only, and the fog wording of the Phases table is corrected.
 
 ### Changed
 

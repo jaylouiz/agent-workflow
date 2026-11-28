@@ -154,5 +154,8 @@ echo 'Fix {{BRANCH}} and {{N}} in {{DECIDE}}' >"$TITLE_FILE"
 out=$(bash "$DIR/spec.sh" lead 9 --ledger "$T/ledger" --no-port 2>&1)
 check "a title with placeholders is not expanded" 'printf "%s" "$out" | head -1 | grep -qF "Issue #9: Fix {{BRANCH}} and {{N}} in {{DECIDE}}."'
 rm -f "$TITLE_FILE"
+# the kinds the template's Ledger line lists are exactly those of ledger.sh kinds (#27)
+want=$(bash "$DIR/../aw-retro/ledger.sh" kinds | awk 'NF{print $1}' | paste -sd, - | sed 's/,/, /g')
+check "task-template lists the ledger kinds (in sync with ledger.sh kinds)" 'grep -qF "(kinds: $want;" "$DIR/task-template.md"'
 echo "spec: $((n - fail))/$n passed"
 [ $fail = 0 ]

@@ -1,1 +1,0 @@
-../../bin/proto-serve.sh

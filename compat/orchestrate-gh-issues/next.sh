@@ -1,1 +1,0 @@
-../../skills/aw-coordinate/next.sh

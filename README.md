@@ -33,18 +33,18 @@ A question only you can answer **parks** the issue as a comment. Answer there an
 - macOS: `brew install gh jq python`; the system `bash` and `git` do.
 - Linux: `sudo apt install jq python3 lsof`, and `gh` from [GitHub's apt/rpm repository](https://github.com/cli/cli/blob/trunk/docs/install_linux.md) (distribution packages are older than `GH_MIN`); `lsof` is only for prototype previews.
 - `bash install.sh --check` (run in your clone of this repo) checks all of it and changes nothing. CI runs the test suite on macOS and Ubuntu.
-- Optional, not shipped here: `/gh-inbox-dispatcher`, `/ui-canvas`, `harvesting-session-knowledge` and the Impeccable plugin. `/code-review` is built into Claude Code. A step whose tool is missing is skipped or reported, or takes the fallback its skill names.
+- Optional, not shipped here: `/ui-canvas`, `harvesting-session-knowledge` and the Impeccable plugin. `/code-review` is built into Claude Code. A step whose tool is missing is skipped or reported, or takes the fallback its skill names.
 
 ## Without and with Orca
 
 | | Without Orca | With Orca |
 |---|---|---|
-| Skills | `/aw-setup`, `/aw-ui-design`, `/aw-specify`, `/aw-build`, `/aw-retro`, `/code-review`, and `/aw-coordinate <issues>` in subagent mode | the same; `/aw-coordinate` runs the stages as Orca workers |
+| Skills | `/aw-setup`, `/aw-ui-design`, `/aw-specify`, `/aw-build`, `/aw-inbox`, `/aw-retro`, `/code-review`, and `/aw-coordinate <issues>` in subagent mode | the same; `/aw-coordinate` runs the stages as Orca workers |
 | Workers of `/aw-coordinate` | background subagents, each in its own git worktree; they report once, at the end | Orca workers in their own terminals: you can watch and message them |
 | When the session ends | the run stops; run `/aw-coordinate <issues>` again to go on | Orca wakes the coordinator; many issues run as waves |
 | Decisions | the issue parks; `~/.claude/agent-workflow/bin/decide.sh status` lists what waits; rerun the skill after answering | the coordinator sends one digest and restarts the worker after your answer |
 | Settings | all in [Settings](#settings) | all |
-| Profile sections | all but "Orchestration" | all |
+| Profile sections | all | all |
 
 Without `orca` on PATH, `/aw-coordinate 12 15 #18` runs in subagent mode: it screens and batches the issues, runs each stage as a subagent (up to `WF_MAX_WORKERS` at once, `1` for one after the other), parks on decision requests, routes the review through `/code-review` and merges. The word `subagents` in the input picks that mode with Orca too. Both modes follow [reference/coordination.md](reference/coordination.md).
 
@@ -64,7 +64,7 @@ Without `orca` on PATH, `/aw-coordinate 12 15 #18` runs in subagent mode: it scr
 - **Global rules**: the author's [global/CLAUDE.md](global/CLAUDE.md), off by default. The prompt prints one line per rule, with `needs:` where a rule names an optional skill. On: linked as `~/.claude/CLAUDE.md`, or one import line appended to your own (a backup is kept).
 - **Prototype previews**: restart them at login (a LaunchAgent on macOS, a `systemd --user` unit on Linux).
 
-A rerun without a terminal (or with `--yes`) keeps every recorded choice and never overwrites a real file where a link belongs. All flags, `--uninstall` among them: the header of [install.sh](install.sh). Edit skills in this repo only. Old script paths keep working for one release through [compat/](compat/README.md).
+A rerun without a terminal (or with `--yes`) keeps every recorded choice and never overwrites a real file where a link belongs. All flags, `--uninstall` among them: the header of [install.sh](install.sh). Edit skills in this repo only.
 
 Without `/aw-setup`: copy [reference/project-profile.md](reference/project-profile.md) to `<project>/.claude/issue-workflow.md` and [reference/project-config.sh](reference/project-config.sh) to `<project>/.claude/issue-workflow.sh`, fill them in and commit them.
 
