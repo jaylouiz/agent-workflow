@@ -8,6 +8,7 @@ WF_PHASE_LABELS=off
 # Hooks and always-loaded files every session runs: a bug there breaks all sessions, so these PRs get a separate reviewer.
 WF_RISK_GLOBS=(
   'bin/guard.sh'
+  'bin/merge-pr.sh'
   'bin/worker-done-stop.sh'
   'global/CLAUDE.md'
   'install.sh'
