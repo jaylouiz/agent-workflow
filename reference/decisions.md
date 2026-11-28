@@ -28,6 +28,7 @@ Each stage skill starts with it, right after it loads the issue and before any o
 | Output | Exit | Meaning | Then |
 |---|---|---|---|
 | `held  #<n>: label on-hold` | 2 | the issue is on hold; nothing was changed, whatever its requests say | say that the issue is on hold and stop: no stage starts, no label or comment is written |
+| `closed  #<n>` | 2 | the issue is closed; no answer is taken, nothing was changed | say so and stop |
 | `none` | 0 | no open request (never parked, or already resolved: a coordinator resolves before it starts a fresh worker) | go on with the skill as usual. With `log:` and log entries under it, the log's last entry is a `resumed` one: an answer was taken and nothing was logged since. If it answers a request of this stage and its result is not there yet (no new round, no spec, no further commit), the run that took it ended early: continue as for `resumed`. Otherwise go on as usual |
 | `waiting  #<n> D<k> (<age>): <question>` | 2 | a request has no answer yet; nothing was changed | tell the user which decision waits and stop; change nothing on the issue |
 | `resumed D<k> with: <answer>`, then `log: <path>` and the last log entries | 0 | the answer was read, the request resolved ("Resumed" comment, `needs-decision` removed, a served prototype stopped) | continue from the parked step with that answer |

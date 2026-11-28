@@ -19,6 +19,14 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 - `/aw-setup` writes the "Orchestration" section, `WF_PORTS` and asks for max workers without Orca too: the subagent
   coordinator uses them.
 
+### Fixed
+
+- `decide.sh status` marks an answer it cuts at 1000 characters (`… (cut: …)`), and the coordinator reads the full one
+  before it resolves. `decide.sh resolve` stops with exit 1 when it cannot read the issue's labels (it used to go on
+  as if the issue were not on hold); `resume` stops on a closed issue, counts characters (not bytes) for the log and
+  the 20000 cut, and says when the log it prints was created by this run. The board contract's Options line is read
+  from visible text only, and the fog wording of the Phases table is corrected.
+
 ## [1.0.0] - 2026-11-28
 
 ### Breaking
