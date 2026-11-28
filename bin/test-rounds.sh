@@ -58,7 +58,7 @@ head_is ccc333
 eq "round 2 opens" "$(r start 1 10)" "round=2 started ccc333"
 m=$(marks 1)
 eq "#66 delta skipped on a started round whose head did not move: refused, nothing written" "$(rc delta 1 10 skipped); $(marks 1); $(st 10 1)" "1; $m; 2 2 started"
-eq "#66 ... the message asks for FIXED first" "$(r delta 1 10 skipped | grep -c "a skip needs 'rounds.sh fixed 1 10' first")" 1
+eq "#66 ... the message asks for FIXED first" "$(r delta 1 10 skipped | grep -c "a skip comes only after the fix worker's FIXED was read")" 1
 eq "AC18 a delta on a started round settles it (the session was lost before FIXED was read)" "$(r delta 1 10 open=0)" "round=2 delta settled open=0"
 eq "its marker" "$(last 1)" "round: delta 2 settled open=0 pr=10"
 eq "state: two rounds used" "$(st 10 1)" "2 0 none"

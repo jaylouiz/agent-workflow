@@ -17,8 +17,8 @@
 #        merge the base branch in when behind (no rebase, no force-push), wf_verify (+ wf_build when
 #        wf_build_needed) on every head prep has not verified itself (also an up-to-date pushed one; a rerun on the same
 #        SHA skips it), push when it merged or the head was unpushed, wait until GitHub reports the commit as the PR head
-#        and, for 10 min after the head appeared, every check name the old head had and at least one check when
-#        .github/workflows has workflows (else exit 2 WAIT); then
+#        and, for 10 min after prep first saw that head, every check name the old head had and at least one check when
+#        a committed workflow names pull_request (else exit 2 WAIT); then
 #        reads the checks of the head it leaves (WF_REQUIRED_CHECKS): failed or cancelled = NOT READY (exit 1; a failed check of
 #        a head prep replaced is not read), pending or a required check not
 #        reported yet = "WAIT #<pr>: CI pending: <names>" (exit 2, rerun prep later). Prints "ready: gh pr merge <pr> --merge".
@@ -126,9 +126,11 @@ check_names() { # check_names <pr>: the check names GitHub reports on the PR hea
   rm -f "$err"; return 1
 }
 
-has_workflows() { # has_workflows <dir>: a GitHub Actions workflow file exists there
+has_pr_workflows() { # has_pr_workflows <dir>: the committed HEAD there has a GitHub Actions workflow that names pull_request
   local f
-  for f in "$1"/.github/workflows/*.yml "$1"/.github/workflows/*.yaml; do [ -f "$f" ] && return 0; done
+  while IFS= read -r f; do
+    case "$f" in *.yml | *.yaml) git -C "$1" show "HEAD:$f" 2>/dev/null | grep -q 'pull_request' && return 0 ;; esac
+  done < <(git -C "$1" ls-tree --name-only HEAD .github/workflows/ 2>/dev/null)
   return 1
 }
 
@@ -238,7 +240,9 @@ case "$cmd" in
       if wf_has wf_build_needed && (cd "$wt" && wf_build_needed "origin/$base"); then
         (cd "$wt" && wf_run wf_build) || die "build failed on the head in $wt (nothing pushed)"
       fi
-      echo "$now_sha" >"$gitdir/prep-verified"
+      # a pass on a tree with uncommitted or untracked files proves nothing about the commit: not recorded
+      if [ -z "$(git -C "$wt" status --porcelain)" ]; then echo "$now_sha" >"$gitdir/prep-verified"
+      else echo "note: uncommitted or untracked files in $wt: this verify is not recorded, the next prep verifies again"; fi
     fi
     if [ $behind = 1 ] || [ $unpushed = 1 ]; then
       if pre=$(check_names "$pr"); then pre_state=known; else pre_state=unknown; pre=""; fi
@@ -261,23 +265,22 @@ case "$cmd" in
       sleep "${MERGE_PR_POLL_SECS:-2}"
     done
     # a fresh head whose CI has not registered yet shows no or only some checks, which reads as a pass. For 10 minutes
-    # after the head appeared (prep's push, else the head commit's committer time) it is a WAIT (a rerun included) while
-    # a check the old head had is missing (by name; known only after prep's own push), or while no check is reported
-    # although the worktree has GitHub Actions workflows. After the window a deliberately removed check passes; not with
-    # WF_NO_WAIT_CI=1, which waits for no CI.
+    # after prep first saw this commit as the PR head (prep-seen; after prep's own push that is the push) it is a WAIT
+    # (a rerun included) while a check the old head had is missing (by name; known only after prep's own push), or while
+    # no check is reported although the committed head has a workflow naming pull_request. After the window a
+    # deliberately removed check passes; not with WF_NO_WAIT_CI=1, which waits for no CI.
+    read -r ss since <"$gitdir/prep-seen" 2>/dev/null && [ "$ss" = "$mine" ] || { since=$(date +%s); echo "$mine $since" >"$gitdir/prep-seen"; }
     if [ "${WF_NO_WAIT_CI:-0}" != 1 ]; then
-      since=$(git -C "$wt" log -1 --format=%ct HEAD); exp_state=""
-      if read -r es ee exp_state <"$gitdir/prep-expect" 2>/dev/null && [ "$es" = "$mine" ]; then
-        [ "$ee" -le "$since" ] 2>/dev/null || since=$ee
-      else exp_state=""; fi
+      exp_state=""
+      read -r es _ exp_state <"$gitdir/prep-expect" 2>/dev/null && [ "$es" = "$mine" ] || exp_state=""
       if [ $(($(date +%s) - since)) -lt 600 ]; then
-        cur=$(check_names "$pr") || die "cannot read CI checks of PR #$pr after the push"
+        cur=$(check_names "$pr") || { printf 'WAIT #%s: cannot read the checks of the head yet (rerun prep)\n' "$pr"; exit 2; }
         if [ "$exp_state" = known ]; then
           missing=$(tail -n +2 "$gitdir/prep-expect" | grep -vxF -f <(printf '%s\n' "$cur") | tr '\n' ',' | sed 's/,$//; s/,/, /g')
           [ -z "$missing" ] || { printf 'WAIT #%s: CI has not registered %s on the pushed head yet (rerun prep)\n' "$pr" "$missing"; exit 2; }
         fi
-        if [ -z "$cur" ] && has_workflows "$wt"; then
-          printf 'WAIT #%s: no check registered on head %s yet although .github/workflows has workflows (rerun prep)\n' "$pr" "$(git -C "$wt" rev-parse --short HEAD)"; exit 2
+        if [ -z "$cur" ] && has_pr_workflows "$wt"; then
+          printf 'WAIT #%s: no check registered on head %s yet although a workflow runs on pull_request (rerun prep)\n' "$pr" "$(git -C "$wt" rev-parse --short HEAD)"; exit 2
         fi
       fi
     fi

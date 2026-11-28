@@ -157,21 +157,37 @@ eq "#48 rerun on the same head: no verify, says so" "$rc:$(printf '%s' "$out" | 
 ck '[{"name":"e2e","bucket":"pass"}]'
 eq "#48 a new commit on the head is verified again" "$rc:$(printf '%s' "$out" | grep -c verify-ok)" "0:1"
 # #14: no check reported on a young head while .github/workflows has workflows: WAIT; old head, no workflows or WF_NO_WAIT_CI: as before
-mkdir -p "$R/wt/.github/workflows"; : >"$R/wt/.github/workflows/ci.yml"
-(cd "$R/wt" && echo l3 >l3 && q add l3 && q commit -qm l3 && q push -q 2>/dev/null)
+mkdir -p "$R/wt/.github/workflows"; printf 'on: push\n' >"$R/wt/.github/workflows/rel.yml"
+(cd "$R/wt" && q add .github && q commit -qm rel && q push -q 2>/dev/null)
 rm -f "$T/checks"; out=$(bash "$DIR/merge-pr.sh" prep 7 2>&1); rc=$?
-eq "#14 young head (lead's push), no check, workflows: WAIT" "$rc:$(printf '%s' "$out" | grep -c "WAIT #7: no check registered on head $(git -C "$R/wt" rev-parse --short HEAD) yet"):$(printf '%s' "$out" | grep -c '^ready:')" "2:1:0"
+eq "#14 a workflow that never runs on PRs: no WAIT" "$rc:$(printf '%s' "$out" | grep -c '^ready:')" "0:1"
+printf 'on: [pull_request]\n' >"$R/wt/.github/workflows/draft.yml"
+(cd "$R/wt" && echo l5 >l5 && q add l5 && q commit -qm l5 && q push -q 2>/dev/null)
+out=$(bash "$DIR/merge-pr.sh" prep 7 2>&1); rc=$?
+eq "#14 an untracked pull_request workflow arms nothing; the dirty verify is not recorded" "$rc:$(printf '%s' "$out" | grep -c '^ready:'):$(printf '%s' "$out" | grep -c 'this verify is not recorded')" "0:1:1"
+out=$(bash "$DIR/merge-pr.sh" prep 7 2>&1)
+eq "#48 ... so the next prep verifies again" "$(printf '%s' "$out" | grep -c verify-ok)" 1
+(cd "$R/wt" && q add .github && q commit -qm ci && q push -q 2>/dev/null)
+out=$(bash "$DIR/merge-pr.sh" prep 7 2>&1); rc=$?
+eq "#14 fresh head (lead's push), no check, a pull_request workflow: WAIT" "$rc:$(printf '%s' "$out" | grep -c "WAIT #7: no check registered on head $(git -C "$R/wt" rev-parse --short HEAD) yet"):$(printf '%s' "$out" | grep -c '^ready:')" "2:1:0"
+out=$(bash "$DIR/merge-pr.sh" prep 7 2>&1); rc=$?
+eq "#14 ... a rerun inside the window waits too" "$rc" 2
+touch "$T/namesfail"; out=$(bash "$DIR/merge-pr.sh" prep 7 2>&1); rc=$?
+eq "#14 checks unreadable inside the window: WAIT, not a hard failure" "$rc:$(printf '%s' "$out" | grep -c 'cannot read the checks of the head yet')" "2:1"
 echo 'WF_NO_WAIT_CI=1' >>"$R/main/.claude/issue-workflow.sh"
 out=$(bash "$DIR/merge-pr.sh" prep 7 2>&1); rc=$?
 sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; rm -f "$R/main/.claude/issue-workflow.sh.bak"
 eq "#14 ... WF_NO_WAIT_CI=1: no WAIT" "$rc:$(printf '%s' "$out" | grep -c '^ready:')" "0:1"
 (cd "$R/wt" && echo l4 >l4 && q add l4 && GIT_COMMITTER_DATE="@$(($(date +%s) - 3600)) +0000" q commit -qm l4 && q push -q 2>/dev/null)
 out=$(bash "$DIR/merge-pr.sh" prep 7 2>&1); rc=$?
-eq "#14 head older than 10 min, no check: ready as before" "$rc:$(printf '%s' "$out" | grep -c '^ready:')" "0:1"
+eq "#14 an old commit pushed just now: the window starts when prep first sees it" "$rc" 2
+echo "$(git -C "$R/wt" rev-parse HEAD) $(($(date +%s) - 700))" >"$(git -C "$R/wt" rev-parse --absolute-git-dir)/prep-seen"
+out=$(bash "$DIR/merge-pr.sh" prep 7 2>&1); rc=$?
+eq "#14 seen more than 10 min ago, no check: ready as before" "$rc:$(printf '%s' "$out" | grep -c '^ready:')" "0:1"
 echo m1 >m1; q add m1; q commit -qm m1; q push -q origin main 2>/dev/null
 touch "$T/namesfail"; out=$(bash "$DIR/merge-pr.sh" prep 7 2>&1); rc=$?
 eq "#14 old head's checks unreadable before the push: pushes, records unknown, no-check WAIT still applies" "$rc:$(sed -n 1p "$(git -C "$R/wt" rev-parse --absolute-git-dir)/prep-expect" | cut -d' ' -f3):$(printf '%s' "$out" | grep -c 'no check registered on head')" "2:unknown:1"
-rm -rf "$R/wt/.github"
+(cd "$R/wt" && q rm -rq .github && q commit -qm noci && q push -q 2>/dev/null)
 out=$(bash "$DIR/merge-pr.sh" prep 7 2>&1); rc=$?
 eq "#14 no workflow files: no check reads as ready" "$rc:$(printf '%s' "$out" | grep -c '^ready:')" "0:1"
 # remote head ahead of the worktree (gh pr update-branch): fast-forward instead of a failed push
