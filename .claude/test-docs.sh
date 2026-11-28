@@ -89,7 +89,7 @@ for f in sys.argv[1:]:
             print("%s: %s#%s" % (f, target, frag))
 PY
 }
-miss=$(anchors README.md docs/vocabulary.md)
+miss=$(anchors README.md docs/vocabulary.md) || miss="${miss:+$miss }(the anchor check failed to run)"
 check "every #anchor of README.md and docs/vocabulary.md exists${miss:+: $miss}" '[ -z "$miss" ]'
 # the anchor check catches what it guards (a fixture: a missing heading, a renamed one, a duplicate's suffix, <a id>)
 FX=$(mktemp -d); mkdir -p "$FX/docs"

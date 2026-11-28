@@ -244,6 +244,8 @@ rules_on() {
   case "$(rules_state)" in link | import) return 0 ;; esac
   if [ ! -e "$CLAUDE_MD" ] && [ ! -L "$CLAUDE_MD" ]; then
     ln -s "$ROOT/global/CLAUDE.md" "$CLAUDE_MD"; changed "linked $CLAUDE_MD to the global rules"
+  elif [ -L "$CLAUDE_MD" ] && [ "$CLAUDE_MD" -ef "$ROOT/global/CLAUDE.md" ]; then # -ef follows the whole chain
+    warn "$CLAUDE_MD is a link elsewhere that ends in this checkout's global/CLAUDE.md: the rules are already loaded through it; left as is"
   elif [ -L "$CLAUDE_MD" ]; then
     warn "$CLAUDE_MD is a link elsewhere; add this line to the file it points to: $IMPORT"
   else
@@ -369,14 +371,17 @@ def items(rev):
         elif on and out and line.startswith("  ") and line.strip():
             out[-1][1] += " " + line.strip()
     return out
-# Known when an old entry has the same words or nearly (a rewording keeps most of them; "X is gone" vs "Y is gone" is 0.5).
+# Known when an old entry has nearly the same words (a rewording keeps most of them) and every `code` span of the new
+# one: entries in one sentence pattern ("`A` is gone: use `B`.") differ in what they name, so they stay new.
 from difflib import SequenceMatcher
 def words(t):
     return re.findall(r"\w[\w/-]*", t.lower())
-had = [words(t) for _, t in items(old)]
+def code(t):
+    return set(re.findall(r"`([^`]+)`", t))
+had = [(words(t), code(t)) for _, t in items(old)]
 for ver, text in items(new):
-    w = words(text)
-    if not any(SequenceMatcher(None, w, h).ratio() >= 0.6 for h in had):
+    w, c = words(text), code(text)
+    if not any(c <= hc and SequenceMatcher(None, w, h).ratio() >= 0.6 for h, hc in had):
         print("  ! %s: %s" % (re.sub(r"\s+-\s+.*$", "", ver), text))
 PY
 }

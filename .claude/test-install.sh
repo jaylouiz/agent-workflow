@@ -551,6 +551,16 @@ PYCL
 commit "docs: a second Breaking entry"
 urun
 check "new Breaking entry next to a reworded one: printed alone" '[ "$(grep -c "^  ! " "$T/out")" = 1 ] && grep -qF "  ! [1.1.0]: \`WF_FOO\` is no longer read: set \`WF_BAR\`." "$T/out"'
+# a new entry in the same sentence pattern as an old one (word ratio 0.71) but naming other code: new
+python3 - "$O/CHANGELOG.md" <<'PYCL'
+import sys
+p = sys.argv[1]; s = open(p, encoding="utf-8").read()
+s = s.replace("- `WF_FOO` is no longer read: set `WF_BAR`.\n", "- `WF_FOO` is no longer read: set `WF_BAR`.\n- `WF_FOO` is no longer read: set `WF_BAZ`.\n", 1)
+open(p, "w", encoding="utf-8").write(s)
+PYCL
+commit "docs: a templated Breaking entry"
+urun
+check "templated Breaking entry with other code spans: printed" '[ "$(grep -c "^  ! " "$T/out")" = 1 ] && grep -qF "  ! [1.1.0]: \`WF_FOO\` is no longer read: set \`WF_BAZ\`." "$T/out"'
 
 # install.sh itself changed: rerun, by the pulled file
 clone; echo "# a later version" >>"$O/install.sh"; commit "chore: install.sh"
@@ -620,6 +630,7 @@ ln -s "$ROOT/global/CLAUDE.md" "$DOT/CLAUDE.md"; ln -s "$DOT/CLAUDE.md" "$C/CLAU
 ln -s "$ROOT/skills/aw-build" "$DOT/mine"; ln -s "$DOT/mine" "$C/skills/mine"
 run --yes --global-rules
 check "own chain: CLAUDE.md is a link elsewhere" 'grep -q "is a link elsewhere" "$T/out"'
+check "own chain: says the rules already load through it, no import hint into the checkout" 'grep -q "already loaded through it" "$T/out" && ! grep -q "add this line" "$T/out"'
 eq "own chain: rules recorded off" "$(setting WF_INSTALL_GLOBAL_RULES)" off
 run --yes --no-global-rules
 eq "own chain: --no-global-rules keeps the CLAUDE.md link" "$(readlink "$C/CLAUDE.md")" "$DOT/CLAUDE.md"
