@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Docs lint: the README stays a newcomer's page (size, sections, no version number that bin/lib.sh owns), its
-# relative links and those of docs/vocabulary.md resolve, the anchors board clients cite survive, and every skill line
+# relative links and those of docs/vocabulary.md resolve (with their #anchors), the anchors board clients cite survive, and every skill line
 # that uses an optional skill says what to do without it. Run: bash .claude/test-docs.sh
 set -u
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -58,6 +58,47 @@ for f in README.md docs/vocabulary.md; do
     check "$f: link target exists: $l" '[ -e "$d/$l" ]'
   done < <(links "$f" | sort -u)
 done
+# #fragments of those links (and in-page ](#x) links) name a heading (GitHub's slug) or an <a id> of the target file
+anchors() { # anchors <md file>...: one "<file>: <link>" line per link whose #fragment the target Markdown file lacks
+  python3 -I - "$@" <<'PY'
+import os, re, sys
+def slugs(path):
+    out, seen, fence = set(), {}, False
+    for line in open(path, encoding="utf-8"):
+        if re.match(r"\s*(```|~~~)", line):
+            fence = not fence
+            continue
+        if fence:
+            continue
+        out.update(re.findall(r'<a\s+(?:id|name)="([^"]+)"', line))
+        m = re.match(r"#{1,6}\s+(.*?)\s*#*\s*$", line)
+        if not m:
+            continue
+        t = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", m.group(1))  # a link's text only
+        t = re.sub(r"<[^>]+>", "", t).lower()
+        t = re.sub(r"[^\w\- ]", "", t).replace(" ", "-")
+        k = seen.get(t, 0); seen[t] = k + 1
+        out.add(t if k == 0 else "%s-%d" % (t, k))
+    return out
+for f in sys.argv[1:]:
+    text = open(f, encoding="utf-8").read()
+    text = re.sub(r"(?ms)^\s*(```|~~~).*?^\s*\1", "", text)
+    for target, frag in re.findall(r"\]\(([^)#: ]*)#([^)\s]+)\)", text):
+        dest = os.path.normpath(os.path.join(os.path.dirname(f), target)) if target else f
+        if dest.endswith(".md") and os.path.isfile(dest) and frag not in slugs(dest):
+            print("%s: %s#%s" % (f, target, frag))
+PY
+}
+miss=$(anchors README.md docs/vocabulary.md) || miss="${miss:+$miss }(the anchor check failed to run)"
+check "every #anchor of README.md and docs/vocabulary.md exists${miss:+: $miss}" '[ -z "$miss" ]'
+# the anchor check catches what it guards (a fixture: a missing heading, a renamed one, a duplicate's suffix, <a id>)
+FX=$(mktemp -d); mkdir -p "$FX/docs"
+printf '# Title\n\n## Set up `gh` (Linux)\n\n## Notes\n\n## Notes\n\n<a id="kept"></a>\n\n```\n## Not a heading\n```\n' >"$FX/docs/t.md"
+printf '[a](docs/t.md#set-up-gh-linux) [b](docs/t.md#notes-1) [c](docs/t.md#kept) [d](#self)\n\n## Self\n' >"$FX/ok.md"
+printf '[a](docs/t.md#setup) [b](docs/t.md#notes-2) [c](docs/t.md#not-a-heading) [d](#nowhere)\n' >"$FX/bad.md"
+check "anchor check: a fixture with good anchors passes" '[ -z "$(cd "$FX" && anchors ok.md)" ]'
+check "anchor check: four broken anchors are found" '[ "$(cd "$FX" && anchors bad.md | wc -l | tr -d " ")" = 4 ]'
+rm -rf "$FX"
 check "docs/vocabulary.md holds the term table" 'grep -q "^| Term | Meaning |" docs/vocabulary.md && grep -q "^| Coordination log |" docs/vocabulary.md'
 
 # optional skills: every skill line that names one carries the fallback; /wayfinder is named nowhere
