@@ -7,6 +7,8 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-11-28
+
 ### Breaking
 
 - The old script paths are gone: `~/.claude/skills/orchestrate-gh-issues/<script>`,
@@ -38,6 +40,12 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 - `merge-pr.sh prep` refuses a pull request whose `CHANGELOG.md` line sits under a released version after it merged
   the base (a branch from before the release): move the line under `## [Unreleased]`, commit, rerun prep.
 
+### Changed
+
+- `/aw-coordinate`: on the `reviewer` route the lead now starts its own independent reviewer (an Orca helper worker,
+  or a subagent in subagent mode), fixes the findings itself and has each fix round delta-reviewed, so the PR reaches
+  the merge queue without the coordinator starting reviewer, fix or delta-review workers. Helpers take no worker slot.
+
 ### Fixed
 
 - `merge-pr.sh prep` waits for the pushed head's CI by GitHub's workflow runs instead of reading check names from the
@@ -61,9 +69,6 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
   `WF_DIRTY_OK_GLOBS`, default `package-lock.json`), and so is a verify that changes a tracked file. Its CI settle
   guard reads a workflow's `on:` block (quoted and flow forms, `pull_request_target` from the base branch), does not
   wait for check names a changed workflow dropped, and survives a broken `prep-seen` time.
-
-### Fixed
-
 - The guard hook lets a help call through (`gh pr create --help`, `gh issue comment 5 -h`, `gh pr merge 5 --help && …`)
   instead of blocking it as the real command; a help word gh reads as a flag value (`--title --help`) or after `--`
   is still checked. A help word counts only after plain words: a redirect, variable or glob before it (zsh
@@ -79,15 +84,6 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
   as if the issue were not on hold); `resume` stops on a closed issue, counts characters (not bytes) for the log and
   the 20000 cut, and says when the log it prints was created by this run. The board contract's Options line is read
   from visible text only, and the fog wording of the Phases table is corrected.
-
-### Changed
-
-- `/aw-coordinate`: on the `reviewer` route the lead now starts its own independent reviewer (an Orca helper worker,
-  or a subagent in subagent mode), fixes the findings itself and has each fix round delta-reviewed, so the PR reaches
-  the merge queue without the coordinator starting reviewer, fix or delta-review workers. Helpers take no worker slot.
-
-### Fixed
-
 - `merge-pr.sh prep` runs `wf_verify` on every head it has not verified itself, also a pushed head that is up to date
   with the base (it printed `ready` for it unverified); a rerun on the same commit skips it.
 - `merge-pr.sh prep` waits (exit 2) on a fresh head that misses a check the old head had (by name), or that has no check
