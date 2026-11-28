@@ -273,6 +273,35 @@ stub "$T/mac" uname 'echo Darwin'
 new; printf '\n\n\n\nn\nn\n' | CLAUDE_CONFIG_DIR=$C PATH="$T/mac:$P" AW_INSTALL_INTERACTIVE=1 bash "$ROOT/install.sh" >"$T/out" 2>&1
 check "interactive on macOS: asks for the LaunchAgent as before" 'grep -q "Restart them at login with a LaunchAgent? (y/n) \[n\]" "$T/out"'
 
+# a login agent of another config dir (the real one while a scratch config dir is tried out) is never rewritten,
+# inferred or removed: the file names the config dir it belongs to by its log path. Agent dirs stay redirected.
+for os in mac sysd; do
+  new; A="$C"; LA=$AW_LAUNCHAGENTS_DIR; UD=$AW_SYSTEMD_USER_DIR
+  CLAUDE_CONFIG_DIR=$A PATH="$T/$os:$P" bash "$ROOT/install.sh" --yes --proto-agent </dev/null >"$T/out" 2>&1
+  F=$(ls "$LA"/*.plist "$UD"/*.service 2>/dev/null | head -1); cp "$F" "$T/agent-before"
+  check "$os other dir: fixture agent written for the first config dir" '[ -f "$F" ] && grep -qF "$A/proto-serve-agent.log" "$F"'
+  new; export AW_LAUNCHAGENTS_DIR=$LA AW_SYSTEMD_USER_DIR=$UD; : >"$SYSTEMCTL_LOG"
+  orun() { CLAUDE_CONFIG_DIR=$C PATH="$T/$os:$P" bash "$ROOT/install.sh" "$@" </dev/null >"$T/out" 2>&1; }
+  orun --yes; rc=$?
+  check "$os other dir: --yes leaves the agent alone, not inferred" '[ $rc = 0 ] && cmp -s "$F" "$T/agent-before" && [ "$(setting WF_INSTALL_PROTO_AGENT)" = 0 ]'
+  orun --yes --proto-agent; rc=$?
+  check "$os other dir: --proto-agent warns, file unchanged, exit 0" '[ $rc = 0 ] && cmp -s "$F" "$T/agent-before" && grep -qF "$F belongs to another config dir" "$T/out" && [ "$(setting WF_INSTALL_PROTO_AGENT)" = 0 ]'
+  orun --yes --no-proto-agent
+  check "$os other dir: --no-proto-agent keeps it" 'cmp -s "$F" "$T/agent-before"'
+  orun --uninstall
+  check "$os other dir: --uninstall keeps it" 'cmp -s "$F" "$T/agent-before"'
+  check "$os other dir: systemctl never called" '[ ! -s "$SYSTEMCTL_LOG" ]'
+  # the owner still manages it: a rerun from the first dir keeps it, --no-proto-agent there removes it
+  CLAUDE_CONFIG_DIR=$A PATH="$T/$os:$P" bash "$ROOT/install.sh" --yes </dev/null >"$T/out" 2>&1
+  check "$os other dir: the owner's rerun keeps it" 'cmp -s "$F" "$T/agent-before"'
+  CLAUDE_CONFIG_DIR=$A PATH="$T/$os:$P" bash "$ROOT/install.sh" --yes --no-proto-agent </dev/null >"$T/out" 2>&1
+  check "$os other dir: the owner removes it" '[ ! -e "$F" ]'
+done
+# the same config dir spelled with a trailing slash is still the owner
+new; CLAUDE_CONFIG_DIR="$C/" PATH="$T/mac:$P" bash "$ROOT/install.sh" --yes --proto-agent </dev/null >"$T/out" 2>&1
+CLAUDE_CONFIG_DIR=$C PATH="$T/mac:$P" bash "$ROOT/install.sh" --yes --no-proto-agent </dev/null >"$T/out" 2>&1
+check "trailing slash: same owner, removed" '[ -z "$(ls -A "$AW_LAUNCHAGENTS_DIR" 2>/dev/null)" ]'
+
 # CLAUDE_CONFIG_DIR is not supported: a dir other than ~/.claude is warned about on install and with --check; the
 # standard dir (unset, or set to ~/.claude) is not. HOME is a throwaway dir, so the real ~/.claude is never touched.
 WARN="is not supported: hooks and paths assume ~/.claude"
@@ -374,6 +403,12 @@ check "check without lsof: optional, prototype preview servers, brew and apt hin
 mkdir -p "$T/lsof"; printf '#!/bin/sh\nexit 0\n' >"$T/lsof/lsof"; chmod +x "$T/lsof/lsof"
 new; CLAUDE_CONFIG_DIR=$C PATH="$P:$T/lsof" bash "$ROOT/install.sh" --check >"$T/out" 2>&1; eq "check with lsof: exit 0" "$?" 0
 check "check with lsof: ok" 'grep -q "ok       lsof" "$T/out"'
+# gh, jq and python3 hints name macOS and Linux (gh from GitHub's own Linux packages, as the README says)
+mkdir -p "$T/nogh"; for f in "$T"/bin/*; do case $(basename "$f") in gh | jq | python3) ;; *) ln -s "$f" "$T/nogh/"; esac; done
+new; CLAUDE_CONFIG_DIR=$C PATH="$T/nogh" bash "$ROOT/install.sh" --check >"$T/out" 2>&1
+check "check without gh: brew and GitHub's Linux install page, then auth" 'grep -q "missing  gh (required): .*brew install gh.*github.com/cli/cli/blob/trunk/docs/install_linux.md.*gh auth login" "$T/out"'
+check "check without jq: brew and apt" 'grep -q "missing  jq (required): .*brew install jq.*apt install jq" "$T/out"'
+check "check without python3: brew and apt" 'grep -q "missing  python3 (required): .*brew install python.*apt install python3" "$T/out"'
 
 # --check: bash is required, shellcheck optional
 check "check lists bash" 'grep -q "ok       bash" "$T/out"'
@@ -496,6 +531,36 @@ urun; check "new skill: a second update is a no-op" 'grep -q "Already up to date
 clone; echo "x" >>"$O/README.md"; commit "docs: after the release"
 git -C "$K" reset -q --hard v1.0.0; CLAUDE_CONFIG_DIR=$C PATH=$P bash "$K/install.sh" --yes </dev/null >/dev/null 2>&1
 urun; check "past the tag: the jump counts the commits after it" 'grep -qxF "Version: v1.0.0 → v1.1.0 (+1 commits after it)" "$T/out"'
+# a Breaking entry reworded later is not reprinted; a new, different one is, alone
+clone
+python3 - "$O/CHANGELOG.md" <<'PYCL'
+import sys
+p = sys.argv[1]; s = open(p, encoding="utf-8").read()
+s = s.replace("- `/aw-old` is gone: use `/aw-extra`,\n  which takes the same arguments.", "- `/aw-old` was removed; use `/aw-extra` instead,\n  which takes the same arguments.")
+open(p, "w", encoding="utf-8").write(s)
+PYCL
+commit "docs: reword a Breaking entry"
+urun; rc=$?
+check "reworded Breaking entry: no Breaking block" '[ $rc = 0 ] && grep -q "reword a Breaking entry" "$T/out" && ! grep -q -e "BREAKING" -e "^  ! " "$T/out"'
+python3 - "$O/CHANGELOG.md" <<'PYCL'
+import sys
+p = sys.argv[1]; s = open(p, encoding="utf-8").read()
+s = s.replace("  which takes the same arguments.\n", "  which takes the same arguments.\n- `WF_FOO` is no longer read: set `WF_BAR`.\n", 1)
+open(p, "w", encoding="utf-8").write(s)
+PYCL
+commit "docs: a second Breaking entry"
+urun
+check "new Breaking entry next to a reworded one: printed alone" '[ "$(grep -c "^  ! " "$T/out")" = 1 ] && grep -qF "  ! [1.1.0]: \`WF_FOO\` is no longer read: set \`WF_BAR\`." "$T/out"'
+# a new entry in the same sentence pattern as an old one (word ratio 0.71) but naming other code: new
+python3 - "$O/CHANGELOG.md" <<'PYCL'
+import sys
+p = sys.argv[1]; s = open(p, encoding="utf-8").read()
+s = s.replace("- `WF_FOO` is no longer read: set `WF_BAR`.\n", "- `WF_FOO` is no longer read: set `WF_BAR`.\n- `WF_FOO` is no longer read: set `WF_BAZ`.\n", 1)
+open(p, "w", encoding="utf-8").write(s)
+PYCL
+commit "docs: a templated Breaking entry"
+urun
+check "templated Breaking entry with other code spans: printed" '[ "$(grep -c "^  ! " "$T/out")" = 1 ] && grep -qF "  ! [1.1.0]: \`WF_FOO\` is no longer read: set \`WF_BAZ\`." "$T/out"'
 
 # install.sh itself changed: rerun, by the pulled file
 clone; echo "# a later version" >>"$O/install.sh"; commit "chore: install.sh"
@@ -558,6 +623,22 @@ check "logical: --uninstall leaves no skill or checkout link" '[ ! -L "$C/skills
 new; ln -s /etc/hosts "$C/CLAUDE.md"; run --yes --global-rules
 check "foreign link is still foreign" 'grep -q "is a link elsewhere" "$T/out"'
 run --yes --no-global-rules; check "foreign link is left by --no-global-rules" '[ "$(readlink "$C/CLAUDE.md")" = /etc/hosts ]'
+
+# a user's own link chain that only ends in this checkout (dotfiles) is not ours: reported, never removed
+new; DOT="$T/dot$n"; mkdir -p "$DOT" "$C/skills"
+ln -s "$ROOT/global/CLAUDE.md" "$DOT/CLAUDE.md"; ln -s "$DOT/CLAUDE.md" "$C/CLAUDE.md"
+ln -s "$ROOT/skills/aw-build" "$DOT/mine"; ln -s "$DOT/mine" "$C/skills/mine"
+run --yes --global-rules
+check "own chain: CLAUDE.md is a link elsewhere" 'grep -q "is a link elsewhere" "$T/out"'
+check "own chain: says the rules already load through it, no import hint into the checkout" 'grep -q "already loaded through it" "$T/out" && ! grep -q "add this line" "$T/out"'
+eq "own chain: rules recorded off" "$(setting WF_INSTALL_GLOBAL_RULES)" off
+run --yes --no-global-rules
+eq "own chain: --no-global-rules keeps the CLAUDE.md link" "$(readlink "$C/CLAUDE.md")" "$DOT/CLAUDE.md"
+run --uninstall
+eq "own chain: --uninstall keeps the CLAUDE.md link" "$(readlink "$C/CLAUDE.md")" "$DOT/CLAUDE.md"
+eq "own chain: --uninstall keeps the skill link" "$(readlink "$C/skills/mine")" "$DOT/mine"
+check "own chain: the dotfiles stay" '[ -L "$DOT/CLAUDE.md" ] && [ -L "$DOT/mine" ]'
+check "own chain: --uninstall still removes our links" '[ ! -L "$C/skills/aw-build" ] && [ ! -L "$C/agent-workflow" ]'
 
 run --frob; eq "unknown flag: exit 2" "$?" 2
 
