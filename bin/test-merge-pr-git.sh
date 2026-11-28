@@ -30,7 +30,7 @@ cd "$R/main" || exit 1
 q checkout -q -b main
 mkdir .claude
 cat >.claude/issue-workflow.sh <<'EOF'
-wf_verify() { [ ! -f "$T/FAILVERIFY" ] || { echo verify-failed; return 1; }; [ ! -f "$T/mkcov" ] || : >cov.out; [ ! -f "$T/mkuml" ] || echo u >"ü.out"; [ ! -f "$T/rewrite" ] || echo x >>a
+wf_verify() { [ ! -f "$T/FAILVERIFY" ] || { echo verify-failed; return 1; }; [ ! -f "$T/mkcov" ] || : >cov.out; [ ! -f "$T/mkuml" ] || echo u >"ü.out"; [ ! -f "$T/mkts" ] || echo "$RANDOM $RANDOM $(date +%s)" >ts.out; [ ! -f "$T/rewrite" ] || echo x >>a
   if [ -f "$T/restore" ]; then c=$(cat a); echo x >>a; git status -s >/dev/null; printf '%s\n' "$c" >a; git status -s >/dev/null; fi; echo verify-ok; }
 wf_after_merge() { echo "after-merge in $(basename "$PWD") on $(git branch --show-current) keep=$WF_KEEP_CWD"; [ -z "${WF_TEST_RM:-}" ] || rm -rf "$WF_TEST_RM"; }
 EOF
@@ -173,6 +173,8 @@ echo 'WF_REQUIRED_CHECKS="e2e"' >>"$R/main/.claude/issue-workflow.sh"; ck '[{"na
 eq "#89 ... with WF_REQUIRED_CHECKS the named checks decide" "$rc:$(printf '%s' "$out" | grep -c '^ready:')" "0:1"
 runs "$new" "$(run .github/workflows/ci.yml queued CI)" "$(run .github/workflows/lint.yml waiting Lint)"; ck '[]'
 eq "#89 ... every open run is named with its status" "$rc:$(printf '%s' "$out" | grep -c 'CI pending: workflow CI (queued), Lint (waiting)')" "2:1"
+{ printf '{"workflow_runs":[%s]}\n' "$(run .github/workflows/ci.yml completed CI)"; printf '{"workflow_runs":[%s]}\n' "$(run .github/workflows/e2e.yml in_progress E2E)"; } >"$T/runs/$new"; ck '[]'
+eq "#89 ... a run on a later page counts (paginated)" "$rc:$(printf '%s' "$out" | grep -c 'CI pending: workflow E2E (in_progress)')" "2:1"
 runs "$new" "$(run .github/workflows/ci.yml completed CI)"; ck '[]'
 eq "#89 ... completed: ready" "$rc:$(printf '%s' "$out" | grep -c '^ready:')" "0:1"
 touch "$T/runsfail"; ck '[]'
@@ -229,7 +231,13 @@ git -C "$R/wt" checkout -q -- a
 echo p >"$R/wt/plain.out"; echo plain.out >>"$pout"
 ck '[{"name":"e2e","bucket":"pass"}]'
 eq "#89 a path-only line (record from before #89) exempts nothing" "$rc:$(printf '%s' "$out" | grep -c 'has uncommitted changes: plain.out:')" "1:1"
-rm -f "$R/wt/plain.out" "$R/wt/cov.out"
+rm -f "$R/wt/plain.out"
+# a recorded output the next verify rewrites with other bytes (a timestamped report) stays prep's own
+touch "$T/mkts"
+for i in 1 2; do (cd "$R/wt" && echo "l2y$i" >"l2y$i" && q add "l2y$i" && q commit -qm "l2y$i" && q push -q 2>/dev/null); ck '[{"name":"e2e","bucket":"pass"}]'; done
+rm -f "$T/mkts"; (cd "$R/wt" && echo l2y3 >l2y3 && q add l2y3 && q commit -qm l2y3 && q push -q 2>/dev/null); ck '[{"name":"e2e","bucket":"pass"}]'
+eq "#89 an output a later verify rewrote is still prep's own: no dirt on the next head, recorded with its new hash" "$rc:$(printf '%s' "$out" | grep -c uncommitted):$(grep -c "^$(git -C "$R/wt" hash-object ts.out) ts.out$" "$pout")" "0:0:1"
+rm -f "$R/wt/ts.out" "$R/wt/cov.out"
 # #79: a dirty worktree is refused before anything is merged, verified or pushed (main moves on first: prep would merge)
 echo n1 >n1; q add n1; q commit -qm n1; q push -q origin main 2>/dev/null
 wtgd=$(git -C "$R/wt" rev-parse --absolute-git-dir)

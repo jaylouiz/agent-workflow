@@ -142,8 +142,9 @@ other_names() { awk -F'\t' '$1 == "" { print $2 }' | sort -u; } # the names of c
 runs_of() { # runs_of <sha>: "<workflow path>\t<status>\t<name>" per workflow run GitHub created for the commit (any event;
   # the path without an `@<ref>` suffix); exit 1 when the runs cannot be read. A fact GitHub states, no YAML is read (#89).
   local out
-  out=$(gh api "repos/{owner}/{repo}/actions/runs?head_sha=$1&per_page=100" 2>/dev/null) || return 1
-  jq -e '.workflow_runs | type == "array"' >/dev/null 2>&1 <<<"$out" || return 1
+  out=$(gh api "repos/{owner}/{repo}/actions/runs?head_sha=$1&per_page=100" --paginate 2>/dev/null) || return 1
+  # --paginate: one JSON object per page; each must hold the list
+  jq -se 'length > 0 and all(.[]; .workflow_runs | type == "array")' >/dev/null 2>&1 <<<"$out" || return 1
   jq -r '.workflow_runs[] | "\((.path // "") | sub("@.*$"; ""))\t\(.status // "")\t\(.name // "")"' <<<"$out"
 }
 
@@ -312,14 +313,15 @@ own_output() { # own_output <dir> <record> <path>: exit 0 when <path> is a recor
   h=$(git -C "$1" hash-object -- "$3" 2>/dev/null) && [ -n "$h" ] || return 1
   grep -qxF -- "$h $3" "$2"
 }
-own_output_write() { # own_output_write <dir> <record> <created paths file>: rewrite the record from its entries that still
-  # hold plus the files the verify just created (pruned: a removed, edited or now tracked file drops out)
+own_output_write() { # own_output_write <dir> <record> <paths file>: rewrite the record with the current hash of every
+  # listed path that is still untracked (the caller lists the files the verify created and those that were prep's own
+  # before it: a verify may rewrite its report with other bytes). Pruned: a removed or now tracked file drops out.
   local p h
-  { untracked "$1" | while IFS= read -r p; do
-      if grep -qxF -- "$p" "$3" || own_output "$1" "$2" "$p"; then
-        h=$(git -C "$1" hash-object -- "$p" 2>/dev/null) && [ -n "$h" ] && printf '%s %s\n' "$h" "$p"
-      fi
-    done; } >"$2.t" && mv "$2.t" "$2"
+  untracked "$1" | while IFS= read -r p; do
+    grep -qxF -- "$p" "$3" || continue
+    h=$(git -C "$1" hash-object -- "$p" 2>/dev/null) && [ -n "$h" ] && printf '%s %s\n' "$h" "$p"
+  done >"$2.t"
+  mv "$2.t" "$2"
 }
 
 untracked() { # untracked <dir>: untracked, not-ignored files, raw names read NUL-separated (a name with a newline is left out)
@@ -540,12 +542,14 @@ case "$cmd" in
       # tree is then not verified again). A tracked file they changed is NOT READY: the pushed commit is not the tree that
       # passed. Untracked files they create (verify output, reports) are no dirt, now or on a later prep (prep-output).
       ut_pre=$(untracked "$wt")
+      # prep's own output before this verify stays its own after it, whatever bytes the verify writes into it now
+      own_pre=$(printf '%s\n' "$ut_pre" | while IFS= read -r p; do [ -z "$p" ] || ! own_output "$wt" "$gitdir/prep-output" "$p" || printf '%s\n' "$p"; done)
       (cd "$wt" && wf_run wf_verify) || { rm -f "$idxcopy"; die "verify failed on the head in $wt (nothing pushed)"; }
       if wf_has wf_build_needed && (cd "$wt" && wf_build_needed "origin/$base"); then
         (cd "$wt" && wf_run wf_build) || { rm -f "$idxcopy"; die "build failed on the head in $wt (nothing pushed)"; }
       fi
       touched_after=$(touched); rm -f "$idxcopy"
-      untracked "$wt" | LC_ALL=C comm -13 <(printf '%s\n' "$ut_pre") - >"$gitdir/prep-output.new"
+      { untracked "$wt" | LC_ALL=C comm -13 <(printf '%s\n' "$ut_pre") -; [ -z "$own_pre" ] || printf '%s\n' "$own_pre"; } >"$gitdir/prep-output.new"
       own_output_write "$wt" "$gitdir/prep-output" "$gitdir/prep-output.new"; rm -f "$gitdir/prep-output.new"
       dirt=$(dirty_paths "$wt" --tracked)
       if [ -n "$dirt" ]; then
