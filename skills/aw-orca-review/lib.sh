@@ -5,7 +5,10 @@ SNAP=${ORCA_SNAPSHOT_DIR:-$DIR/snapshot}
 UPDATES_DIR=${ORCA_UPDATES_DIR:-$HOME/.claude/orca-updates}
 
 installed_version() { # python3's plistlib (XML and binary plists), not the macOS-only PlistBuddy: the same path on Linux
-  [ -f "$ORCA_PLIST" ] || return 0
+  if [ ! -f "$ORCA_PLIST" ]; then # no macOS app bundle (Linux): the CLI on PATH prints the bare version
+    orca --version 2>/dev/null | head -1 | grep -E '^[0-9]+(\.[0-9]+)+$'
+    return 0
+  fi
   python3 -I -c 'import plistlib, sys
 with open(sys.argv[1], "rb") as f:
     print(plistlib.load(f)["CFBundleShortVersionString"])' "$ORCA_PLIST" 2>/dev/null

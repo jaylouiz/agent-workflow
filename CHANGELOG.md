@@ -16,6 +16,8 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ### Fixed
 
+- The task template lists the ledger kinds (a test keeps it in sync with `ledger.sh kinds`); `/aw-orca-review` finds the
+  installed Orca version on Linux through `orca --version` when there is no macOS app bundle.
 - `/aw-setup` writes the "Orchestration" section, `WF_PORTS` and asks for max workers without Orca too: the subagent
   coordinator uses them.
 

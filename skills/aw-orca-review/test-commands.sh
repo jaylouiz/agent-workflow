@@ -176,5 +176,15 @@ for h in orchestration orchestration-send orchestration-check skills-get worktre
 bash "$S/prepare.sh" 1.4.299 1.4.300 --out "$T/updates/h.md" >/dev/null 2>"$T/err"; rc=$?
 check "healthy helps: prepare still exits 0 with all unchanged" '[ $rc = 0 ] && grep -q "all unchanged (5 commands)" "$T/updates/h.md" && [ ! -s "$T/err" ]'
 
+# no plist (Linux): the version comes from `orca --version`; neither source: empty
+. "$S/lib.sh"
+cp "$T/bin/orca" "$T/bin/orca.keep"
+printf '#!/usr/bin/env bash\n[ "$1" = --version ] && echo 1.4.301\n' >"$T/bin/orca"
+check "no plist: orca --version supplies the version" '[ "$(ORCA_PLIST=$T/none installed_version)" = 1.4.301 ]'
+check "plist present: the plist wins" '[ "$(installed_version)" = 1.4.300 ]'
+printf '#!/usr/bin/env bash\nexit 1\n' >"$T/bin/orca"
+check "no plist, no working orca: empty" '[ -z "$(ORCA_PLIST=$T/none installed_version)" ]'
+mv "$T/bin/orca.keep" "$T/bin/orca"
+
 echo "commands: $((n - fail))/$n passed"
 [ $fail = 0 ]
