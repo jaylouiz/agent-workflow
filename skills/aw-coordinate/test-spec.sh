@@ -130,6 +130,8 @@ check "the phrase lines themselves never reach a spec" '! printf "%s\n%s" "$od" 
 for want in "spec.sh review 21 --helper --runner orca" "orca orchestration worker-start --from <your orca_session_id> --spec-file <brief> --worktree current --agent claude --model opus" "rounds.sh start 21 <pr>" "rounds.sh delta 21 <pr> open=<m>" "reviewer: not started (<reason>)" "orca orchestration worker-stop --dispatch <id>"; do
   check "orca lead reviewer route: $(printf '%s' "$want" | cut -c1-50)" 'printf "%s" "$od" | grep -qF -- "$want"'
 done
+check "lead never dismisses a reviewer finding; skipped only when every finding was fixed" 'for t in "$od" "$os"; do printf "%s" "$t" | grep -qF "you never dismiss one" && printf "%s" "$t" | grep -qF "only when every finding was fixed" && printf "%s" "$t" | grep -qF -- "--extra <file>" || exit 1; done; ! printf "%s" "$od" | grep -qF "or \`-> dismissed: <reason>\` with evidence); \`rounds.sh fixed 21"'
+check "lead stops its own dev server before the helper takes its port" 'printf "%s" "$od" | grep -qF "stop it first, by its port"'
 check "no lead hands the route back by default" '! printf "%s\n%s" "$od" "$os" | grep -qF "A separate reviewer takes over"'
 sl=$(bash "$DIR/spec.sh" lead 21 --runner subagent --branch fix/21-x --no-port --ledger "$T/ledger" 2>&1)
 check "subagent lead starts its reviewer as a foreground Agent" 'printf "%s" "$sl" | grep -qF -- "spec.sh review 21 --helper --runner subagent" && printf "%s" "$sl" | grep -qF -- "\`run_in_background: false\`, no \`isolation\`" && ! printf "%s" "$sl" | grep -qF "worker-stop"'
