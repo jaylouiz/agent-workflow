@@ -83,7 +83,7 @@ def request(body):
     own = own_lines(body)
     content = [l for l in own if not l.startswith("Preview:")]
     rec = next((l for l in content if re.search(r"(?i)recommend", l)), None)
-    overview = re.search(r"Options with screenshots:\s*(.*\S)", body)
+    overview = re.search(r"Options with screenshots:\s*(.*\S)", "\n".join(visible(body)))  # not from a <details> block
     return {
         "question": content[0].strip() if content else "",
         "preview": field(own, "Preview"),

@@ -18,13 +18,13 @@
 #                                  (`1 Shell: B (footer bar) · …`) when it reads as `ok`, the answer block or `1B 2A`
 #   decide.sh resume  <n>          a stage's Resume step (reference/decisions.md): reads the one issue and prints
 #                                  `held  #<n>: label on-hold` (the issue is on hold: exit 2, nothing written, whatever
-#                                  its requests say), or `none` (no open request; exit 0, nothing written), or a `waiting  #<n> D<k> …`
+#                                  its requests say), or `closed  #<n>` (the issue is closed: exit 2, nothing written), or `none` (no open request; exit 0, nothing written), or a `waiting  #<n> D<k> …`
 #                                  line per unanswered request (exit 2, nothing written, also when another request
 #                                  of the issue is answered), or, answered, what `resolve` prints per request, then
 #                                  `log: <path>` and the last 20 coordination-log entries (exit 0). Idempotent: a
 #                                  second run prints `none`, followed by the same log lines while `resumed` is
 #                                  the log's last entry. The answer is passed on as one line, up to 20000 chars
-#                                  (the log keeps 1000); a cut is marked
+#                                  (the log keeps 1000); a cut is marked (`status` shows 1000 and marks its cut the same way)
 #   decide.sh followup <n> <m> [D<k>]     note that change request on #n became issue #m
 #                                  (answer/resolve/followup act on the newest decision unless D<k> is given: pass the
 #                                  id `status` printed, an older decision can be the one that was answered or challenged)
@@ -168,7 +168,7 @@ rows() { # [<answer cap, chars>]; stdin: a JSON array of issues (number, url, co
        ($q.v.body | split("\n") | map(select(test("^(<!--|###|$)") | not)) | first // "-" | .[0:120]),
        (now - ($q.v.createdAt | fromdateiso8601) | floor),
        ((if $m.c.kind == "answer" then [$m.v.body | split("\n")[1:] | join(" ") | sub("^Answer from the user \\(via the coordinator\\): "; "")] else [] end) + $after
-        | join(" / ") | gsub("\\s+"; " ") | .[0:$cap]),
+        | join(" / ") | gsub("\\s+"; " ") | if length > $cap then .[0:$cap] + " … (cut: the full answer is the comment on the issue)" else . end),
        ($q.v.body | split("\n") | map(select(test("^Preview: "))) | first // "" | sub("^Preview: "; "")),
        ([$q.v.body | scan("<!-- choices (.*?) -->") | .[0]] | join("\u001e"))]
     | map(tostring | gsub("\u001f"; " ")) | join("\u001f")'
@@ -179,7 +179,11 @@ rows() { # [<answer cap, chars>]; stdin: a JSON array of issues (number, url, co
 pending() { { scan needs-decision open; scan "" open; } | awk -F'\037' '!seen[$1, $4]++'; }
 
 # on hold (docs/contract.md, reference/decisions.md "Hold"): `resolve` and `resume` take no answer while the label is on
-held_issue() { gh issue view "$1" --json number,url,comments,labels | jq -e --arg l "$WF_STOP_LABEL" 'any(.labels[]?; .name == $l)' >/dev/null; }
+# exit 0 held, 1 not held, 2 the labels could not be read (a failed read is not "not held")
+held_issue() {
+  local v; v=$(gh issue view "$1" --json number,url,comments,labels) || return 2
+  printf '%s' "$v" | jq -e --arg l "$WF_STOP_LABEL" 'any(.labels[]?; .name == $l)' >/dev/null
+}
 held_list() { gh issue list --label "$WF_STOP_LABEL" --state open --limit 100 --json number --jq '.[].number'; }
 
 age() { local s=$1; if [ "$s" -ge 3600 ]; then echo "$((s / 3600))h"; else echo "$((s / 60))m"; fi; }
@@ -207,9 +211,14 @@ case "$cmd" in
   answer|resolve)
     [ $# -eq 2 ] || [ $# -eq 3 ] || die "usage: $cmd <issue> <text> [D<k>]"
     id=$(decision_id "$1" "${3:-}"); tmp=$(mktemp)
-    if [ "$cmd" = resolve ] && held_issue "$1"; then
-      rm -f "$tmp"; echo "held  #$1: label $WF_STOP_LABEL"
-      echo "Remove the label to go on. The answer is not taken while it holds; nothing was changed."; exit 2
+    if [ "$cmd" = resolve ]; then
+      held=0; held_issue "$1" || held=$?
+      if [ "$held" = 0 ]; then
+        rm -f "$tmp"; echo "held  #$1: label $WF_STOP_LABEL"
+        echo "Remove the label to go on. The answer is not taken while it holds; nothing was changed."; exit 2
+      elif [ "$held" = 2 ]; then
+        rm -f "$tmp"; echo "decide.sh: cannot read the labels of #$1, so whether it is on hold is unknown. Nothing was changed; run it again." >&2; exit 1
+      fi
     fi
     if [ "$cmd" = answer ]; then
       printf '<!-- decision-answer D%s -->\nAnswer from the user (via the coordinator): %s\n' "$id" "$2" >"$tmp"
@@ -220,7 +229,8 @@ case "$cmd" in
       printf '<!-- decision-resolved D%s -->\nResumed (D%s)%s\n' "$id" "$id" "${spelled:+ with: $spelled}." >"$tmp"
       # the log first: `resume` finds a taken answer there when a later step of this one, or the run after it, fails.
       # One screen of it is enough for the log (every later reader gets the entry); stdout carries the whole text.
-      short=$with; [ "${#with}" -le 1000 ] || short="${with:0:1000} … (cut: the full answer is the comment on the issue)"
+      # (jq counts characters in any locale; bash's ${#x} counts bytes under LC_ALL=C)
+      short=$(printf '%s' "$with" | jq -Rrs 'if length > 1000 then .[0:1000] + " … (cut: the full answer is the comment on the issue)" else . end')
       "$0" log "$1" "resumed D$id with: $short" || echo "decide.sh: coordination log not written" >&2
       post "$1" "$tmp"; gh issue edit "$1" --remove-label needs-decision >/dev/null
       echo "resumed D$id with: $with"
@@ -231,11 +241,16 @@ case "$cmd" in
   resume)
     [ $# -eq 1 ] || die "usage: resume <issue>"
     case "$1" in *[!0-9]* | "") die "usage: resume <issue>" ;; esac
-    issue=$(gh issue view "$1" --json number,url,comments,labels) # one read: the labels and the thread
+    issue=$(gh issue view "$1" --json number,url,comments,labels,state) # one read: the labels, the state and the thread
     # on hold (docs/contract.md, reference/decisions.md "Hold"): no stage starts, and an answer is not taken while it holds
     if printf '%s' "$issue" | jq -e --arg l "$WF_STOP_LABEL" 'any(.labels[]?; .name == $l)' >/dev/null; then
       echo "held  #$1: label $WF_STOP_LABEL"
       echo "Remove the label to go on, then run the stage again. Nothing was changed."
+      exit 2
+    fi
+    if [ "$(printf '%s' "$issue" | jq -r '.state // ""')" = CLOSED ]; then # no stage runs on a closed issue: its answer is not taken
+      echo "closed  #$1"
+      echo "The issue is closed, so no answer is taken. Nothing was changed."
       exit 2
     fi
     all=$(scan_one "$1" "$issue")
@@ -248,10 +263,12 @@ case "$cmd" in
       exit 2
     fi
     done_rows=$(printf '%s\n' "$all" | awk -F'\037' '$3 == "answered" || ($3 == "request" && $7 != "")')
-    f="$(log_dir)/$1.md"
+    f="$(log_dir)/$1.md"; had_log=0; [ ! -f "$f" ] || had_log=1
     log_tail() {
       [ -f "$f" ] || { echo "log: $f (no log on this machine)"; return 0; }
-      echo "log: $f"; grep '^- ' "$f" | tail -n 20 || true
+      if [ "$had_log" = 1 ]; then echo "log: $f"
+      else echo "log: $f (no log on this machine before this run: it holds only this run's entries)"; fi # `resolve` has just created it
+      grep '^- ' "$f" | tail -n 20 || true
     }
     if [ -z "$done_rows" ]; then
       echo "none"
@@ -260,7 +277,6 @@ case "$cmd" in
       exit 0
     fi
     while IFS=$'\x1f' read -r n _url _kind id _q _secs ans _prev _choices; do
-      [ "${#ans}" -lt 20000 ] || ans="$ans … (cut: the full answer is the comment on the issue)"
       "$0" resolve "$n" "$ans" "$id" </dev/null
     done <<<"$done_rows"
     log_tail

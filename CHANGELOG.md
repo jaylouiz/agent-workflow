@@ -13,6 +13,14 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
   default, safe to rerun); `/aw-setup` detects whether a repo has issue statuses and recommends `WF_PHASE_LABELS=off`
   only then. This repo runs with the switch off. Steps: docs/phase-label-cutover.md.
 
+### Fixed
+
+- `decide.sh status` marks an answer it cuts at 1000 characters (`… (cut: …)`), and the coordinator reads the full one
+  before it resolves. `decide.sh resolve` stops with exit 1 when it cannot read the issue's labels (it used to go on
+  as if the issue were not on hold); `resume` stops on a closed issue, counts characters (not bytes) for the log and
+  the 20000 cut, and says when the log it prints was created by this run. The board contract's Options line is read
+  from visible text only, and the fog wording of the Phases table is corrected.
+
 ## [1.0.0] - 2026-11-28
 
 ### Breaking
