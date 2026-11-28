@@ -25,7 +25,8 @@
 # A gh call is matched by its command group and subcommand with flags skipped (gh -R x pr create, gh pr -R x create)
 # and the aliases pr new / issue new (#45).
 # A help call (`-h`, `--help`, `--help=true`) runs nothing and is never checked; a help word gh reads as a flag's value
-# (`--title --help`, after a flag not known as bool) or a positional (after `--`) does not make one (#71).
+# (`--title --help`, `-dt --help`, after a flag not known as bool; a redirect between them is skipped) or a positional
+# (after `--`) does not make one (#71).
 # A --body-file that does not exist yet (written in the same command) and a body the shell builds at run time
 # ("$(cat …)", "$VAR", an ANSI-C $'…' word, a heredoc) are allowed: they cannot be checked here. Exit 2 blocks.
 set -uo pipefail
@@ -180,16 +181,28 @@ BOOL = {  # flags without a value per guarded command (gh <cmd> --help, gh 2.x);
     ("issue", "comment"): {"--create-if-none", "--delete-last", "--edit-last", "-e", "--editor", "-w", "--web", "--yes"},
 }
 TRUE = ("1", "t", "T", "true", "TRUE", "True")  # pflag ParseBool
-def gh_help(s, g):  # gh prints help and runs nothing: a real -h/--help, not a flag value (--title --help) nor after `--`
-    bools, i = BOOL.get(g, set()), 1
+def redirect(t):  # a redirect operator as shlex splits it (`>`, `2` `>&` `1`, `&>`, `<<<`): it and its target are not arguments
+    return bool(t) and set(t) <= set("<>&") and ("<" in t or ">" in t)
+def gh_help(s, g):  # gh prints help and runs nothing: a real -h/--help, not a flag value (--title --help, -dt --help) nor after `--`
+    bools, i, need = BOOL.get(g, set()), 1, False  # need: the flag before still takes the next argument as its value
     while i < len(s):
         t = s[i]
+        if redirect(t):
+            i += 2; continue
+        if need:
+            need = False
+            if t.isdigit() and i + 1 < len(s) and redirect(s[i + 1]): return False  # `-t 2>x` or `-t 2 >x`: the lexer cannot tell, fail closed
+            i += 1; continue
         if t == "--": return False
         if t in ("-h", "--help") or t.startswith("--help=") and t[7:] in TRUE: return True
-        if t.startswith("-") and len(t) > 1 and "=" not in t and (t.startswith("--") or len(t) == 2) and t not in bools:
-            i += 2  # a flag that takes a value, or one not known as bool (fail closed): the next word is its value
-        else:
-            i += 1
+        if t.startswith("--"):
+            need = "=" not in t and t not in bools  # a flag that takes a value, or one not known as bool (fail closed)
+        elif t.startswith("-") and len(t) > 1:  # a short bundle (-dt): the first char that is not a known bool takes the rest, else the next word
+            for k in range(1, len(t)):
+                if "-" + t[k] not in bools:
+                    need = k == len(t) - 1
+                    break
+        i += 1
     return False
 def pr_merge(s):  # gh [-R repo] pr [-R repo] merge …, not a help call
     return gh_cmd(s) == ("pr", "merge") and not gh_help(s, ("pr", "merge"))
