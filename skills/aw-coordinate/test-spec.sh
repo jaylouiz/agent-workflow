@@ -101,7 +101,7 @@ for st in lead design review delta-review fix; do
   check "subagent $st: parks with a final message" 'printf "%s" "$o" | grep -qF "end with a final message starting \`PARKED #21 D<k>\`"'
   # the stage rules are the same text for both runners: every line that holds no runner phrase is identical
   oo=$(bash "$DIR/spec.sh" "$st" 21 --branch feat/21-x --pr 42 --no-port --ledger "$T/ledger" 2>&1)
-  same=$(printf '%s\n' "$oo" | grep -Ev "worker_done|\`ask\`|git branch -m" | grep -Fxvc -f <(printf '%s\n' "$o"))
+  same=$(printf '%s\n' "$oo" | grep -Ev "worker_done|\`ask\`|git branch -m|worker-stop" | grep -Fxvc -f <(printf '%s\n' "$o"))
   check "subagent $st: shares every rule line without a runner phrase with the Orca spec (differing: $same)" '[ "$same" = 0 ]'
 done
 os=$(bash "$DIR/spec.sh" lead 21 --runner subagent --branch feat/21-x --no-port --ledger "$T/ledger" 2>&1)
@@ -124,12 +124,39 @@ check "--runner orca is the default" '[ "$od" = "$(bash "$DIR/spec.sh" lead 21 -
 for want in "then park: worker_done --outcome succeeded, body starting \`PARKED #21 D<k>\`, worktree left as is. Never merge. Never end your turn while" "A Stop hook blocks ending your turn once without \`worker_done\`" "continue; no \`ask\` to the coordinator. A route to \`needs-design\`: stop with worker_done body \`ROUTED #21 needs-design\`." "in this worktree: first \`git branch -m the profile" "A rebase after the first push needs a force-push: \`ask\` the coordinator, workers cannot. Pass longer findings or context as a file path (--report-path), not pasted into messages. The guard hook" "5. worker_done --outcome succeeded with a body starting \`READY #21 PR <url> route=<lead|reviewer>\`" "name them in \`worker_done\`; the coordinator files them" "Constraints: follow CLAUDE.md"; do
   check "orca lead keeps: $(printf '%s' "$want" | cut -c1-50)" 'printf "%s" "$od" | grep -qF -- "$want"'
 done
-check "the phrase lines themselves never reach a spec" '! printf "%s\n%s" "$od" "$os" | grep -Eq "^(START|PARK|TURN|REBASE|FINDINGS|BRANCH_STEP|NO_ASK|REPORT|REPORT_IN|LEAD_DONE)=|phrases:"'
+check "the phrase lines themselves never reach a spec" '! printf "%s\n%s" "$od" "$os" | grep -Eq "^(START|PARK|TURN|REBASE|FINDINGS|BRANCH_STEP|NO_ASK|REPORT|REPORT_IN|LEAD_DONE|HELPER_START|HELPER_STOP)=|phrases:"'
+
+# the lead runs the reviewer route itself: a reviewer helper per runner (issue #1)
+for want in "spec.sh review 21 --helper --runner orca" "orca orchestration worker-start --from <your orca_session_id> --spec-file <brief> --worktree current --agent claude --model opus" "rounds.sh start 21 <pr>" "rounds.sh delta 21 <pr> open=<m>" "reviewer: not started (<reason>)" "orca orchestration worker-stop --dispatch <id>"; do
+  check "orca lead reviewer route: $(printf '%s' "$want" | cut -c1-50)" 'printf "%s" "$od" | grep -qF -- "$want"'
+done
+check "lead never dismisses a reviewer finding; skipped only when every finding was fixed" 'for t in "$od" "$os"; do printf "%s" "$t" | grep -qF "you never dismiss one" && printf "%s" "$t" | grep -qF "only when every finding was fixed" && printf "%s" "$t" | grep -qF -- "--extra <file>" || exit 1; done; ! printf "%s" "$od" | grep -qF "or \`-> dismissed: <reason>\` with evidence); \`rounds.sh fixed 21"'
+check "lead skips a delta-review only after rounds.sh fixed (rounds.sh refuses a skip on a started round)" 'printf "%s" "$od" | grep -qF "only after \`rounds.sh fixed\`"'
+check "lead stops its own dev server before the helper takes its port" 'printf "%s" "$od" | grep -qF "stop it first, by its port"'
+check "no lead hands the route back by default" '! printf "%s\n%s" "$od" "$os" | grep -qF "A separate reviewer takes over"'
+sl=$(bash "$DIR/spec.sh" lead 21 --runner subagent --branch fix/21-x --no-port --ledger "$T/ledger" 2>&1)
+check "subagent lead starts its reviewer as a foreground Agent" 'printf "%s" "$sl" | grep -qF -- "spec.sh review 21 --helper --runner subagent" && printf "%s" "$sl" | grep -qF -- "\`run_in_background: false\`, no \`isolation\`" && ! printf "%s" "$sl" | grep -qF "worker-stop"'
+: >"$T/ledger/ports"
+hs=$(bash "$DIR/spec.sh" review 21 --helper --runner subagent --pr 5 --wt /w/t --port 39102 --ledger "$T/ledger" 2>&1); rc=$?
+check "subagent helper: exit 0, works in the lead's worktree, no wt.sh" '[ $rc = 0 ] && printf "%s" "$hs" | grep -qF "\`cd /w/t\` first" && ! printf "%s" "$hs" | grep -q "wt.sh init"'
+check "subagent helper: reports by final message, reuses the lead's port, reserves none" 'printf "%s" "$hs" | grep -qF "final message starting \`REVIEWED #21 PR #5" && printf "%s" "$hs" | grep -q "^PORT=39102$" && [ ! -s "$T/ledger/ports" ]'
+ho=$(bash "$DIR/spec.sh" delta-review 21 --helper --pr 5 --wt /w/t --ledger "$T/ledger" 2>&1); rc=$?
+check "orca helper: worker_done to the lead, no port" '[ $rc = 0 ] && printf "%s" "$ho" | grep -qF "your worker_done goes to it" && ! printf "%s" "$ho" | grep -q "^PORT=" && [ ! -s "$T/ledger/ports" ]'
+check "helper: no unfilled placeholder" '! printf "%s\n%s" "$hs" "$ho" | grep -Eq "\{\{[A-Z_]+\}\}"'
+bash "$DIR/spec.sh" fix 21 --helper --wt /w/t --ledger "$T/ledger" >/dev/null 2>&1; rc=$?
+check "--helper refuses a fix stage" '[ $rc = 64 ]'
+bash "$DIR/spec.sh" review 21 --helper --ledger "$T/ledger" >/dev/null 2>&1; rc=$?
+check "--helper needs --wt" '[ $rc = 64 ]'
+bash "$DIR/spec.sh" review 21 --port 12ab --ledger "$T/ledger" >/dev/null 2>&1; rc=$?
+check "--port needs a number" '[ $rc = 64 ]'
 
 # an issue title is data: a placeholder written in it stays as written in the brief
 echo 'Fix {{BRANCH}} and {{N}} in {{DECIDE}}' >"$TITLE_FILE"
 out=$(bash "$DIR/spec.sh" lead 9 --ledger "$T/ledger" --no-port 2>&1)
 check "a title with placeholders is not expanded" 'printf "%s" "$out" | head -1 | grep -qF "Issue #9: Fix {{BRANCH}} and {{N}} in {{DECIDE}}."'
 rm -f "$TITLE_FILE"
+# the kinds the template's Ledger line lists are exactly those of ledger.sh kinds (#27)
+want=$(bash "$DIR/../aw-retro/ledger.sh" kinds | awk 'NF{print $1}' | paste -sd, - | sed 's/,/, /g')
+check "task-template lists the ledger kinds (in sync with ledger.sh kinds)" 'grep -qF "(kinds: $want;" "$DIR/task-template.md"'
 echo "spec: $((n - fail))/$n passed"
 [ $fail = 0 ]

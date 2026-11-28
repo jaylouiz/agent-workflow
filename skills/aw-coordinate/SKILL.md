@@ -53,7 +53,7 @@ The stages, their limits, the review route and the merge sequence: the coordinat
 
 1. **Design**: new worktree on `proto/<n>-<slug>`; a fresh round worker runs on the same worktree.
 2. **Lead**: new worktree on `<type>/<n>-<slug>`. Retry or resume: a fresh lead on the same worktree (`spec.sh --wt`, `--pr`). Interactive issues: relay their `ask`s to the user (section 5).
-3. **Review route**: the reviewer gets `spec.sh review --pr <pr> --wt <wt>` and `--worktree path:<wt>`, never `current`: `/code-review` checks the PR out. Fix and delta-review workers run on the same worktree.
+3. **Review route**: the lead starts its reviewer and delta-review helpers itself (`worker-start --worktree current` in its own worktree; they land in this Run with `projection.parent` set, take no slot in `next.sh`, report to the lead, and `worker-stop` on the lead stops them). Only as the fallback (the lead reports `reviewer: not started`, a lead lost after its PR, a user review comment) do you start them: the reviewer gets `spec.sh review --pr <pr> --wt <wt>` and `--worktree path:<wt>`, never `current`: `/code-review` checks the PR out. Fix and delta-review workers run on the same worktree.
 4. **Merge**: as the coordination rules say; nothing Orca-specific.
 
 ## 3. Models per role
@@ -69,7 +69,7 @@ Every spec comes from `<this skill's directory>/spec.sh <stage> <n> --ledger <ru
 The coordination rules' "Decisions and the user" (with `~/.claude/agent-workflow/reference/decisions.md`, which applies to you and to every worker). With Orca:
 
 - **Worker questions** arrive as `ask`s: answer them with `reply`.
-- **Sweep** at every Orca wake (`msgs.sh` prints `decide.sh status` under the messages). The fresh worker after a `resolve` runs on the same worktree (`--worktree path:<wt>`).
+- **Sweep** at every Orca wake (`msgs.sh` prints `decide.sh status` under the messages). A status answer ending `(cut: …)` is shortened: read the comment on the issue (or run `decide.sh resume <n>`, which passes up to 20000 characters) before you resolve or quote it. The fresh worker after a `resolve` runs on the same worktree (`--worktree path:<wt>`).
 - **Digest**, not idle: end the turn and act on the next wakeup.
 - **Interactive** issues: the worker's questions reach you as `ask`s; relay them to the user at once.
 

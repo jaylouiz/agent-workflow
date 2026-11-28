@@ -64,6 +64,10 @@ run "pending ask: allowed" 0 u b "$ASK" r
 run "pending escalation: allowed" 0 u b "$ESC" r
 run "ask answered by a new user message: blocked again" 2 u b "$ASK" r u b "git log" r
 run "ask, answer, worker_done: allowed" 0 u b "$ASK" r u b "$WD" r
+HELPER='orca orchestration worker-start --from s --spec-file /tmp/b --worktree current --agent claude --model opus --json'
+run "waiting on a helper it started: allowed" 0 u b "$HELPER" r
+run "helper reported (new user message), no worker_done: blocked" 2 u b "$HELPER" r u b "git log" r
+run "helper reported, worker_done: allowed" 0 u b "$HELPER" r u b "$WD" r
 ACTIVE=true run "stop_hook_active: allowed" 0 u b "git status" r
 HANDLE="" run "no handle (ordinary terminal): allowed" 0 u b "git status" r
 HANDLE=structworker_coordinator run "handle without a dispatch row: allowed" 0 u r

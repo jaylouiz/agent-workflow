@@ -1,1 +1,0 @@
-../../bin/worker-done-stop.sh

@@ -61,10 +61,10 @@ done
 check "docs/vocabulary.md holds the term table" 'grep -q "^| Term | Meaning |" docs/vocabulary.md && grep -q "^| Coordination log |" docs/vocabulary.md'
 
 # optional skills: every skill line that names one carries the fallback; /wayfinder is named nowhere
-OPT='/gh-inbox-dispatcher|/ui-canvas|[Ii]mpeccable|harvesting-session-knowledge'
+OPT='/ui-canvas|[Ii]mpeccable|harvesting-session-knowledge'
 miss=$(grep -rnE --include='*.md' -- "$OPT" skills reference/coordination.md | grep -v '(if installed; otherwise ' || :)
 check "every optional-skill mention in skills/ and the coordination rules has '(if installed; otherwise …)'${miss:+: $miss}" '[ -z "$miss" ]'
-check "the lint finds the mentions it guards" '[ "$(grep -rnE --include="*.md" -- "$OPT" skills reference/coordination.md | wc -l)" -ge 6 ]'
+check "the lint finds the mentions it guards" '[ "$(grep -rnE --include="*.md" -- "$OPT" skills reference/coordination.md | wc -l)" -ge 4 ]'
 check "no /wayfinder anywhere" '! grep -rnqi --exclude-dir=.git --exclude=test-generic.sh --exclude=test-docs.sh wayfinder .'
 
 echo "docs: $((n - fail))/$n passed"

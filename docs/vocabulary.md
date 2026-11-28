@@ -28,6 +28,7 @@ setup; what a board client may rely on is the [board client contract](contract.m
 | Term | Meaning |
 |---|---|
 | Triage | Giving an issue its entry lane by the triage rule ([reference/issue-rules.md](../reference/issue-rules.md)). |
+| Inbox | Issues labelled `inbox`: out-of-scope findings filed during other work (global CLAUDE.md), not triaged yet. `/aw-inbox` routes, merges, splits or closes them. |
 | Brief | The UX problem statement at the start of Design: job, users, states, constraints, what to keep. |
 | Variant | One structurally different answer to the design question (layout, hierarchy, primary affordance). Colour or copy tweaks are not variants. |
 | Tech check | Read-only cost and risk rating of the variants during Design. Not a spec. |

@@ -22,6 +22,8 @@
 # quotes (#29). Input that is still unparsable fails open with a visible warning (stderr plus a systemMessage); a crash of
 # the python block exits 1 with a stderr warning, never silently (#38).
 # Only real invocations count (shell-parsed), not text inside a commit message or an echo.
+# A gh call is matched by its command group and subcommand with flags skipped (gh -R x pr create, gh pr -R x create)
+# and the aliases pr new / issue new (#45).
 # A --body-file that does not exist yet (written in the same command) and a body the shell builds at run time
 # ("$(cat …)", "$VAR", an ANSI-C $'…' word, a heredoc) are allowed: they cannot be checked here. Exit 2 blocks.
 set -uo pipefail
@@ -34,8 +36,9 @@ cmd=$(printf '%s' "$input" | jq -r 'select(.tool_name == "Bash") | .tool_input.c
 cwd=$(printf '%s' "$input" | jq -r '.cwd // ""')
 [ -n "$cwd" ] && cd "$cwd" 2>/dev/null
 
-# Cheap prefilter before parsing.
-printf '%s' "$cmd" | grep -Eq 'gh +(pr +(create|edit)|issue +(comment|edit|create))|gh +.*pr +merge|orca +orchestration' || exit 0
+# Cheap prefilter before parsing; loose on purpose: flags may sit before or after the command group (gh -R x pr create,
+# gh pr -R x create; #45) and across a backslash-newline continuation (newlines become spaces), the parse below decides.
+printf '%s' "$cmd" | tr '\n' ' ' | grep -Eq 'gh +.*(pr|issue) +.*(create|new|edit|comment|merge)|orca +orchestration' || exit 0
 
 # Parse with shlex: one TSV line per finding: kind \t body-kind (file|inline|none) \t target repo (`-`: none given)
 # \t value (inline: base64). The value comes last: `read` merges empty tab fields.
@@ -158,10 +161,16 @@ def clean_split(text):  # the one lexing path: heredoc bodies and comments gone,
     lex.commenters = ""
     lex.whitespace = " \t\r"
     return split(list(lex))
-def pr_merge(s):  # gh [-R repo] pr merge …
-    i = 1
-    while i < len(s) and s[i].startswith("-"): i += 2 if s[i] in ("-R", "--repo") else 1
-    return s[i:i + 2] == ["pr", "merge"]
+ALIAS = {("pr", "new"): ("pr", "create"), ("issue", "new"): ("issue", "create")}  # gh help pr create: ALIASES
+def gh_cmd(s):  # (group, subcommand) of a gh call, flags before and after the group skipped: gh -R x pr --repo=y create
+    words, i = [], 1
+    while i < len(s) and len(words) < 2:
+        if s[i] in ("-R", "--repo"): i += 2
+        elif s[i].startswith("-"): i += 1
+        else: words.append(s[i]); i += 1
+    return ALIAS.get(tuple(words), tuple(words))
+def pr_merge(s):  # gh [-R repo] pr [-R repo] merge …
+    return gh_cmd(s) == ("pr", "merge")
 END = ("fi", "done", "esac", "}", "end")
 def merge_scan(text, depth=0):  # (has a real `gh pr merge`, another command follows one in the same call)
     try:
@@ -213,13 +222,14 @@ def findings(segs, seps):
         s = strip_env(raw)
         if not s: continue
         exe = os.path.basename(s[0])
-        if exe == "gh" and s[1:3] == ["pr", "create"]:
+        g = gh_cmd(s) if exe == "gh" else ()
+        if g == ("pr", "create"):
             k, v = body(s); yield "pr-create\t%s\t%s\t%s" % (k, target(s, raw[:len(raw) - len(s)]), v)
-        elif exe == "gh" and s[1:3] == ["issue", "comment"]:
+        elif g == ("issue", "comment"):
             yield "issue-comment\t%s\t-\t%s" % body(s)
-        elif exe == "gh" and s[1:3] == ["pr", "edit"]:
+        elif g == ("pr", "edit"):
             k, v = body(s); yield "pr-edit\t%s\t%s\t%s" % (k, target(s, raw[:len(raw) - len(s)]), v)
-        elif exe == "gh" and s[1:3] in (["issue", "edit"], ["issue", "create"]):
+        elif g in (("issue", "edit"), ("issue", "create")):
             yield "body-write\t%s\t-\t%s" % body(s)
         elif exe == "orca" and s[1:2] == ["orchestration"] and s[2:3] == ["check"] and "--wait" in s:
             yield "check-wait\tnone\t-\t"

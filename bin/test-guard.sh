@@ -58,6 +58,19 @@ expect 2 "pr edit -R the session repo" "gh pr edit 5 -R acme/widgets --body-file
 expect 2 "-R another repo: Closes still required" "gh pr create -R other/repo --title x --body-file $T/no-closes.md"
 expect 2 "-R another repo: attribution still required" "gh pr create -R other/repo --title x --body-file $T/no-attr.md"
 expect 2 "-R another repo, then one for the session repo in the same call" "gh pr create -R other/repo --title x --body-file $T/no-e2e.md && gh pr create --title y --body-file $T/no-e2e.md"
+# A flag before or between the command group and the subcommand hides nothing (#45)
+expect 2 "gh pr -R x create: Closes still required" "gh pr -R other/repo create --title x --body-file $T/no-closes.md"
+expect 2 "gh -R x pr create: attribution still required" "gh -R other/repo pr create --title x --body-file $T/no-attr.md"
+expect 2 "gh -R x pr create without any body" "gh -R acme/widgets pr create --fill"
+expect 2 "gh pr -R session repo create: project check applies" "gh pr -R acme/widgets create --title x --body-file $T/no-e2e.md"
+expect 2 "gh pr --repo= session repo create" "gh pr --repo=acme/widgets create --title x --body-file $T/no-e2e.md"
+expect 2 "gh pr -Rsession-repo create" "gh pr -Racme/widgets create --title x --body-file $T/no-e2e.md"
+expect 0 "gh pr --repo another repo create: project check skipped" "gh pr --repo other/repo create --title x --body-file $T/no-e2e.md"
+expect 0 "gh pr -R x create good body" "gh pr -R acme/widgets create --title x --body-file $T/with-e2e.md"
+expect 2 "gh pr -R session repo edit" "gh pr -R acme/widgets edit 5 --body-file $T/no-e2e.md"
+expect 0 "gh pr -R another repo edit: project check skipped" "gh pr -R other/repo edit 5 --body-file $T/no-e2e.md"
+expect 2 "gh pr new alias without any body" "gh pr new --fill"
+expect 2 "gh pr -R x new alias without Closes" "gh pr -R other/repo new --title x --body-file $T/no-closes.md"
 git -C "$T" remote remove origin; git -C "$T" remote remove upstream
 rm "$T/.claude/issue-workflow.sh"
 
@@ -107,6 +120,22 @@ expect 0 "issue edit good body-file" "gh issue edit 5 --body-file $T/plain.md"
 expect 0 "issue edit labels only" "gh issue edit 5 --add-label ready"
 expect 0 "issue edit body-file missing at hook time" "gh issue edit 5 --body-file /nonexistent/x.md"
 expect 0 "issue create inbox" "gh issue create --label inbox --title t --body x"
+expect 2 "gh issue -R x comment unmarked" "gh issue -R a/b comment 5 --body-file $T/plain.md"
+expect 2 "gh -R x issue comment unmarked" "gh -R a/b issue comment 5 --body-file $T/plain.md"
+expect 0 "gh issue -R x comment marked" "gh issue -R a/b comment 5 --body-file $T/marked.md"
+expect 2 "gh issue -R x edit empty body-file" "gh issue -R a/b edit 5 --body-file $T/empty.md"
+expect 2 "gh issue --repo x create empty body-file" "gh issue --repo a/b create --title t --body-file $T/empty.md"
+expect 2 "gh issue new alias empty body-file" "gh issue new --title t --body-file $T/empty.md"
+expect 0 "gh issue -R x create inbox" "gh issue -R a/b create --label inbox --title t --body x"
+expect 2 "gh pr -R x create after a line continuation" "gh pr -R a/b \\
+create --fill"
+expect 2 "gh -R x issue comment after a line continuation" "gh -R a/b \\
+issue comment 5 --body-file $T/plain.md"
+expect 2 "gh pr -R x merge chained after a line continuation" "gh pr -R a/b \\
+merge 5 --squash && echo done"
+expect 0 "gh alone" "gh"
+expect 0 "gh pr -R without value" "gh pr -R"
+expect 0 "gh issue -R x list" "gh issue -R a/b list"
 expect 0 "pr comment not covered" "gh pr comment 5 --body x"
 expect 0 "decide.sh note" "~/.claude/agent-workflow/bin/decide.sh note 5 \"PR: x\""
 
@@ -162,6 +191,7 @@ expect 2 "merge in bash -c, chain outside" "bash -c \"gh pr merge 5\"; $MC after
 expect 0 "bash -c without merge, chained" "bash -c 'echo hi' && $MC after 5 x"
 expect 2 "gh -R repo merge chained" "gh -R a/b pr merge 5 && $MC after 5 x"
 expect 2 "gh --repo repo merge chained" "gh --repo a/b pr merge 5; $MC after 5 x"
+expect 2 "gh pr -R repo merge chained" "gh pr -R a/b merge 5 && $MC after 5 x"
 expect 0 "gh -R repo lone merge" "gh -R a/b pr merge 5 --squash"
 expect 0 "comment after lone merge with separators" "gh pr merge 5 --squash # done; ok && more | x"
 expect 0 "comment line after lone merge" "gh pr merge 5 --squash

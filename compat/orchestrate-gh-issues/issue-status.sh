@@ -1,1 +1,0 @@
-../../bin/issue-status.sh

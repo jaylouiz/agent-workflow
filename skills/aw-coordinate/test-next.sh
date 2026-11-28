@@ -21,7 +21,11 @@ case "$2" in
   worker-release) echo '{"ok":true,"result":{"releaseState":"released"}}' ;;
   worker-list)
     n=$(cat "$S/active"); printf '{"ok":true,"result":{"workers":[{"dispatchId":"ctx_old","dispatchStatus":"completed"}'
-    for ((i = 0; i < n; i++)); do printf ',{"dispatchId":"ctx_w%s","dispatchStatus":"dispatched"}' "$i"; done
+    for ((i = 0; i < n; i++)); do printf ',{"dispatchId":"ctx_w%s","taskId":"task_w%s","dispatchStatus":"dispatched","projection":{"parent":null}}' "$i" "$i"; done
+    # helpers: started by the first top-level worker (task_w0); one more whose parent Task is not in the list
+    h=0; [ -f "$S/helpers" ] && h=$(cat "$S/helpers")
+    for ((i = 0; i < h; i++)); do printf ',{"dispatchId":"ctx_h%s","taskId":"task_h%s","dispatchStatus":"dispatched","projection":{"parent":{"taskId":"task_w0"}}}' "$i" "$i"; done
+    [ -f "$S/foreign" ] && printf ',{"dispatchId":"ctx_f","taskId":"task_f","dispatchStatus":"dispatched","projection":{"parent":{"taskId":"task_elsewhere"}}}'
     printf ']}}\n' ;;
   task-list) if [ -f "$S/tasks" ]; then cat "$S/tasks"; else echo '{"ok":true,"result":{"tasks":[]}}'; fi ;;
   task-create)
@@ -40,7 +44,7 @@ echo 'WF_PORTS=39201-39202' >.claude/issue-workflow.sh
 
 fail=0; n=0
 check() { n=$((n + 1)); if eval "$2"; then :; else fail=$((fail + 1)); echo "FAIL [$1]"; fi; }
-reset() { : >"$T/state/calls"; rm -f "$T/state/fail_start" "$T/state/fail_create" "$T/state/tasks"; echo completed >"$T/state/dispatch_status"; echo 0 >"$T/state/active"; rm -rf "$T/ledger"; mkdir -p "$T/ledger"; }
+reset() { : >"$T/state/calls"; rm -f "$T/state/fail_start" "$T/state/fail_create" "$T/state/tasks" "$T/state/helpers" "$T/state/foreign"; echo completed >"$T/state/dispatch_status"; echo 0 >"$T/state/active"; rm -rf "$T/ledger"; mkdir -p "$T/ledger"; }
 NEXT() { bash "$DIR/next.sh" "$@"; }
 q() { NEXT queue --ledger "$T/ledger" "$@" >/dev/null; }
 
@@ -111,6 +115,18 @@ echo 3 >"$T/state/active"
 q "#7 lead" lead 7 -- --agent claude
 out=$(NEXT settle --dispatch ctx_aaa111 --ledger "$T/ledger" --max 3 2>&1); rc=$?
 check "slots full: exit 0, released, not started" '[ $rc = 0 ] && grep -q "^orchestration worker-release" "$T/state/calls" && ! grep -q "worker-start" "$T/state/calls" && printf "%s" "$out" | grep -q "slots: 3/3 busy, 1 queued"'
+
+# a lead's helpers take no slot; a row whose parent Task is not in the Run's list counts
+reset
+echo 2 >"$T/state/active"; echo 2 >"$T/state/helpers"
+q "#7 lead" lead 7 -- --agent claude
+out=$(NEXT start --ledger "$T/ledger" --max 3 2>&1); rc=$?
+check "helpers take no slot: 2 leads + 2 helpers of max 3 start one" '[ $rc = 0 ] && grep -q "worker-start" "$T/state/calls"'
+reset
+echo 2 >"$T/state/active"; echo 1 >"$T/state/helpers"; : >"$T/state/foreign"
+q "#7 lead" lead 7 -- --agent claude
+out=$(NEXT start --ledger "$T/ledger" --max 3 2>&1); rc=$?
+check "parent outside the list: counted, slots full" '[ $rc = 0 ] && ! grep -q "worker-start" "$T/state/calls" && printf "%s" "$out" | grep -q "slots: 3/3 busy"'
 
 # no free port: task stays queued, exit 0
 reset
