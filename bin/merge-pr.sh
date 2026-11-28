@@ -142,43 +142,53 @@ regen_conflict() { # regen_conflict <wt> <base> <premerge> <tracked changes befo
   # project has wf_regen, take the base's version, commit the merge, run `wf_regen <files>` and commit what it changed
   # inside the globs (#15). 1 = not this case (the caller aborts the merge as before). A failure after the merge commit
   # resets to <premerge> and dies; a clean tree before the merge is required, so that reset never drops local work.
-  local wt=$1 base=$2 pre=$3 f out new merged
-  local -a files=()
+  # Paths are read NUL-separated (-z): a quoted non-ASCII name would match no glob.
+  local wt=$1 base=$2 pre=$3 f out merged before
+  local -a files=() add=()
   [ ${#WF_REGEN_GLOBS[@]} -gt 0 ] && wf_has wf_regen || return 1
   git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null || return 1
-  [ -z "$4" ] || { echo "regen skipped: tracked local changes in $wt"; return 1; }
-  # untracked files inside the globs from before prep (a local snapshot run) are no one's to delete or commit
-  out=$(git -C "$wt" ls-files --others --exclude-standard | while IFS= read -r f; do ! wf_match "$f" "${WF_REGEN_GLOBS[@]}" || echo "$f"; done | tr '\n' ' ')
-  [ -z "$out" ] || { echo "regen skipped: untracked files inside WF_REGEN_GLOBS: ${out% }"; return 1; }
-  while IFS= read -r f; do [ -n "$f" ] && files+=("$f"); done < <(git -C "$wt" diff --name-only --diff-filter=U)
+  while IFS= read -r -d '' f; do files+=("$f"); done < <(git -C "$wt" diff -z --name-only --diff-filter=U)
   [ ${#files[@]} -gt 0 ] || return 1
   for f in "${files[@]}"; do
     wf_match "$f" "${WF_REGEN_GLOBS[@]}" || return 1
     # both sides must have the file (a modify/delete has no version to regenerate from)
     [ "$(git -C "$wt" ls-files -u -- "$f" | awk '$3==2||$3==3{print $3}' | sort -u | tr -d '\n')" = 23 ] || return 1
   done
+  [ -z "$4" ] || { echo "regen skipped: tracked local changes in $wt"; return 1; }
+  # untracked files inside the globs from before prep (a local snapshot run) are no one's to delete or commit
+  out=$(git -C "$wt" ls-files -z --others --exclude-standard | while IFS= read -r -d '' f; do
+    ! wf_match "$f" "${WF_REGEN_GLOBS[@]}" || printf '%s ' "$f"; done)
+  [ -z "$out" ] || { echo "regen skipped: untracked files inside WF_REGEN_GLOBS: ${out% }"; return 1; }
   git -C "$wt" checkout -q --theirs -- "${files[@]}" && git -C "$wt" add -- "${files[@]}" && git -C "$wt" commit -q --no-edit || return 1
-  undo() { # the files wf_regen created inside the globs go too, so the next merge is not refused over them
+  undo() { # the files wf_regen created inside the globs go too, so the next merge is not refused over them; an install
+    # for the merged tree is redone for the reset one, so the fix worker finds matching dependencies
     git -C "$wt" ls-files -z --others --exclude-standard | while IFS= read -r -d '' f; do
       ! wf_match "$f" "${WF_REGEN_GLOBS[@]}" || rm -f "$wt/$f"; done
-    git -C "$wt" reset -q --hard "$pre"; die "$1 in $wt: merge undone, nothing pushed; route to a fix worker (merge origin/$base, resolve, verify, push)"
+    git -C "$wt" reset -q --hard "$pre"
+    if [ -n "${regen_installed:-}" ]; then (cd "$wt" && wf_run wf_install) || echo "WARN: reinstall after the reset failed in $wt"; fi
+    die "$1 in $wt: merge undone, nothing pushed; route to a fix worker (merge origin/$base, resolve, verify, push)"
   }
   merged=$(git -C "$wt" rev-parse HEAD)
   # the renderer must be the merged one: install first when the base brought a dependency change (prep's own install
-  # after the merge then skips: regen_installed)
-  if wf_has wf_install && git -C "$wt" diff --name-only "$pre" HEAD | grep -qxE 'package(-lock)?\.json'; then
-    (cd "$wt" && wf_run wf_install) || undo "dependency install before wf_regen failed"; regen_installed=1
+  # after the merge then skips: regen_installed). Captured first: `grep -q` on a pipe can SIGPIPE git under pipefail.
+  out=$(git -C "$wt" diff --name-only "$pre" HEAD)
+  if wf_has wf_install && grep -qxE 'package(-lock)?\.json' <<<"$out"; then
+    regen_installed=1; (cd "$wt" && wf_run wf_install) || undo "dependency install before wf_regen failed"
   fi
+  # what the install changed (a rewritten lockfile) is not wf_regen's change and is not committed, as after prep's own install
+  before=$(git -C "$wt" diff -z --name-only HEAD | tr '\0' '\n')
   echo "conflict limited to WF_REGEN_GLOBS (${files[*]}): base version taken, running wf_regen"
   (cd "$wt" && wf_regen "${files[@]}") || undo "wf_regen failed"
   [ "$(git -C "$wt" rev-parse HEAD)" = "$merged" ] || undo "wf_regen moved HEAD (it must leave committing to prep)"
-  out=$(git -C "$wt" diff --name-only HEAD | while IFS= read -r f; do wf_match "$f" "${WF_REGEN_GLOBS[@]}" || echo "$f"; done | tr '\n' ' ')
-  [ -z "$out" ] || undo "wf_regen changed files outside WF_REGEN_GLOBS: ${out% }"
-  git -C "$wt" add -u -- . || undo "git add failed"
-  git -C "$wt" ls-files -z --others --exclude-standard | while IFS= read -r -d '' new; do
-    ! wf_match "$new" "${WF_REGEN_GLOBS[@]}" || git -C "$wt" add -- "$new"; done
-  if ! git -C "$wt" diff --cached --quiet; then
-    git -C "$wt" commit -q -m "chore: regenerate ${files[*]} after merging origin/$base (merge-pr.sh prep)" || undo "commit of the regenerated files failed"
+  out=""
+  while IFS= read -r -d '' f; do
+    if wf_match "$f" "${WF_REGEN_GLOBS[@]}"; then add+=("$f"); elif ! grep -qxF -- "$f" <<<"$before"; then out="$out $f"; fi
+  done < <(git -C "$wt" diff -z --name-only HEAD)
+  [ -z "$out" ] || undo "wf_regen changed files outside WF_REGEN_GLOBS:$out"
+  while IFS= read -r -d '' f; do ! wf_match "$f" "${WF_REGEN_GLOBS[@]}" || add+=("$f"); done < <(git -C "$wt" ls-files -z --others --exclude-standard)
+  if [ ${#add[@]} -gt 0 ]; then
+    { git -C "$wt" add -- "${add[@]}" && git -C "$wt" commit -q -m "chore: regenerate ${files[*]} after merging origin/$base (merge-pr.sh prep)"; } ||
+      undo "commit of the regenerated files failed"
   fi
   echo "regenerated after a conflict limited to WF_REGEN_GLOBS: ${files[*]}"
 }
