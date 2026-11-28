@@ -22,7 +22,7 @@ Lanes, triage rule and issue standard: `~/.claude/agent-workflow/reference/issue
 1. Only in repos the user owns or works in, with a GitHub tracker (`gh repo view --json owner,nameWithOwner,isPrivate,defaultBranchRef`). Otherwise stop and ask. There, issue edits need no further approval.
 2. Lanes and hold labels: the profile's "Labels" (`needs-design` -> `needs-spec` -> `ready` by default; `on-hold` always holds).
 3. `gh label list --limit 200`: the lane and context labels you may use. Create at most the lane labels from step 2 (`gh label create <l> --force`); never invent area or type labels.
-4. Caller: **user** (invoked directly) or **agent** (an orchestrator or worker preamble, Task/Dispatch IDs, a calling agent's prompt, `/aw-coordinate` screening). This decides how questions are asked (section 3).
+4. Caller: **user** (invoked directly) or **agent** (an orchestrator or worker preamble, Task/Dispatch IDs, a calling agent's prompt; a coordinator that runs this skill itself, e.g. `/aw-coordinate` screening, counts as the **user** caller). This decides how questions are asked (section 3).
 5. `git fetch` the default branch; code evidence is read from `origin/<default>` (`git grep <pattern> origin/<default>`, `git show origin/<default>:<path>`), never from the working tree (it may be a feature branch).
 
 ## 1. Screen everything first (no writes yet)
@@ -61,7 +61,7 @@ Confidence rule: **close** needs proof (fixing commit or PR, code read on the de
 
 ## 3. Open questions
 
-- **User caller:** after posting the notes, ask with `AskUserQuestion`, batched, at most 4 questions per call (one per issue, options = the lanes the triage rule allows for it (`needs-design`, `needs-spec`, `ready` only if the body meets the issue standard), close, keep in `inbox`). Apply the answers, then update the table.
+- **User caller:** after posting the notes, ask with `AskUserQuestion`, batched, at most 4 questions per call (one per issue, 2-4 options, the tool's limit: your verdict first (recommended), then the other lanes the triage rule allows for it (`needs-design`, `needs-spec`, `ready` only if the body meets the issue standard) and close, cut to the 4 most plausible; "keep in `inbox`" is the free-text Other answer). Apply the answers, then update the table.
 - **Agent caller:** never prompt the user. Send the questions to the calling agent through its ask channel (if one exists, e.g. the Orca preamble's `ask` command; otherwise list them in the final report). The issue notes stay either way.
 
 ## 4. Report
