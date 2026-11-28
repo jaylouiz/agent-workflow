@@ -13,6 +13,15 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
   default, safe to rerun); `/aw-setup` detects whether a repo has issue statuses and recommends `WF_PHASE_LABELS=off`
   only then. This repo runs with the switch off. Steps: docs/phase-label-cutover.md.
 
+### Fixed
+
+- `merge-pr.sh prep` runs `wf_verify` on every head it has not verified itself, also a pushed head that is up to date
+  with the base (it printed `ready` for it unverified); a rerun on the same commit skips it.
+- `merge-pr.sh prep` waits (exit 2) on a fresh head that misses a check the old head had (by name), or that has no check
+  yet although the repo has GitHub Actions workflows, instead of reading it as a pass.
+- `rounds.sh delta … skipped` is refused on a fix round without `FIXED` (`rounds.sh fixed` first), and prep's text for
+  such a round names both next steps plan.sh routes to.
+
 ## [1.0.0] - 2026-11-28
 
 ### Breaking

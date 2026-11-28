@@ -16,8 +16,9 @@
 #                                       a PR with rounds already (a late or repeated FIXED) writes nothing.
 #   rounds.sh delta <issue> <pr> open=<m>|skipped
 #                                       a delta-review ended `REVIEWED … open=<m>`, or the rules skip it: the delta marker
-#                                       of the round in flight (`skipped` is refused while the PR head moved since the round started: those
-#                                       commits get a delta-review). No round in flight: nothing written, exit 0.
+#                                       of the round in flight (`skipped` is refused on a started round: a skip
+#                                       follows `fixed`; `open=<m>` still settles a started round, the session lost
+#                                       before FIXED was read). No round in flight: nothing written, exit 0.
 # The three writes read the PR (its head, and the issues it closes: the round is counted over all their logs, whichever
 # issue's log a marker went to); when it cannot be read, or does not close the issue named, they exit 1 and write nothing.
 #
@@ -100,10 +101,11 @@ case "$cmd" in
         if [ "$used" -gt 0 ]; then echo "round=$used settled before (nothing written)"
         else k=1; mark "$n" "$pr" "round: fix $k settled $sha"; echo "round=$k settled $sha (no round was started: opened and settled)"; fi ;;
       delta:started)
-        # skipping is for a fix that changed nothing but docs or comments; a head that moved since the round started may hold
-        # the fix worker's commits (a lost session after the push): that fix is reviewed, not skipped
-        if [ "$what" = skipped ] && [ "$sha" != "$startsha" ]; then
-          echo "rounds.sh: PR #$pr has commits since fix round $k started ($startsha, head $sha): run plan.sh $n for the next step (nothing written)" >&2; exit 1
+        # skipping is for a fix that changed nothing but docs or comments, and only after the worker ended FIXED (a settled
+        # round): a started round may get the fix worker's commits later (a lost session, a late push), which a skip never reviews
+        if [ "$what" = skipped ]; then
+          if [ "$sha" != "$startsha" ]; then moved=" and PR #$pr has commits since it started ($startsha, head $sha)"; else moved=""; fi
+          echo "rounds.sh: fix round $k of PR #$pr has no FIXED recorded$moved: a skip needs 'rounds.sh fixed $n $pr' first; else run plan.sh $n for the next step (nothing written)" >&2; exit 1
         fi
         mark "$n" "$pr" "round: delta $k $what"; echo "round=$k delta $what" ;;
       delta:none) echo "round=0 no fix round in flight (nothing written)" ;;

@@ -147,7 +147,7 @@ eq "AC6 after round 2 and its delta-review, complete: merge" "$(step 40)" "merge
 issue 41 OPEN ready; review 41 410 complete
 rounds start 41 410; rounds fixed 41 410; rounds delta 41 410 open=0
 eq "AC6 one round, delta open=0: merge" "$(step 41)" "merge lane=ready pr=410 branch=fix/41-seq"
-rounds start 41 410; rounds delta 41 410 skipped
+rounds start 41 410; rounds fixed 41 410; rounds delta 41 410 skipped
 eq "a round whose delta-review the rules skip: merge" "$(step 41)" "merge lane=ready pr=410 branch=fix/41-seq"
 
 issue 42 OPEN ready; review 42 420 complete

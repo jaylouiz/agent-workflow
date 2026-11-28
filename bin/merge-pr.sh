@@ -15,8 +15,10 @@
 #        no refusal; an unreadable round state refuses); then, in the PR's worktree (wf_install first when the base brought a package.json change),
 #        fast-forward to a remote head that moved ahead (gh pr update-branch; diverged = exit 64, nothing pushed),
 #        merge the base branch in when behind (no rebase, no force-push), wf_verify (+ wf_build when
-#        wf_build_needed), push, wait until GitHub reports the pushed commit as the PR head and (10 min after a push)
-#        as many checks as the old head had (else exit 2 WAIT); then
+#        wf_build_needed) on every head prep has not verified itself (also an up-to-date pushed one; a rerun on the same
+#        SHA skips it), push when it merged or the head was unpushed, wait until GitHub reports the commit as the PR head
+#        and, for 10 min after the head appeared, every check name the old head had and at least one check when
+#        .github/workflows has workflows (else exit 2 WAIT); then
 #        reads the checks of the head it leaves (WF_REQUIRED_CHECKS): failed or cancelled = NOT READY (exit 1; a failed check of
 #        a head prep replaced is not read), pending or a required check not
 #        reported yet = "WAIT #<pr>: CI pending: <names>" (exit 2, rerun prep later). Prints "ready: gh pr merge <pr> --merge".
@@ -114,10 +116,20 @@ ci_state() { # ci_state <pr>: "pass" | "fail: <names>" | "pending: <names>"; fai
   if [ -n "$failed" ]; then echo "fail:$failed"; elif [ -n "$pending" ]; then echo "pending:$pending"; else echo pass; fi
 }
 
-check_count() { # check_count <pr>: how many checks GitHub reports on the PR head (0 on any failure; gh may exit non-zero on pending/failed with valid JSON)
-  local out c
-  out=$(gh pr checks "$1" --json name 2>/dev/null); c=$(jq -r 'if type == "array" then length else 0 end' <<<"$out" 2>/dev/null)
-  echo "${c:-0}"
+check_names() { # check_names <pr>: the check names GitHub reports on the PR head, one per line (none: no line);
+  # exit 1 when the list cannot be read (gh may exit non-zero on pending/failed checks with valid JSON)
+  local out err
+  err=$(mktemp)
+  out=$(gh pr checks "$1" --json name 2>"$err")
+  if printf '%s' "$out" | jq -e 'type == "array"' >/dev/null 2>&1; then rm -f "$err"; jq -r '.[].name' <<<"$out" | sort -u; return 0; fi
+  if grep -qi 'no checks reported' "$err"; then rm -f "$err"; return 0; fi
+  rm -f "$err"; return 1
+}
+
+has_workflows() { # has_workflows <dir>: a GitHub Actions workflow file exists there
+  local f
+  for f in "$1"/.github/workflows/*.yml "$1"/.github/workflows/*.yaml; do [ -f "$f" ] && return 0; done
+  return 1
 }
 
 worktree_of() { # worktree path that has <branch> checked out
@@ -177,7 +189,7 @@ case "$cmd" in
       if rs=$("$DIR/rounds.sh" state "$pr" $issues 2>"$bodyf.err") && read -r _ rk rphase <<<"$rs" && [ -n "${rphase:-}" ] &&
         case "$rk" in *[!0-9]*) false ;; esac; then
         if [ "$rk" != 0 ]; then
-          if [ "$rphase" = started ]; then stop="$stop\nreview: fix round $rk of #$(echo $issues | sed 's/ / #/g') is still in flight (no FIXED recorded): run plan.sh for the next step: it routes the round to the fix worker, then to its delta-review"
+          if [ "$rphase" = started ]; then stop="$stop\nreview: fix round $rk of #$(echo $issues | sed 's/ / #/g') is still in flight (no FIXED recorded): run plan.sh for the next step: the fix worker while a finding is -> open, else its delta-review"
           else stop="$stop\nreview: fix round $rk ($rphase) of #$(echo $issues | sed 's/ / #/g') has no delta-review yet: run it, then rounds.sh delta"; fi
         fi
       else
@@ -216,15 +228,23 @@ case "$cmd" in
     if [ $behind = 1 ] && wf_has wf_install && git -C "$wt" diff --name-only "$premerge" HEAD | grep -qxE 'package(-lock)?\.json'; then
       (cd "$wt" && wf_run wf_install) || die "dependency install failed in $wt (nothing pushed)"
     fi
-    if [ $behind = 1 ] || [ $unpushed = 1 ]; then # the head GitHub merges must be the verified one
-      (cd "$wt" && wf_run wf_verify) || die "verify failed on the combined head in $wt (nothing pushed)"
+    # the head GitHub merges must be the verified one: a lead's or fixer's own run may have been partial, so every head
+    # prep has not verified itself is verified here (prep-verified: the SHA of the last head that passed; a rerun after a WAIT skips)
+    gitdir=$(cd "$wt" && git rev-parse --absolute-git-dir); now_sha=$(git -C "$wt" rev-parse HEAD)
+    if [ "$(cat "$gitdir/prep-verified" 2>/dev/null)" = "$now_sha" ]; then
+      echo "verified before by prep: $(git -C "$wt" rev-parse --short HEAD)"
+    else
+      (cd "$wt" && wf_run wf_verify) || die "verify failed on the head in $wt (nothing pushed)"
       if wf_has wf_build_needed && (cd "$wt" && wf_build_needed "origin/$base"); then
-        (cd "$wt" && wf_run wf_build) || die "build failed on the combined head in $wt (nothing pushed)"
+        (cd "$wt" && wf_run wf_build) || die "build failed on the head in $wt (nothing pushed)"
       fi
-      pre_n=$(check_count "$pr")
+      echo "$now_sha" >"$gitdir/prep-verified"
+    fi
+    if [ $behind = 1 ] || [ $unpushed = 1 ]; then
+      if pre=$(check_names "$pr"); then pre_state=known; else pre_state=unknown; pre=""; fi
       git -C "$wt" push -q origin "HEAD:$head" || die "push failed in $wt"
-      # remembered for a rerun after a WAIT: "<sha> <checks the old head had> <epoch>"
-      printf '%s %s %s\n' "$(git -C "$wt" rev-parse HEAD)" "$pre_n" "$(date +%s)" >"$(cd "$wt" && git rev-parse --absolute-git-dir)/prep-expect"
+      # remembered for a rerun after a WAIT: "<sha> <epoch> <known|unknown>", then the old head's check names, one per line
+      { printf '%s %s %s\n' "$now_sha" "$(date +%s)" "$pre_state"; [ -z "$pre" ] || printf '%s\n' "$pre"; } >"$gitdir/prep-expect"
     else
       echo "up to date with origin/$base, nothing to push"
     fi
@@ -240,11 +260,26 @@ case "$cmd" in
       fi
       sleep "${MERGE_PR_POLL_SECS:-2}"
     done
-    # a pushed head whose CI has not registered yet shows no or fewer checks, which reads as a pass: for 10 minutes after
-    # the push, fewer checks than the old head had is a WAIT (a rerun included; a deliberately removed check passes then; not with WF_NO_WAIT_CI=1, which waits for no CI)
-    exp=$(awk -v s="$mine" -v now="$(date +%s)" '$1 == s && now - $3 < 600 {print $2}' "$(cd "$wt" && git rev-parse --absolute-git-dir)/prep-expect" 2>/dev/null)
-    if [ "${WF_NO_WAIT_CI:-0}" != 1 ] && [ "${exp:-0}" -gt 0 ] && [ "$(check_count "$pr")" -lt "$exp" ]; then
-      printf 'WAIT #%s: CI has not registered all %s checks on the pushed head yet (rerun prep)\n' "$pr" "$exp"; exit 2
+    # a fresh head whose CI has not registered yet shows no or only some checks, which reads as a pass. For 10 minutes
+    # after the head appeared (prep's push, else the head commit's committer time) it is a WAIT (a rerun included) while
+    # a check the old head had is missing (by name; known only after prep's own push), or while no check is reported
+    # although the worktree has GitHub Actions workflows. After the window a deliberately removed check passes; not with
+    # WF_NO_WAIT_CI=1, which waits for no CI.
+    if [ "${WF_NO_WAIT_CI:-0}" != 1 ]; then
+      since=$(git -C "$wt" log -1 --format=%ct HEAD); exp_state=""
+      if read -r es ee exp_state <"$gitdir/prep-expect" 2>/dev/null && [ "$es" = "$mine" ]; then
+        [ "$ee" -le "$since" ] 2>/dev/null || since=$ee
+      else exp_state=""; fi
+      if [ $(($(date +%s) - since)) -lt 600 ]; then
+        cur=$(check_names "$pr") || die "cannot read CI checks of PR #$pr after the push"
+        if [ "$exp_state" = known ]; then
+          missing=$(tail -n +2 "$gitdir/prep-expect" | grep -vxF -f <(printf '%s\n' "$cur") | tr '\n' ',' | sed 's/,$//; s/,/, /g')
+          [ -z "$missing" ] || { printf 'WAIT #%s: CI has not registered %s on the pushed head yet (rerun prep)\n' "$pr" "$missing"; exit 2; }
+        fi
+        if [ -z "$cur" ] && has_workflows "$wt"; then
+          printf 'WAIT #%s: no check registered on head %s yet although .github/workflows has workflows (rerun prep)\n' "$pr" "$(git -C "$wt" rev-parse --short HEAD)"; exit 2
+        fi
+      fi
     fi
     ci=$(ci_state "$pr") || die "cannot read CI checks of PR #$pr after the push"
     case "$ci" in
