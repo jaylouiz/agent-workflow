@@ -536,6 +536,10 @@ expect 2 "issue edit: a redirect target is no flag" "gh issue edit 1 > --body-fi
 expect 2 "issue edit: zsh >! takes the next word as its target" "gh issue edit 1 >! --body-file --body-file $T/empty.md"
 expect 2 "issue edit: 2>&1 before the body flag" "gh issue edit 1 2>&1 --body-file $T/empty.md"
 expect 2 "gh >x pr create: a redirect before the group" "gh >$T/x pr create --fill"
+expect 2 "gh 2>/dev/null issue edit: an fd word before the group" "gh 2>/dev/null issue edit 1 --body-file $T/empty.md"
+expect 2 "gh {fd}>x pr create: a named fd before the group" "gh {fd}>$T/x pr create --fill"
+expect 2 "--body-file 2>/dev/null x: the fd is no path" "gh issue edit 1 --body-file 2>/dev/null $T/empty.md"
+expect 0 "--body-file 2 >/dev/null: a path named 2" "gh issue edit 1 --body-file 2 >/dev/null"
 expect 0 "quoted >! is text" "gh pr create --title '>!' --body-file $T/good.md"
 
 # #88: a --body-file path is resolved the way the shell would; what cannot be resolved blocks

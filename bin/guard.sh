@@ -74,6 +74,7 @@ def strip_env(s):
 SQ, DQ, BS, NL = chr(39), chr(34), chr(92), chr(10)  # no literal quotes here: this whole block sits inside shell single quotes
 HEREDOC = re.compile(r"<<(-?)[ \t]*(?:" + SQ + "([^" + SQ + r"]*)" + SQ + r"|\"([^\"]*)\"|\\?([^\s;&|()<>`" + DQ + SQ + BS + BS + "]+))")
 WORD_START = " \t\n;&|()"  # a `#` after one of these starts a comment
+FD = re.compile(r"(?:\d+|\{[A-Za-z_]\w*\})(?=[<>])")  # an fd word glued to its redirect (`2>x`, `{fd}>x`)
 def prep(text):  # one quote-aware scan: comments, line continuations and heredoc bodies go, ANSI-C strings and quoted substitutions are normalised so shlex can lex the rest
     n, pending = len(text), []  # pending: heredocs whose body starts after the next newline
     def bodies(i):  # i: just after a newline; skip the bodies (and delimiter lines) of the pending heredocs
@@ -154,6 +155,8 @@ def prep(text):  # one quote-aware scan: comments, line continuations and heredo
                     pending.append((m.group(2) or m.group(3) or m.group(4), m.group(1) == "-")); out.append(m.group(0)); i = m.end()
                 else:
                     out.append("<<"); i += 2
+            elif (ch.isdigit() or ch == "{") and (i == 0 or text[i - 1] in WORD_START) and FD.match(text, i):
+                i = FD.match(text, i).end()  # the fd is part of the redirect, never an argument: shlex alone cannot tell `2>x` from `2 >x` (#90)
             elif text.startswith(">!", i):  # zsh clobber (also `>>!`, `&>!`): the same redirect as `>|`, its target is the next word (#90)
                 out.append(">|"); i += 2
             elif ch == NL:
