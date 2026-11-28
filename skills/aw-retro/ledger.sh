@@ -34,8 +34,8 @@ base_dir() {
   printf '%s/agent-ledgers' "$common"
 }
 
-file=""
-if [ "${1:-}" = "-f" ]; then [ $# -ge 2 ] || die '-f needs a path'; file=$2; shift 2; fi
+file=""; gaveF=0
+if [ "${1:-}" = "-f" ]; then [ $# -ge 2 ] || die '-f needs a path'; file=$2; gaveF=1; shift 2; fi
 if [ -z "$file" ]; then
   branch=$(git branch --show-current 2>/dev/null | tr '/' '-')
   sid=${CLAUDE_CODE_SESSION_ID:-$PPID}
@@ -49,6 +49,7 @@ append() {
 }
 
 cmd=${1:-}; shift || true
+case "$cmd" in due|close) { [ "$gaveF" = 0 ] && [ "${1:-}" != "-f" ]; } || die "-f is not supported for $cmd (it takes PATHs): $cmd [PATH...]" ;; esac
 # -f is also accepted right after the command, and for add also as the last two args (specs wrote
 # `add -f <file> ...` and `add ... -f <file>`). Not for due/close: there the arguments are PATHs, so -f
 # must never turn into "the whole repo" or "every ledger".

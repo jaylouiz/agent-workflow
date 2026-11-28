@@ -17,12 +17,14 @@ bash "$L" add rediscovery 3 x "no f at all" -f 2>/dev/null; ok "dangling -f refu
 bash "$L" -f 2>/dev/null; ok "missing -f path refused with 64" "$?" 64
 bash "$L" -f "$B" check -- true; ok "-f check" "$(lines "$B")" 1
 
-# due -f and close -f must not widen to every ledger of the repo
+bash "$L" due >/dev/null 2>&1; ok "plain due still works" "$([ $? -le 1 ] && echo y)" y
+# due/close take PATHs: -f is refused in any position (never widens to every ledger)
 D="$(bash "$L" dir)"
 printf -- '- [wrong-instruction] 9m -> t: other (00:00)\n' >"$D/other.md"
-bash "$L" due -f "$B" >/dev/null 2>&1
-ok "due -f <file> reads only that file (a [check] line is not friction -> skipped)" "$?" 1
-bash "$L" close -f "$B" >/dev/null 2>&1
-[ ! -f "$B" ] && [ -f "$D/other.md" ]; ok "close -f <file> closes only that ledger" "$?" 0
+for c in due close; do
+  bash "$L" -f "$B" $c >/dev/null 2>&1; ok "leading -f $c refused" "$?" 64
+  bash "$L" $c -f "$B" >/dev/null 2>&1; ok "$c -f <file> refused" "$?" 64
+done
+[ -f "$B" ] && [ -f "$D/other.md" ]; ok "refused close moved nothing" "$?" 0
 
 exit $fail
