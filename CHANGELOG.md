@@ -21,6 +21,9 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ### Fixed
 
+- The guard hook checks `gh pr create|edit` and `gh issue comment|edit|create` also when a flag sits before or
+  between the command group and the subcommand (`gh pr -R owner/repo create`, `gh -R owner/repo issue comment`), and
+  for the aliases `gh pr new` and `gh issue new`; before, those spellings skipped every check.
 - `decide.sh status` marks an answer it cuts at 1000 characters (`… (cut: …)`), and the coordinator reads the full one
   before it resolves. `decide.sh resolve` stops with exit 1 when it cannot read the issue's labels (it used to go on
   as if the issue were not on hold); `resume` stops on a closed issue, counts characters (not bytes) for the log and
