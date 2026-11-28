@@ -54,14 +54,16 @@ profile_check() { # profile_check [<file>]: see the header
   fi
   # pointers: a `Full text: <path>` whose file is missing, and a partial no pointer names
   local ptrs p
-  ptrs=$(sed -n 's/^.*Full text: \([^ ][^ ]*\) .*$/\1/p' "$f" | tr -d '`')
+  set -f
+  ptrs=$(sed -n 's/^[-* ]*`*Full text: *\([^ `<][^ `]*\).*$/\1/p' "$f")
   for p in $ptrs; do
     [ -f "$ROOT/$p" ] || echo "profile pointer without its partial: $p (renamed or deleted?)"
   done
+  set +f
   for p in "$ROOT"/.claude/issue-workflow/*.md; do
     [ -f "$p" ] || continue
     p=${p#"$ROOT"/}
-    case " $(echo $ptrs) " in *" $p "*) ;; *) echo "profile partial no pointer names: $p (add its \`Full text:\` line or delete it)" ;; esac
+    case " $(set -f; echo $ptrs) " in *" $p "*) ;; *) echo "profile partial no pointer names: $p (add its \`Full text:\` line or delete it)" ;; esac
   done
   return 0
 }
