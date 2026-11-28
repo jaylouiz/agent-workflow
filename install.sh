@@ -102,9 +102,9 @@ requirements() {
   say "Requirements"
   need bash required "bash 3.2 or newer"
   need git required "https://git-scm.com"
-  need jq required "brew install jq"
-  need python3 required "brew install python"
-  need gh required "brew install gh, then gh auth login"
+  need jq required "brew install jq or sudo apt install jq"
+  need python3 required "brew install python or sudo apt install python3"
+  need gh required "brew install gh, on Linux GitHub's packages (https://github.com/cli/cli/blob/trunk/docs/install_linux.md), then gh auth login"
   need claude required "https://claude.com/claude-code"
   need orca optional "only for /aw-coordinate: https://github.com/stablyai/orca"
   need lsof optional "prototype preview servers: brew install lsof or sudo apt install lsof"
@@ -132,15 +132,15 @@ external() { # external <name> <what for>: found / not found in the config dir's
 }
 
 # --- links ---
-phys_target() { # phys_target <link>: where the link points, fully resolved physically (cd -P; no realpath on macOS)
-  local t d n=0; t=$(readlink "$1" 2>/dev/null) || return 0
+phys_target() { # phys_target <link>: the link's own target with its directory part resolved physically (cd -P; no realpath on macOS)
+  local t d; t=$(readlink "$1" 2>/dev/null) || return 0
   case "$t" in /*) ;; *) t="$(dirname "$1")/$t" ;; esac
-  while :; do
-    d=$(cd -P "$(dirname "$t")" 2>/dev/null && pwd -P) || break # a dangling target keeps its spelling
-    t="${d%/}/$(basename "$t")"
-    [ -L "$t" ] && [ $((n += 1)) -lt 20 ] || break # the last part may be a link itself (a checkout path through a symlink)
-    d=$(readlink "$t"); case "$d" in /*) t=$d ;; *) t="$(dirname "$t")/$d" ;; esac
-  done
+  d=$(cd -P "$(dirname "$t")" 2>/dev/null && pwd -P) || { printf '%s\n' "$t"; return 0; } # a dangling target keeps its spelling
+  t="${d%/}/$(basename "$t")"
+  # The target's last part is followed only when it is the checkout itself reached through a symlink (an older run
+  # wrote the checkout's logical path). A user's own link that merely ends in the checkout (~/.claude/CLAUDE.md ->
+  # ~/dotfiles/CLAUDE.md -> <checkout>/global/CLAUDE.md) stays theirs.
+  if [ -L "$t" ] && d=$(cd -P "$t" 2>/dev/null && pwd -P) && [ "$d" = "$ROOT" ]; then t=$d; fi
   printf '%s\n' "$t"
 }
 link() { # link <target> <path>: create or repoint a symlink
@@ -244,6 +244,8 @@ rules_on() {
   case "$(rules_state)" in link | import) return 0 ;; esac
   if [ ! -e "$CLAUDE_MD" ] && [ ! -L "$CLAUDE_MD" ]; then
     ln -s "$ROOT/global/CLAUDE.md" "$CLAUDE_MD"; changed "linked $CLAUDE_MD to the global rules"
+  elif [ -L "$CLAUDE_MD" ] && [ "$CLAUDE_MD" -ef "$ROOT/global/CLAUDE.md" ]; then # -ef follows the whole chain
+    warn "$CLAUDE_MD is a link elsewhere that ends in this checkout's global/CLAUDE.md: the rules are already loaded through it; left as is"
   elif [ -L "$CLAUDE_MD" ]; then
     warn "$CLAUDE_MD is a link elsewhere; add this line to the file it points to: $IMPORT"
   else
@@ -330,8 +332,21 @@ case "$(uname)" in
   Linux) PROTO_KIND=systemd PROTO_FILE=$UNIT_FILE PROTO_WHAT="a systemd user unit" ;;
   *) PROTO_KIND=none PROTO_FILE="" PROTO_WHAT="" ;;
 esac
+# The login agent belongs to the config dir whose log path it names: a run with another config dir (a scratch
+# CLAUDE_CONFIG_DIR or HOME, or a real XDG_CONFIG_HOME on Linux) never rewrites, infers or removes it.
+proto_log_line() { # the line of the agent file that names this config dir
+  case $PROTO_KIND in
+    launchd) echo "<key>StandardOutPath</key><string>$CLAUDE_DIR/proto-serve-agent.log</string>" ;;
+    systemd) echo "StandardOutput=append:${CLAUDE_DIR//%/%%}/proto-serve-agent.log" ;;
+  esac
+}
+proto_ours() { # absent, or written for this config dir (repeated slashes do not count: ~/.claude/ is ~/.claude)
+  [ -n "$PROTO_FILE" ] || return 1
+  [ -e "$PROTO_FILE" ] || return 0
+  sed 's#//*#/#g' "$PROTO_FILE" | grep -qxF -- "$(proto_log_line | sed 's#//*#/#g')"
+}
 proto_on() { case $PROTO_KIND in launchd) agent_on ;; systemd) unit_on ;; esac; }
-proto_off() { case $PROTO_KIND in launchd) agent_off ;; systemd) unit_off ;; esac; }
+proto_off() { proto_ours || return 0; case $PROTO_KIND in launchd) agent_off ;; systemd) unit_off ;; esac; }
 
 # --- the installed revision and --update ---
 checkout_rev() { [ -e "$ROOT/.git" ] && git -C "$ROOT" rev-parse HEAD 2>/dev/null; } # nothing outside a git checkout
@@ -356,9 +371,17 @@ def items(rev):
         elif on and out and line.startswith("  ") and line.strip():
             out[-1][1] += " " + line.strip()
     return out
-had = set(t for _, t in items(old))
+# Known when an old entry has nearly the same words (a rewording keeps most of them) and every `code` span of the new
+# one: entries in one sentence pattern ("`A` is gone: use `B`.") differ in what they name, so they stay new.
+from difflib import SequenceMatcher
+def words(t):
+    return re.findall(r"\w[\w/-]*", t.lower())
+def code(t):
+    return set(re.findall(r"`([^`]+)`", t))
+had = [(words(t), code(t)) for _, t in items(old)]
 for ver, text in items(new):
-    if text not in had:
+    w, c = words(text), code(text)
+    if not any(c <= hc and SequenceMatcher(None, w, h).ratio() >= 0.6 for h, hc in had):
         print("  ! %s: %s" % (re.sub(r"\s+-\s+.*$", "", ver), text))
 PY
 }
@@ -435,7 +458,7 @@ if [ -z "$RULES" ]; then
 fi
 
 [ -n "$PROTO_AGENT" ] || PROTO_AGENT=$(recorded WF_INSTALL_PROTO_AGENT)
-[ -n "$PROTO_AGENT" ] || { [ -n "$PROTO_FILE" ] && [ -e "$PROTO_FILE" ] && PROTO_AGENT=1 || PROTO_AGENT=0; }
+[ -n "$PROTO_AGENT" ] || { [ -n "$PROTO_FILE" ] && [ -e "$PROTO_FILE" ] && proto_ours && PROTO_AGENT=1 || PROTO_AGENT=0; }
 
 # Model tiers in the order of the presets and the questions; shipped defaults come from lib.sh.
 TIERS="DEFAULT STRONG FAST HEAVY"
@@ -524,6 +547,10 @@ if [ "$PROTO_AGENT" = 1 ]; then
     none) warn "--proto-agent: macOS (LaunchAgent) and Linux (systemd --user) only"; PROTO_AGENT=0 ;;
     systemd) command -v systemctl >/dev/null 2>&1 || { warn "--proto-agent needs systemd (no systemctl on PATH); after a reboot run proto-serve.sh ensure yourself"; PROTO_AGENT=0; } ;;
   esac
+fi
+if [ "$PROTO_AGENT" = 1 ] && ! proto_ours; then
+  warn "--proto-agent: $PROTO_FILE belongs to another config dir (it does not log to $CLAUDE_DIR/proto-serve-agent.log); left as is. To move it here, run install.sh --no-proto-agent with that config dir first."
+  PROTO_AGENT=0
 fi
 if [ "$PROTO_AGENT" = 1 ]; then proto_on; else proto_off; fi
 set_setting WF_INSTALL_PROTO_AGENT "$PROTO_AGENT"

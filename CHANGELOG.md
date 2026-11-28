@@ -15,6 +15,9 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
   `~/.claude/skills/aw-coordinate/` for the coordinator's own and `~/.claude/skills/aw-retro/ledger.sh` for the
   ledger. Run `install.sh --update` (it drops the leftover links, never a real folder) and restart open sessions and
   coordinators. The skill rename map stays in [compat/renames](compat/renames).
+- `merge-pr.sh prep` refuses a PR worktree with uncommitted changes or untracked, not-ignored files. If your setup
+  rewrites a lockfile other than `package-lock.json` (`yarn.lock`, `pnpm-lock.yaml`), add it to `WF_DIRTY_OK_GLOBS` in
+  `.claude/issue-workflow.sh`; gitignore verify output that is not ignored yet.
 
 ### Added
 
@@ -29,10 +32,21 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ### Fixed
 
+- `install.sh` no longer touches a login agent of another config dir: a run with a scratch `CLAUDE_CONFIG_DIR` or
+  `HOME` leaves the real proto-serve LaunchAgent or systemd user unit alone (it warns when `--proto-agent` asks).
+- `install.sh --no-global-rules` and `--uninstall` keep a link of your own that only ends in the checkout
+  (`~/.claude/CLAUDE.md -> ~/dotfiles/CLAUDE.md -> <checkout>/global/CLAUDE.md`), as before v1.0.0.
+- `install.sh --update` no longer reprints a Breaking entry that was only reworded.
+- `install.sh --check` names the Linux install of `gh`, `jq` and `python3`, not only Homebrew.
 - The task template lists the ledger kinds (a test keeps it in sync with `ledger.sh kinds`); `/aw-orca-review` finds the
   installed Orca version on Linux through `orca --version` when there is no macOS app bundle.
 - `/aw-setup` writes the "Orchestration" section, `WF_PORTS` and asks for max workers without Orca too: the subagent
   coordinator uses them.
+- `merge-pr.sh prep` no longer readies a dirty worktree: uncommitted changes or untracked, not-ignored files in the PR
+  worktree are NOT READY before anything is merged or pushed (a setup-made lockfile is allowed: new setting
+  `WF_DIRTY_OK_GLOBS`, default `package-lock.json`), and so is a verify that changes a tracked file. Its CI settle
+  guard reads a workflow's `on:` block (quoted and flow forms, `pull_request_target` from the base branch), does not
+  wait for check names a changed workflow dropped, and survives a broken `prep-seen` time.
 
 ### Fixed
 
