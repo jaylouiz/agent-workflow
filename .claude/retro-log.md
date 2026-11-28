@@ -9,6 +9,7 @@ Never loaded into a session. Format and rules: `skills/aw-retro/SKILL.md`.
 | 2026-11-06 | run_869230114ca7 (retro) | 524 / 29 | 434 | 7647 | 8605 | no context file changed after #32's merge; +28 is a measuring difference (baseline taken before the PR's last edits), no convergence pass |
 | 2026-11-06 | run_2f339c0163f0 | 524 / 29 | 434 | 8026 | 8984 | +379 in SKILL.md: ~330 from 73acf37 (Issue standard, user commit), ~50 from #41/#33-34; no convergence pass on a fresh user change, next retro decides |
 | 2026-11-28 | run_895c8ded04d4 | 876 / 5299 | 559 | 11553 | 12988 | +4004 vs 2026-11-06 (7 PRs incl. #39 subagent mode, #64, #40 statuses); no convergence pass, CLAUDE.md far under budget; start-context not measured |
+| 2026-11-28 | run_29b9827d36fa | 876 / 5299 | 573 | 11570 | 13019 | wave 1, 8 PRs; +15 words from this retro; no convergence pass; start 53490 (tools 74.7k chars, skill listing 30k chars, instruction files 5.7k chars; no growth cause found) |
 
 ## Watch list
 | id | root cause | kind | target | seen | last | status |
@@ -26,3 +27,8 @@ Never loaded into a session. Format and rules: `skills/aw-retro/SKILL.md`.
 | W10 | decide.sh request reports one decision-format violation per call (4 tries, 4 min) | back-and-forth | bin/decision_format.py | 1 | run_895c8ded04d4 | watching: collect all violations if it recurs |
 | W11 | new git-fixture tests: default branch name and background repack race passed locally, failed on CI (8 + 10 min) | escaped | test fixtures | 2 | run_895c8ded04d4 | watching: add a shared fixture helper if a third appears |
 | W12 | leads reported route=lead where merge-pr prep routes reviewer (>400 lines); every reviewer-route PR had medium+ findings | escaped | aw-build route report | 1 | run_895c8ded04d4 | watching |
+| W13 | review-section writers (worker replace on a substring matched inside a backtick span wiped PR #77's body; a review worker reported done without the section landing in PR #68); 7 min | escaped | skills/aw-coordinate/task-template.md reviewer step | 1 | run_29b9827d36fa | fixed 2026-11-28 task-template.md reviewer step: expect line-leading replace plus a body self-check, no lost PR bodies |
+| W14 | full test.sh (4-6 min) run in the foreground hits the 2 min limit and shows its tail only at the end; 6 min | wait | .claude/issue-workflow.md gate command | 1 | run_29b9827d36fa | fixed 2026-11-28 .claude/issue-workflow.md: expect workers start it with run_in_background |
+| W15 | lead's 2-round cap meets regressions each fix commit introduced (3rd unofficial round, 15 min); the coordinator added an independent reviewer on a lead-route merge-gate PR and it found a medium the lead missed | rule-overload | task-template.md lead route | 1 | run_29b9827d36fa | watching |
+| W16 | CHANGELOG Unreleased conflicts between parallel PRs (3 conflict-only fix workers); filed as #75 | missing-instruction | docs/releasing.md | 1 | run_29b9827d36fa | watching: inbox #75 |
+| W17 | settings come only from config files (WF_NO_WAIT_CI env ignored, 3 min); lead told to wait on a CONFLICTING PR (10 min) | rediscovery | tests / wave brief | 1 | run_29b9827d36fa | watching |
