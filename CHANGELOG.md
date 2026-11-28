@@ -13,6 +13,12 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
   default, safe to rerun); `/aw-setup` detects whether a repo has issue statuses and recommends `WF_PHASE_LABELS=off`
   only then. This repo runs with the switch off. Steps: docs/phase-label-cutover.md.
 
+### Fixed
+
+- The guard hook checks `gh pr create|edit` and `gh issue comment|edit|create` also when a flag sits before or
+  between the command group and the subcommand (`gh pr -R owner/repo create`, `gh -R owner/repo issue comment`), and
+  for the aliases `gh pr new` and `gh issue new`; before, those spellings skipped every check.
+
 ## [1.0.0] - 2026-11-28
 
 ### Breaking
