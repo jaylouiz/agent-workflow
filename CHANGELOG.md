@@ -15,6 +15,8 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ### Fixed
 
+- The task template lists the ledger kinds (a test keeps it in sync with `ledger.sh kinds`); `/aw-orca-review` finds the
+  installed Orca version on Linux through `orca --version` when there is no macOS app bundle.
 - `decide.sh status` marks an answer it cuts at 1000 characters (`… (cut: …)`), and the coordinator reads the full one
   before it resolves. `decide.sh resolve` stops with exit 1 when it cannot read the issue's labels (it used to go on
   as if the issue were not on hold); `resume` stops on a closed issue, counts characters (not bytes) for the log and
