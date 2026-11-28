@@ -37,8 +37,8 @@ cwd=$(printf '%s' "$input" | jq -r '.cwd // ""')
 [ -n "$cwd" ] && cd "$cwd" 2>/dev/null
 
 # Cheap prefilter before parsing; loose on purpose: flags may sit before or after the command group (gh -R x pr create,
-# gh pr -R x create; #45), the parse below decides.
-printf '%s' "$cmd" | grep -Eq 'gh +.*(pr|issue) +.*(create|new|edit|comment|merge)|orca +orchestration' || exit 0
+# gh pr -R x create; #45) and across a backslash-newline continuation (newlines become spaces), the parse below decides.
+printf '%s' "$cmd" | tr '\n' ' ' | grep -Eq 'gh +.*(pr|issue) +.*(create|new|edit|comment|merge)|orca +orchestration' || exit 0
 
 # Parse with shlex: one TSV line per finding: kind \t body-kind (file|inline|none) \t target repo (`-`: none given)
 # \t value (inline: base64). The value comes last: `read` merges empty tab fields.

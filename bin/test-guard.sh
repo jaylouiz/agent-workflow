@@ -127,6 +127,12 @@ expect 2 "gh issue -R x edit empty body-file" "gh issue -R a/b edit 5 --body-fil
 expect 2 "gh issue --repo x create empty body-file" "gh issue --repo a/b create --title t --body-file $T/empty.md"
 expect 2 "gh issue new alias empty body-file" "gh issue new --title t --body-file $T/empty.md"
 expect 0 "gh issue -R x create inbox" "gh issue -R a/b create --label inbox --title t --body x"
+expect 2 "gh pr -R x create after a line continuation" "gh pr -R a/b \\
+create --fill"
+expect 2 "gh -R x issue comment after a line continuation" "gh -R a/b \\
+issue comment 5 --body-file $T/plain.md"
+expect 2 "gh pr -R x merge chained after a line continuation" "gh pr -R a/b \\
+merge 5 --squash && echo done"
 expect 0 "gh alone" "gh"
 expect 0 "gh pr -R without value" "gh pr -R"
 expect 0 "gh issue -R x list" "gh issue -R a/b list"
