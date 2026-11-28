@@ -123,14 +123,16 @@ check_names() { # check_names <pr>: the check names GitHub reports on the PR hea
   out=$(gh pr checks "$1" --json name 2>"$err")
   if printf '%s' "$out" | jq -e 'type == "array"' >/dev/null 2>&1; then rm -f "$err"; jq -r '.[].name' <<<"$out" | sort -u; return 0; fi
   if grep -qi 'no checks reported' "$err"; then rm -f "$err"; return 0; fi
-  echo "gh pr checks $1: $(head -c 200 "$err")" >&2; rm -f "$err"; return 1
+  echo "note: gh pr checks $1 unreadable: $(head -c 200 "$err" | tr -d '\n')" >&2; rm -f "$err"; return 1
 }
 
-has_pr_workflows() { # has_pr_workflows <dir>: the committed HEAD there has a GitHub Actions workflow that names pull_request
+has_pr_workflows() { # has_pr_workflows <dir>: the committed HEAD there has a GitHub Actions workflow triggered by
+  # pull_request or pull_request_target (an event key or list item; comments, `github.event.pull_request` and quoted
+  # names in expressions do not count)
   local f
   while IFS= read -r f; do
-    case "$f" in *.yml | *.yaml) git -C "$1" show "HEAD:$f" 2>/dev/null | grep -v '^[[:space:]]*#' |
-      grep -Eq '(^|[^_[:alnum:]])pull_request([^_[:alnum:]]|$)' && return 0 ;; esac
+    case "$f" in *.yml | *.yaml) git -C "$1" show "HEAD:$f" 2>/dev/null | sed 's/^[[:space:]]*#.*//; s/[[:space:]]#.*//' |
+      grep -Eq '(^|[[:space:][,-])pull_request(_target)?([[:space:]]*:|[],[:space:]]|$)' && return 0 ;; esac
   done < <(git -C "$1" ls-tree --name-only HEAD .github/workflows/ 2>/dev/null)
   return 1
 }
@@ -237,14 +239,15 @@ case "$cmd" in
     if [ "$(cat "$gitdir/prep-verified" 2>/dev/null)" = "$now_sha" ]; then
       echo "verified before by prep: $(git -C "$wt" rev-parse --short HEAD)"
     else
-      dirty=$(git -C "$wt" status --porcelain) # before verify: files verify or build create are no dirt
+      # tracked changes before or after (verify or build rewrote a tracked file): the pass is not the commit's.
+      # Untracked files (verify output, reports) are no dirt.
+      dirty=$(git -C "$wt" status --porcelain --untracked-files=no)
       (cd "$wt" && wf_run wf_verify) || die "verify failed on the head in $wt (nothing pushed)"
       if wf_has wf_build_needed && (cd "$wt" && wf_build_needed "origin/$base"); then
         (cd "$wt" && wf_run wf_build) || die "build failed on the head in $wt (nothing pushed)"
       fi
-      # a pass on a tree with uncommitted or untracked files proves nothing about the commit: not recorded
-      if [ -z "$dirty" ]; then echo "$now_sha" >"$gitdir/prep-verified"
-      else echo "note: uncommitted or untracked files in $wt: this verify is not recorded, the next prep verifies again"; fi
+      if [ -z "$dirty" ] && [ -z "$(git -C "$wt" status --porcelain --untracked-files=no)" ]; then echo "$now_sha" >"$gitdir/prep-verified"
+      else echo "note: uncommitted changes to tracked files in $wt: this verify is not recorded, the next prep verifies again"; fi
     fi
     if [ $behind = 1 ] || [ $unpushed = 1 ]; then
       if pre=$(check_names "$pr"); then pre_state=known; else pre_state=unknown; pre=""; fi
@@ -272,6 +275,8 @@ case "$cmd" in
     # no check is reported although the committed head has a workflow naming pull_request. After the window a
     # deliberately removed check passes; not with WF_NO_WAIT_CI=1, which waits for no CI.
     if ! { read -r ss since <"$gitdir/prep-seen" && [ "$ss" = "$mine" ] && case "${since:-}" in '' | *[!0-9]*) false ;; esac; } 2>/dev/null; then
+      since=$(date +%s); echo "$mine $since" >"$gitdir/prep-seen"
+    elif [ "$since" -gt "$(date +%s)" ]; then # a time in the future (clock skew, a hand edit) would never end the window
       since=$(date +%s); echo "$mine $since" >"$gitdir/prep-seen"
     fi
     if [ "${WF_NO_WAIT_CI:-0}" != 1 ]; then
