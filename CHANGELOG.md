@@ -32,6 +32,12 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ### Fixed
 
+- `install.sh` no longer touches a login agent of another config dir: a run with a scratch `CLAUDE_CONFIG_DIR` or
+  `HOME` leaves the real proto-serve LaunchAgent or systemd user unit alone (it warns when `--proto-agent` asks).
+- `install.sh --no-global-rules` and `--uninstall` keep a link of your own that only ends in the checkout
+  (`~/.claude/CLAUDE.md -> ~/dotfiles/CLAUDE.md -> <checkout>/global/CLAUDE.md`), as before v1.0.0.
+- `install.sh --update` no longer reprints a Breaking entry that was only reworded.
+- `install.sh --check` names the Linux install of `gh`, `jq` and `python3`, not only Homebrew.
 - The task template lists the ledger kinds (a test keeps it in sync with `ledger.sh kinds`); `/aw-orca-review` finds the
   installed Orca version on Linux through `orca --version` when there is no macOS app bundle.
 - `/aw-setup` writes the "Orchestration" section, `WF_PORTS` and asks for max workers without Orca too: the subagent
