@@ -12,6 +12,12 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 - `issue-status.sh cutover [--apply]` moves the `phase:*` labels of open issues to GitHub issue statuses (dry run by
   default, safe to rerun); `/aw-setup` detects whether a repo has issue statuses and recommends `WF_PHASE_LABELS=off`
   only then. This repo runs with the switch off. Steps: docs/phase-label-cutover.md.
+- `settings.sh profile` reports a `Full text:` pointer whose partial is missing and a partial no pointer names.
+
+### Fixed
+
+- `/aw-setup` writes the "Orchestration" section, `WF_PORTS` and asks for max workers without Orca too: the subagent
+  coordinator uses them.
 
 ## [1.0.0] - 2026-11-28
 
