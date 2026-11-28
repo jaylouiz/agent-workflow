@@ -30,7 +30,8 @@ cd "$R/main" || exit 1
 q checkout -q -b main
 mkdir .claude
 cat >.claude/issue-workflow.sh <<'EOF'
-wf_verify() { [ ! -f FAILVERIFY ] || { echo verify-failed; return 1; }; [ ! -f "$T/mkcov" ] || : >cov.out; [ ! -f "$T/rewrite" ] || echo x >>a; echo verify-ok; }
+wf_verify() { [ ! -f "$T/FAILVERIFY" ] || { echo verify-failed; return 1; }; [ ! -f "$T/mkcov" ] || : >cov.out; [ ! -f "$T/rewrite" ] || echo x >>a
+  if [ -f "$T/restore" ]; then c=$(cat a); echo x >>a; git status -s >/dev/null; printf '%s\n' "$c" >a; git status -s >/dev/null; fi; echo verify-ok; }
 wf_after_merge() { echo "after-merge in $(basename "$PWD") on $(git branch --show-current) keep=$WF_KEEP_CWD"; [ -z "${WF_TEST_RM:-}" ] || rm -rf "$WF_TEST_RM"; }
 EOF
 echo a >a; q add -A; q commit -qm init; q push -q origin main 2>/dev/null
@@ -71,9 +72,9 @@ git -C "$R/wt" rev-parse HEAD >"$OIDFILE"
 export PATH="$T/bin:$PATH" GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 
 # I3: verify fails after the local merge; a rerun must still verify and push.
-touch "$R/wt/FAILVERIFY"
+touch "$T/FAILVERIFY"
 bash "$DIR/merge-pr.sh" prep 7 >/dev/null 2>&1; eq "prep stops on failed verify" "$?" 64
-rm "$R/wt/FAILVERIFY"
+rm "$T/FAILVERIFY"
 out=$(bash "$DIR/merge-pr.sh" prep 7 2>&1); rc=$?
 eq "rerun verifies and pushes" "$rc:$(printf '%s' "$out" | grep -c verify-ok)" "0:1"
 git -C "$R/main" fetch -q origin
@@ -140,13 +141,27 @@ eq "rerun after that WAIT waits too" "$rc:$(printf '%s' "$out" | grep -c 'has no
 printf '3\n' >"$T/lenseq"
 ck '[]'
 eq "all checks registered: past the guard" "$rc:$(printf '%s' "$out" | grep -c 'has not registered')" "0:0"
+# #81 item 5: a base merge that changes the workflows: a check name they no longer have (renamed) is no expectation,
+# the others still are
+mkdir -p .github/workflows; printf 'on: push\njobs:\n  c0:\n  c1:\n  c2:\n' >.github/workflows/ci.yml; q add .github; q commit -qm ci-wf; q push -q origin main 2>/dev/null
+printf '3\n3\n' >"$T/lenseq"
+ck '[]'
+eq "#81 workflows changed, every old name still in them: nothing dropped" "$rc:$(printf '%s' "$out" | grep -c 'no longer name')" "0:0"
+printf 'on: push\njobs:\n  c0:\n  c1:\n  c20:\n' >.github/workflows/ci.yml; q add .github; q commit -qm ci-rename; q push -q origin main 2>/dev/null
+printf '3\n1\n' >"$T/lenseq"
+ck '[]'
+eq "#81 a name the changed workflows dropped is not waited for, the others are" "$rc:$(printf '%s' "$out" | grep -c 'the workflows no longer name c2: not waited for'):$(printf '%s' "$out" | grep -c 'has not registered c1 on the pushed head')" "2:1:1"
+eq "#81 ... the record keeps the names still in the workflows" "$(tail -n +2 "$(git -C "$R/wt" rev-parse --absolute-git-dir)/prep-expect" | tr '\n' ' ')" "c0 c1 "
+printf '2\n' >"$T/lenseq"
+ck '[]'
+eq "#81 ... the rerun passes once those registered" "$rc:$(printf '%s' "$out" | grep -c 'has not registered')" "0:0"
 rm -f "$T/lenseq"
 # #48: a pushed, up-to-date head prep never verified (the lead ran part of the suite) is verified; a rerun skips it
 (cd "$R/wt" && echo l1 >l1 && q add l1 && q commit -qm l1 && q push -q 2>/dev/null)
-touch "$R/wt/FAILVERIFY"
+touch "$T/FAILVERIFY"
 ck '[{"name":"e2e","bucket":"pass"}]'
 eq "#48 up to date, pushed, unverified, verify fails: exit 64, no ready" "$rc:$(printf '%s' "$out" | grep -c 'verify failed on the head'):$(printf '%s' "$out" | grep -c '^ready:')" "64:1:0"
-rm "$R/wt/FAILVERIFY"
+rm "$T/FAILVERIFY"
 pushed=$(git -C "$R/origin.git" rev-parse refs/heads/feat/7-x)
 ck '[{"name":"e2e","bucket":"pass"}]'
 eq "#48 up to date, pushed, unverified: verifies, pushes nothing, ready" "$rc:$(printf '%s' "$out" | grep -c verify-ok):$(printf '%s' "$out" | grep -c 'nothing to push'):$(printf '%s' "$out" | grep -c '^ready:')" "0:1:1:1"
@@ -157,23 +172,86 @@ eq "#48 rerun on the same head: no verify, says so" "$rc:$(printf '%s' "$out" | 
 ck '[{"name":"e2e","bucket":"pass"}]'
 eq "#48 a new commit on the head is verified again" "$rc:$(printf '%s' "$out" | grep -c verify-ok)" "0:1"
 (cd "$R/wt" && echo l2b >l2b && q add l2b && q commit -qm l2b && q push -q 2>/dev/null)
-touch "$T/mkcov"; ck '[{"name":"e2e","bucket":"pass"}]'; ck '[{"name":"e2e","bucket":"pass"}]'
-eq "#48 files verify itself creates do not block the record" "$rc:$(printf '%s' "$out" | grep -c 'verified before by prep')" "0:1"
+touch "$T/mkcov"; ck '[{"name":"e2e","bucket":"pass"}]'; rm -f "$T/mkcov"
+eq "#48 files verify itself creates do not block the record" "$rc:$(printf '%s' "$out" | grep -c 'not recorded'):$(cut -d' ' -f1 "$(git -C "$R/wt" rev-parse --absolute-git-dir)/prep-verified")" "0:0:$(git -C "$R/wt" rev-parse HEAD)"
+ck '[{"name":"e2e","bucket":"pass"}]'
+eq "#48 ... the rerun on the same head skips verify, its left-behind output is no dirt" "$rc:$(printf '%s' "$out" | grep -c 'verified before by prep'):$(printf '%s' "$out" | grep -c uncommitted)" "0:1:0"
 (cd "$R/wt" && echo l2c >l2c && q add l2c && q commit -qm l2c && q push -q 2>/dev/null)
-ck '[{"name":"e2e","bucket":"pass"}]'; ck '[{"name":"e2e","bucket":"pass"}]'
-eq "#48 ... also on the next head with the earlier output still there" "$rc:$(printf '%s' "$out" | grep -c 'verified before by prep')" "0:1"
-rm -f "$T/mkcov" "$R/wt/cov.out"
-(cd "$R/wt" && echo l2d >l2d && q add l2d && q commit -qm l2d && q push -q 2>/dev/null)
+ck '[{"name":"e2e","bucket":"pass"}]'
+eq "#79 ... nor on a new head (prep's own verify made it): verifies, ready" "$rc:$(printf '%s' "$out" | grep -c uncommitted):$(printf '%s' "$out" | grep -c verify-ok)" "0:0:1"
+rm -f "$R/wt/cov.out"
+# #79: a dirty worktree is refused before anything is merged, verified or pushed (main moves on first: prep would merge)
+echo n1 >n1; q add n1; q commit -qm n1; q push -q origin main 2>/dev/null
+wtgd=$(git -C "$R/wt" rev-parse --absolute-git-dir)
+dirty() { # dirty <label> <expected path list>: prep refuses, nothing merged, pushed or recorded
+  local h0 r0 v0 s0 e0
+  h0=$(git -C "$R/wt" rev-parse HEAD); r0=$(git -C "$R/origin.git" rev-parse refs/heads/feat/7-x)
+  v0=$(cat "$wtgd/prep-verified" 2>/dev/null); s0=$(cat "$wtgd/prep-seen" 2>/dev/null); e0=$(cat "$wtgd/prep-expect" 2>/dev/null)
+  ck '[{"name":"e2e","bucket":"pass"}]'
+  eq "#79 $1: NOT READY naming the paths" "$rc:$(printf '%s' "$out" | grep -c "^worktree .*/wt has uncommitted changes: $2: commit or discard them (or name a setup-made path in WF_DIRTY_OK_GLOBS), then rerun prep (nothing merged or pushed)$")" "1:1"
+  eq "#79 $1: no verify, no merge, no push, no state written" "$(printf '%s' "$out" | grep -c 'verify-ok\|behind origin'):$(git -C "$R/wt" rev-parse HEAD):$(git -C "$R/origin.git" rev-parse refs/heads/feat/7-x):$(cat "$wtgd/prep-verified" 2>/dev/null)|$(cat "$wtgd/prep-seen" 2>/dev/null)|$(cat "$wtgd/prep-expect" 2>/dev/null)" "0:$h0:$r0:$v0|$s0|$e0"
+}
+echo more >>"$R/wt/a"; dirty "modified tracked file" a; git -C "$R/wt" checkout -q -- a
+echo s >"$R/wt/s"; git -C "$R/wt" add s; dirty "staged-only new file" s; git -C "$R/wt" rm -q --cached s; rm "$R/wt/s"
+rm "$R/wt/b"; dirty "deleted tracked file" b; git -C "$R/wt" checkout -q -- b
+for i in 1 2 3 4 5 6 7; do : >"$R/wt/u$i"; done; dirty "untracked files, more than five" "u1, u2, u3, u4, u5 and 2 more"; rm "$R/wt"/u?
+mkdir -p "$(git -C "$R/wt" rev-parse --git-common-dir)/info"; echo 'ign*' >>"$(git -C "$R/wt" rev-parse --git-common-dir)/info/exclude"; : >"$R/wt/ign1"
+ck '[{"name":"e2e","bucket":"pass"}]'
+eq "#79 a gitignored file is no dirt: merges, verifies, ready" "$rc:$(printf '%s' "$out" | grep -c 'behind origin/main: merging'):$(printf '%s' "$out" | grep -c verify-ok):$(printf '%s' "$out" | grep -c '^ready:')" "0:1:1:1"
+rm -f "$R/wt/ign1"
+# #79 D2: a verify that changes a tracked file is NOT READY before the push, nothing recorded
+(cd "$R/wt" && echo l2d >l2d && q add l2d && q commit -qm l2d)
 touch "$T/rewrite"; ck '[{"name":"e2e","bucket":"pass"}]'; rm -f "$T/rewrite"
-eq "#48 a verify that rewrites a tracked file is not recorded" "$rc:$(printf '%s' "$out" | grep -c 'this verify is not recorded')" "0:1"
+eq "#79 a verify that changes a tracked file: NOT READY, nothing pushed or recorded" "$rc:$(printf '%s' "$out" | grep -c "^verify or build changed tracked files in .*/wt: a: the head is not the tree that passed"):$(git -C "$R/origin.git" rev-parse refs/heads/feat/7-x | grep -c "$(git -C "$R/wt" rev-parse HEAD)"):$(grep -c "$(git -C "$R/wt" rev-parse HEAD)" "$wtgd/prep-verified")" "1:1:0:0"
 ck '[{"name":"e2e","bucket":"pass"}]'
-eq "#48 ... a tracked change before an unchanging verify is recorded (setup rewrote a lockfile)" "$(printf '%s' "$out" | grep -c verify-ok):$(printf '%s' "$out" | grep -c 'this verify is not recorded')" "1:0"
-ck '[{"name":"e2e","bucket":"pass"}]'
-eq "#48 ... the rerun on the same head and the same dirty tree skips" "$(printf '%s' "$out" | grep -c verify-ok):$(printf '%s' "$out" | grep -c 'verified before by prep')" "0:1"
-echo more >>"$R/wt/a"
-ck '[{"name":"e2e","bucket":"pass"}]'
-eq "#48 ... another tracked change on the same head is verified again" "$(printf '%s' "$out" | grep -c verify-ok)" "1"
+eq "#79 ... the rerun refuses on the dirty worktree" "$rc:$(printf '%s' "$out" | grep -c 'has uncommitted changes: a:')" "1:1"
 git -C "$R/wt" checkout -q -- a
+# #79: a setup-made lockfile (WF_DIRTY_OK_GLOBS, default package-lock.json) is allowed and the same tree is not verified again
+(cd "$R/wt" && echo '{}' >package-lock.json && q add package-lock.json && q commit -qm lock)
+echo '{"x":1}' >"$R/wt/package-lock.json"
+ck '[{"name":"e2e","bucket":"pass"}]'
+eq "#79 a rewritten package-lock.json is allowed by default and recorded" "$rc:$(printf '%s' "$out" | grep -c verify-ok):$(printf '%s' "$out" | grep -c 'not recorded')" "0:1:0"
+ck '[{"name":"e2e","bucket":"pass"}]'
+eq "#48 ... the rerun on the same head and the same allowed change skips" "$(printf '%s' "$out" | grep -c verify-ok):$(printf '%s' "$out" | grep -c 'verified before by prep')" "0:1"
+echo '{"x":2}' >"$R/wt/package-lock.json"
+ck '[{"name":"e2e","bucket":"pass"}]'
+eq "#48 ... another allowed change on the same head is verified again" "$(printf '%s' "$out" | grep -c verify-ok)" "1"
+echo '{"x":3}' >"$R/wt/package-lock.json" # a new change: the head verified with the last one skips the check
+echo 'WF_DIRTY_OK_GLOBS=()' >>"$R/main/.claude/issue-workflow.sh"
+ck '[{"name":"e2e","bucket":"pass"}]'
+eq "#79 WF_DIRTY_OK_GLOBS=() refuses the lockfile" "$rc:$(printf '%s' "$out" | grep -c 'has uncommitted changes: package-lock.json:')" "1:1"
+sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; rm -f "$R/main/.claude/issue-workflow.sh.bak"
+git -C "$R/wt" checkout -q -- package-lock.json; echo y >"$R/wt/yarn.lock"
+echo 'WF_DIRTY_OK_GLOBS=(yarn.lock)' >>"$R/main/.claude/issue-workflow.sh"
+ck '[{"name":"e2e","bucket":"pass"}]'
+eq "#79 a project glob is honoured" "$rc:$(printf '%s' "$out" | grep -c 'uncommitted')" "0:0"
+sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; rm -f "$R/main/.claude/issue-workflow.sh.bak" "$R/wt/yarn.lock"
+# an allowed dirty file the base merge would overwrite: git refuses to start the merge; prep says so (no "conflict")
+(cd "$R/main" && echo a2 >a && q commit -qam a2 && q push -q origin main 2>/dev/null)
+echo 'WF_DIRTY_OK_GLOBS=(a)' >>"$R/main/.claude/issue-workflow.sh"; echo local >>"$R/wt/a"
+ck '[{"name":"e2e","bucket":"pass"}]'
+eq "#79 an allowed dirty file the base merge would overwrite: exit 64, names it, no conflict route" "$rc:$(printf '%s' "$out" | grep -c 'git refused to start: error: Your local changes to the following files would be overwritten by merge: a: restore or remove'):$(printf '%s' "$out" | grep -c 'merge conflict')" "64:1:0"
+sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; rm -f "$R/main/.claude/issue-workflow.sh.bak"; git -C "$R/wt" checkout -q -- a
+# changes wf_install makes are not blamed on verify; the rerun skips
+(cd "$R/wt" && echo y >yarn.lock && q add yarn.lock && q commit -qm yarn && q push -q 2>/dev/null)
+(cd "$R/main" && echo '{}' >package.json && q add package.json && q commit -qm pkg && q push -q origin main 2>/dev/null)
+echo 'wf_install() { echo i >>yarn.lock; }' >>"$R/main/.claude/issue-workflow.sh"
+ck '[{"name":"e2e","bucket":"pass"}]'
+eq "#79 a committed file wf_install rewrote: NOT READY before verify, nothing pushed" "$rc:$(printf '%s' "$out" | grep -c 'wf_install changed tracked files in .*: yarn.lock: commit them'):$(printf '%s' "$out" | grep -c verify-ok):$(git -C "$R/origin.git" merge-base --is-ancestor origin/main refs/heads/feat/7-x 2>/dev/null; git -C "$R/origin.git" merge-base --is-ancestor refs/heads/main refs/heads/feat/7-x && echo pushed || echo not-pushed)" "1:1:0:not-pushed"
+git -C "$R/wt" checkout -q -- yarn.lock; git -C "$R/wt" reset -q --hard HEAD^ # undo the local base merge
+echo 'WF_DIRTY_OK_GLOBS=(yarn.lock)' >>"$R/main/.claude/issue-workflow.sh"
+ck '[{"name":"e2e","bucket":"pass"}]'
+eq "#79 ... allowed in WF_DIRTY_OK_GLOBS: verifies, ready" "$rc:$(printf '%s' "$out" | grep -c verify-ok):$(printf '%s' "$out" | grep -c '^ready:')" "0:1:1"
+ck '[{"name":"e2e","bucket":"pass"}]'
+eq "#79 ... the rerun skips" "$rc:$(printf '%s' "$out" | grep -c 'verified before by prep')" "0:1"
+sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; rm -f "$R/main/.claude/issue-workflow.sh.bak"; git -C "$R/wt" checkout -q -- yarn.lock
+# #81 item 2: a verify that rewrites a tracked file and restores it (and runs git status itself) is not recorded
+(cd "$R/wt" && echo l2e >l2e && q add l2e && q commit -qm l2e && q push -q 2>/dev/null)
+touch -t 200001010000 "$R/wt/a"; git -C "$R/wt" status -s >/dev/null
+touch "$T/restore"; ck '[{"name":"e2e","bucket":"pass"}]'; rm -f "$T/restore"
+eq "#81 a tracked file rewritten and restored during verify: ready, not recorded" "$rc:$(printf '%s' "$out" | grep -c 'touched tracked files in .*this verify is not recorded'):$(printf '%s' "$out" | grep -c '^ready:')" "0:1:1"
+ck '[{"name":"e2e","bucket":"pass"}]'
+eq "#81 ... the next prep on the same head verifies again" "$(printf '%s' "$out" | grep -c verify-ok):$(printf '%s' "$out" | grep -c 'verified before')" "1:0"
 # #14: no check reported on a young head while .github/workflows has workflows: WAIT; old head, no workflows or WF_NO_WAIT_CI: as before
 mkdir -p "$R/wt/.github/workflows"; printf '# not before pull_request merges\non: [push, pull_request_review] # pull_request later\njobs:\n  r:\n    if: github.event_name == '"'pull_request'"' || github.event.pull_request.number\n' >"$R/wt/.github/workflows/rel.yml"
 (cd "$R/wt" && q add .github && q commit -qm rel && q push -q 2>/dev/null)
@@ -182,11 +260,16 @@ eq "#14 a workflow that never runs on PRs: no WAIT" "$rc:$(printf '%s' "$out" | 
 printf 'on: [pull_request]\n' >"$R/wt/.github/workflows/draft.yml"
 (cd "$R/wt" && echo l5 >l5 && q add l5 && q commit -qm l5 && q push -q 2>/dev/null)
 out=$(bash "$DIR/merge-pr.sh" prep 7 2>&1); rc=$?
-eq "#14 an untracked pull_request workflow arms nothing; untracked files do not block the record" "$rc:$(printf '%s' "$out" | grep -c '^ready:'):$(printf '%s' "$out" | grep -c 'this verify is not recorded')" "0:1:0"
+eq "#79 an untracked pull_request workflow is dirt: NOT READY, nothing verified" "$rc:$(printf '%s' "$out" | grep -c 'has uncommitted changes: .github/workflows/draft.yml:'):$(printf '%s' "$out" | grep -c verify-ok)" "1:1:0"
 printf 'on:\n  pull_request_target:\n' >"$R/wt/.github/workflows/draft.yml"
 (cd "$R/wt" && q add .github && q commit -qm ci && q push -q 2>/dev/null)
 out=$(bash "$DIR/merge-pr.sh" prep 7 2>&1); rc=$?
-eq "#14 a pull_request_target workflow arms the no-check WAIT" "$rc:$(printf '%s' "$out" | grep -c 'no check registered on head')" "2:1"
+eq "#81 a pull_request_target workflow only on the PR head arms nothing (GitHub runs the base's copy)" "$rc:$(printf '%s' "$out" | grep -c '^ready:')" "0:1"
+mkdir -p "$R/main/.github/workflows"; printf "'on':\n  - push\n  - \"pull_request_target\"\n" >"$R/main/.github/workflows/tgt.yml"
+(cd "$R/main" && q add .github && q commit -qm tgt && q push -q origin main 2>/dev/null)
+out=$(bash "$DIR/merge-pr.sh" prep 7 2>&1); rc=$?
+eq "#81 the base's pull_request_target copy arms the no-check WAIT, named in it" "$rc:$(printf '%s' "$out" | grep -c 'no check registered on head .* yet although a workflow runs on pull_request_target (rerun prep)')" "2:1"
+(cd "$R/main" && q rm -q .github/workflows/tgt.yml && q commit -qm notgt && q push -q origin main 2>/dev/null)
 printf 'on: [pull_request]\n' >"$R/wt/.github/workflows/draft.yml"
 (cd "$R/wt" && q add .github && q commit -qm ci2 && q push -q 2>/dev/null)
 out=$(bash "$DIR/merge-pr.sh" prep 7 2>&1); rc=$?
@@ -198,9 +281,20 @@ eq "#14 checks unreadable inside the window: WAIT with gh's reason, not a hard f
 echo "$(git -C "$R/wt" rev-parse HEAD)" >"$(git -C "$R/wt" rev-parse --absolute-git-dir)/prep-seen"
 out=$(bash "$DIR/merge-pr.sh" prep 7 2>&1); rc=$?
 eq "#14 a prep-seen without a time restarts the window" "$rc:$(printf '%s' "$out" | grep -c 'no check registered on head')" "2:1"
-echo "$(git -C "$R/wt" rev-parse HEAD) 9999999999" >"$(git -C "$R/wt" rev-parse --absolute-git-dir)/prep-seen"
-out=$(bash "$DIR/merge-pr.sh" prep 7 2>&1)
-eq "#14 a prep-seen time in the future restarts the window" "$(cut -d' ' -f2 "$(git -C "$R/wt" rev-parse --absolute-git-dir)/prep-seen" | cut -c1-2)" "$(date +%s | cut -c1-2)"
+seen_restart() { # seen_restart <label> <prep-seen content>: the window restarts at the run's time and the run WAITs
+  local f t0 t1 st
+  f="$(git -C "$R/wt" rev-parse --absolute-git-dir)/prep-seen"; printf '%s\n' "$2" >"$f"
+  t0=$(date +%s); out=$(bash "$DIR/merge-pr.sh" prep 7 2>&1); rc=$?; t1=$(date +%s)
+  read -r _ st <"$f"
+  eq "$1" "$rc:$(printf '%s' "$out" | grep -c 'no check registered on head'):$(printf '%s' "$out" | grep -c 'integer expression'):$([ "$st" -ge "$t0" ] && [ "$st" -le "$t1" ] && echo in-run):$(cut -d' ' -f1 "$f")" "2:1:0:in-run:$(git -C "$R/wt" rev-parse HEAD)"
+}
+seen_restart "#14 a prep-seen time in the future restarts the window" "$(git -C "$R/wt" rev-parse HEAD) 9999999999"
+seen_restart "#81 a prep-seen time of 20 digits restarts the window" "$(git -C "$R/wt" rev-parse HEAD) 99999999999999999999"
+seen_restart "#81 a prep-seen time of 13 digits restarts the window" "$(git -C "$R/wt" rev-parse HEAD) 1000000000000"
+seen_restart "#81 a prep-seen time that is not digits restarts the window" "$(git -C "$R/wt" rev-parse HEAD) 12ab"
+seen_restart "#81 a prep-seen of another head restarts the window" "0000000000000000000000000000000000000000 $(($(date +%s) - 700))"
+rm -f "$(git -C "$R/wt" rev-parse --absolute-git-dir)/prep-seen"
+seen_restart "#81 a missing prep-seen starts the window" ""
 echo 'WF_NO_WAIT_CI=1' >>"$R/main/.claude/issue-workflow.sh"
 out=$(bash "$DIR/merge-pr.sh" prep 7 2>&1); rc=$?
 sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; rm -f "$R/main/.claude/issue-workflow.sh.bak"

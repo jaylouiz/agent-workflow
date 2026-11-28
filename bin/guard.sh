@@ -24,6 +24,9 @@
 # Only real invocations count (shell-parsed), not text inside a commit message or an echo.
 # A gh call is matched by its command group and subcommand with flags skipped (gh -R x pr create, gh pr -R x create)
 # and the aliases pr new / issue new (#45).
+# A help call (`-h`, `--help`, `--help=true`) runs nothing and is never checked; a help word gh reads as a flag's value
+# (`--title --help`, `-dt --help`, after a flag not known as bool; a redirect where a value is due fails closed) or a positional
+# (after `--`) does not make one (#71).
 # A --body-file that does not exist yet (written in the same command) and a body the shell builds at run time
 # ("$(cat …)", "$VAR", an ANSI-C $'…' word, a heredoc) are allowed: they cannot be checked here. Exit 2 blocks.
 set -uo pipefail
@@ -169,8 +172,41 @@ def gh_cmd(s):  # (group, subcommand) of a gh call, flags before and after the g
         elif s[i].startswith("-"): i += 1
         else: words.append(s[i]); i += 1
     return ALIAS.get(tuple(words), tuple(words))
-def pr_merge(s):  # gh [-R repo] pr [-R repo] merge …
-    return gh_cmd(s) == ("pr", "merge")
+BOOL = {  # flags without a value per guarded command (gh <cmd> --help, gh 2.x); any other flag takes the next word (#71)
+    ("pr", "create"): {"-d", "--draft", "--dry-run", "-e", "--editor", "-f", "--fill", "--fill-first", "--fill-verbose", "--no-maintainer-edit", "-w", "--web"},
+    ("pr", "edit"): {"--remove-milestone"},
+    ("pr", "merge"): {"--admin", "--auto", "-d", "--delete-branch", "--disable-auto", "-m", "--merge", "-r", "--rebase", "-s", "--squash"},
+    ("issue", "create"): {"-e", "--editor", "-w", "--web"},
+    ("issue", "edit"): {"--remove-milestone", "--remove-parent", "--remove-type"},
+    ("issue", "comment"): {"--create-if-none", "--delete-last", "--edit-last", "-e", "--editor", "-w", "--web", "--yes"},
+}
+TRUE = ("1", "t", "T", "true", "TRUE", "True")  # pflag ParseBool
+def redirect(t):  # a redirect operator as shlex splits it (`>`, `2` `>&` `1`, `&>`, `>|`, `<<<`): it and its target are not arguments
+    return bool(t) and set(t) <= set("<>&|") and ("<" in t or ">" in t)
+def gh_help(s, g):  # gh prints help and runs nothing: a real -h/--help, not a flag value (--title --help, -dt --help) nor after `--`
+    bools, i, need = BOOL.get(g, set()), 1, False  # need: the flag before still takes the next argument as its value
+    while i < len(s):
+        t = s[i]
+        if redirect(t):
+            if need: return False  # a redirect where a flag waits for its value (`-t >| x`, zsh `-t >! x`): fail closed
+            i += 2; continue
+        if need:
+            need = False
+            if re.fullmatch(r"\d+|\{\w+\}", t) and i + 1 < len(s) and redirect(s[i + 1]): return False  # `-t 2>x`, `-t {fd}>x` or `-t 2 >x`: the lexer cannot tell, fail closed
+            i += 1; continue
+        if t == "--": return False
+        if t in ("-h", "--help") or t.startswith("--help=") and t[7:] in TRUE: return True
+        if t.startswith("--"):
+            need = "=" not in t and t not in bools  # a flag that takes a value, or one not known as bool (fail closed)
+        elif t.startswith("-") and len(t) > 1:  # a short bundle (-dt): the first char that is not a known bool takes the rest, else the next word
+            for k in range(1, len(t)):
+                if "-" + t[k] not in bools:
+                    need = k == len(t) - 1
+                    break
+        i += 1
+    return False
+def pr_merge(s):  # gh [-R repo] pr [-R repo] merge …, not a help call
+    return gh_cmd(s) == ("pr", "merge") and not gh_help(s, ("pr", "merge"))
 END = ("fi", "done", "esac", "}", "end")
 def merge_scan(text, depth=0):  # (has a real `gh pr merge`, another command follows one in the same call)
     try:
@@ -223,6 +259,7 @@ def findings(segs, seps):
         if not s: continue
         exe = os.path.basename(s[0])
         g = gh_cmd(s) if exe == "gh" else ()
+        if g and gh_help(s, g): continue  # a help call runs nothing (#71)
         if g == ("pr", "create"):
             k, v = body(s); yield "pr-create\t%s\t%s\t%s" % (k, target(s, raw[:len(raw) - len(s)]), v)
         elif g == ("issue", "comment"):
