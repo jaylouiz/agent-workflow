@@ -40,6 +40,10 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ### Fixed
 
+- `merge-pr.sh prep` waits for the pushed head's CI by GitHub's workflow runs instead of reading check names from the
+  workflow YAML: a renamed job, a matrix leg or a `needs` job is waited for until its run completes, never dropped by
+  name. Files an earlier prep verify left count as its own only while their content is unchanged (also non-ASCII
+  names), and a failed `wf_regen` after a dependency install leaves the tree exactly as before the merge.
 - `merge-pr.sh prep` installs the dependencies after a large base merge that changes `package.json`; it skipped the
   install when the list of merged files was longer than a pipe buffer.
 - `install.sh` no longer touches a login agent of another config dir: a run with a scratch `CLAUDE_CONFIG_DIR` or

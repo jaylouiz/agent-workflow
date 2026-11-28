@@ -42,6 +42,7 @@ case "$*" in
   "pr view 5 --json state,headRefName,baseRefName,labels,body")
     jq -nc '{state: "OPEN", headRefName: "feat/5-x", baseRefName: "main", labels: [], body: "Closes #50\n## Review\nroute: reviewer · by: opus\nlows: 0\n"}' ;;
   "pr checks 5 --json name"* ) echo "no checks reported on the 'feat/5-x' branch" >&2; exit 1 ;;
+  "api repos/{owner}/{repo}/actions/runs?head_sha="*) echo '{"workflow_runs":[]}' ;;
   "pr view 5 --json files"*) printf 'b\t1\t0\n' ;;
   "pr view 5 --json headRefOid"*) git -C "$T/github.com/acme/tools.git" rev-parse refs/heads/feat/5-x ;;
   "pr diff 5 --name-only") : ;;
