@@ -124,6 +124,7 @@ out=$(bash "$S" profile "$P")
 check "partial without pointer: named" 'echo "$out" | grep -qF "partial no pointer names: .claude/issue-workflow/old.md"'
 check "partial without pointer: only that one" '[ "$(echo "$out" | wc -l | tr -d " ")" = 1 ]'
 printf '# p\n\n<!-- profile-template: %s -->\n\n## Big\n\nFull text: .claude/issue-workflow/old.md\n\nconvention `Full text: .claude/issue-workflow/<slug>.md (read when: x)`\n' "$want" >"$P"
+rm -f "$R/.claude/issue-workflow/big.md"
 eq "pointer without suffix, quoted convention: silent" "$(bash "$S" profile "$P")" ""
 rm -rf "$R/.claude/issue-workflow"
 # show ends with the check for the repo's own profile
