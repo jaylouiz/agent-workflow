@@ -513,7 +513,7 @@ while read -r old new; do
   path="$CLAUDE_DIR/skills/$old"
   [ -d "$path" ] || continue
   case "$(phys_target "$path")" in "$ROOT" | "$ROOT"/*) continue ;; esac
-  warn "$path is your own copy of a skill that now ships as /$new; it was left as is and can be removed: rm -r \"$path\""
+  warn "$path is your own copy, not from agent-workflow (its name is the old name of /$new, which ships here); it was left as is. If it is an old copy of that skill, remove it: rm -r \"$path\""
 done < <(renames)
 link "$ROOT" "$CLAUDE_DIR/agent-workflow"
 

@@ -129,7 +129,7 @@ new; mkdir -p "$C/skills/$OLD_INBOX"; echo "mine" >"$C/skills/$OLD_INBOX/SKILL.m
 eq "inbox own copy: exit 0" "$rc" 0
 check "inbox own copy: kept as it was" '[ -d "$C/skills/$OLD_INBOX" ] && [ ! -L "$C/skills/$OLD_INBOX" ] && [ "$(cat "$C/skills/$OLD_INBOX/SKILL.md")" = mine ]'
 check "inbox own copy: aw-inbox linked next to it" '[ "$(readlink "$C/skills/aw-inbox")" = "$ROOT/skills/aw-inbox" ]'
-eq "inbox own copy: one note that it can be removed" "$(grep -c "skills/$OLD_INBOX is your own copy of a skill that now ships as /aw-inbox.*can be removed" "$T/out")" 1
+eq "inbox own copy: one note that it can be removed" "$(grep -c "skills/$OLD_INBOX is your own copy, not from agent-workflow (its name is the old name of /aw-inbox.*remove it: rm -r" "$T/out")" 1
 check "inbox own copy: no rename map" '! grep -q "skills were renamed" "$T/out"'
 run --yes; check "inbox own copy: a rerun keeps it" '[ "$(cat "$C/skills/$OLD_INBOX/SKILL.md")" = mine ]'
 new; mkdir -p "$C/skills" "$T/own-inbox"; ln -s "$T/own-inbox" "$C/skills/$OLD_INBOX"; run --yes
@@ -145,6 +145,7 @@ check "old script path link: the map says the old paths are gone" 'grep -qxF "  
 check "old script path link: no own-copy note" '! grep -q "own copy" "$T/out"'
 new; mkdir -p "$C/skills/$OLD_RETRO"; echo "mine" >"$C/skills/$OLD_RETRO/notes"; run --yes
 check "real folder under an old script path name: kept" '[ -d "$C/skills/$OLD_RETRO" ] && [ ! -L "$C/skills/$OLD_RETRO" ] && [ "$(cat "$C/skills/$OLD_RETRO/notes")" = mine ]'
+eq "real folder under an old script path name: one own-copy note naming it" "$(grep -c "skills/$OLD_RETRO is your own copy, not from agent-workflow" "$T/out")" 1
 # a pre-v1 install that also keeps the hand-made copy: the rename map leaves that line out
 OLD_DESIGN=$(renames | awk '$2 == "aw-ui-design" { print $1 }')
 new; mkdir -p "$C/skills/$OLD_INBOX"; ln -s "$ROOT/skills/$OLD_DESIGN" "$C/skills/$OLD_DESIGN"; run --yes
@@ -190,6 +191,8 @@ check "second rename: no link left under an old name" '[ -z "$(renames | while r
 check "second rename: the map is printed with the previous name" 'grep -qxF "  /$PREV -> /aw-coordinate" "$T/out"'
 check "second rename: the other skills keep their links" '[ "$(readlink "$C/skills/aw-build")" = "$ROOT/skills/aw-build" ] && [ "$(readlink "$C/skills/aw-orca-review")" = "$ROOT/skills/aw-orca-review" ]'
 run --yes --dev; check "second rename: a second run prints no map" '! grep -q "skills were renamed" "$T/out"'
+ln -s "$ROOT/compat/$PREV" "$C/skills/$PREV"; run --uninstall
+check "uninstall: a leftover link into the removed compat/ folder goes too" '[ ! -L "$C/skills/$PREV" ] && [ ! -L "$C/skills/aw-coordinate" ]'
 new; run --yes
 check "fresh install: no rename map" '! grep -q "skills were renamed" "$T/out"'
 check "fresh install: no link under an old name" '[ -z "$(renames | while read -r o _; do [ -e "$C/skills/$o" ] && echo "$o"; done)" ]'

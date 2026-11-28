@@ -23,8 +23,8 @@ eq "every skill folder is a new name in the map" "$(ls "$ROOT/skills" | sort | t
 eq "no old name is listed twice" "$(grep -v '^#' "$R" | awk 'NF { print $1 }' | sort | uniq -d)" ""
 check "no old name is a skill folder" '! grep -v "^#" "$R" | awk "NF { print \$1 }" | while read -r o; do [ -e "$ROOT/skills/$o" ] && echo hit; done | grep -q hit'
 
-# old-name check: no old skill name of the map is left in the text of this checkout. Outside compat/ (the map)
-# paths) only history may name a skill as it was called then: the files matching OLD_NAME_OK (basename globs).
+# old-name check: no old skill name of the map is left in the text of this checkout. Outside compat/ (the map) only
+# history may name a skill as it was called then: the files matching OLD_NAME_OK (basename globs).
 OLD_NAME_OK="CHANGELOG* retro-log.md"
 old_name_hits() { # old_name_hits <root>: `<file>:<line>:<text>` of every old skill name in the TRACKED files of <root> (git grep), compat/ left out
   local root=$1 o x
