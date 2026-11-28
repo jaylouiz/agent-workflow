@@ -13,18 +13,20 @@
 #        refuse on a hold label, an open needs-decision, no `Closes #<n>` (opt-out: `No-issue: <reason>` or `Part of #<n>`), a
 #        failing review-check or a fix round without its delta-review (rounds.sh; subagent mode only: no round markers,
 #        no refusal; an unreadable round state refuses), or a PR worktree with uncommitted changes or untracked, not-ignored
-#        files (WF_DIRTY_OK_GLOBS and output of an earlier prep verify allowed; not checked on a rerun for the head it
+#        files (WF_DIRTY_OK_GLOBS and unchanged output of an earlier prep verify allowed; not checked on a rerun for the head it
 #        verified) or a wf_install that changed a tracked file, or (after the base merge) a CHANGELOG.md line the PR adds
 #        outside `## [Unreleased]`; then, in the PR's worktree (wf_install first when the base brought a package.json change),
 #        fast-forward to a remote head that moved ahead (gh pr update-branch; diverged = exit 64, nothing pushed),
 #        merge the base branch in when behind (no rebase, no force-push; a conflict only in WF_REGEN_GLOBS: regen_conflict), wf_verify (+ wf_build when
 #        wf_build_needed) on every head prep has not verified itself (also an up-to-date pushed one; a rerun on the same
 #        SHA and the same tracked changes skips it; a verify that changed a tracked file = NOT READY), push when it merged or the head was unpushed, wait until GitHub reports the commit as the PR head
-#        and, for 10 min after prep first saw that head, every check name the old head had and at least one check when
-#        a workflow runs on pull_request (HEAD's) or pull_request_target (the base's) (else exit 2 WAIT); then
-#        reads the checks of the head it leaves (WF_REQUIRED_CHECKS): failed or cancelled = NOT READY (exit 1; a failed check of
-#        a head prep replaced is not read), pending or a required check not
-#        reported yet = "WAIT #<pr>: CI pending: <names>" (exit 2, rerun prep later). Prints "ready: gh pr merge <pr> --merge".
+#        and, for 10 min after prep first saw that head, every check of other apps than Actions the old head had (by name),
+#        a run of every workflow file that ran on the old head and still exists (GitHub's workflow runs, no YAML read) and
+#        at least one check when a workflow runs on pull_request (HEAD's) or pull_request_target (the base's) (else exit 2
+#        WAIT); then reads the checks of the head it leaves (WF_REQUIRED_CHECKS): failed or cancelled = NOT READY (exit 1; a
+#        failed check of a head prep replaced is not read), pending or a required check not reported yet, or (without
+#        WF_REQUIRED_CHECKS) a workflow run of the head not completed = "WAIT #<pr>: CI pending: <names>" (exit 2, rerun
+#        prep later). Prints "ready: gh pr merge <pr> --merge".
 #        Warns when the cwd is inside the PR's worktree (cleanup after the merge removes it).
 #   merge-pr.sh after <pr> "<summary>"
 #        PR must be merged: print its gate row (WF_CHECKS_TSV), wf_after_merge, wf_deploy_check, and post the
@@ -125,14 +127,24 @@ ci_state() { # ci_state <pr>: "pass" | "fail: <names>" | "pending: <names>"; fai
   if [ -n "$failed" ]; then echo "fail:$failed"; elif [ -n "$pending" ]; then echo "pending:$pending"; else echo pass; fi
 }
 
-check_names() { # check_names <pr>: the check names GitHub reports on the PR head, one per line (none: no line);
-  # exit 1 when the list cannot be read (gh may exit non-zero on pending/failed checks with valid JSON)
+check_rows() { # check_rows <pr>: "<workflow>\t<name>" per check GitHub reports on the PR head (workflow empty for checks of
+  # other apps than Actions; none: no line); exit 1 when the list cannot be read (gh may exit non-zero on pending/failed
+  # checks with valid JSON)
   local out err
   err=$(mktemp)
-  out=$(gh pr checks "$1" --json name 2>"$err")
-  if printf '%s' "$out" | jq -e 'type == "array"' >/dev/null 2>&1; then rm -f "$err"; jq -r '.[].name' <<<"$out" | sort -u; return 0; fi
+  out=$(gh pr checks "$1" --json name,workflow 2>"$err")
+  if printf '%s' "$out" | jq -e 'type == "array"' >/dev/null 2>&1; then rm -f "$err"; jq -r '.[] | "\(.workflow // "")\t\(.name)"' <<<"$out" | sort -u; return 0; fi
   if grep -qi 'no checks reported' "$err"; then rm -f "$err"; return 0; fi
   echo "note: gh pr checks $1 unreadable: $(head -c 200 "$err" | tr -d '\n')" >&2; rm -f "$err"; return 1
+}
+other_names() { awk -F'\t' '$1 == "" { print $2 }' | sort -u; } # the names of check_rows lines of other apps than Actions
+
+runs_of() { # runs_of <sha>: "<workflow path>\t<status>\t<name>" per workflow run GitHub created for the commit (any event;
+  # the path without an `@<ref>` suffix); exit 1 when the runs cannot be read. A fact GitHub states, no YAML is read (#89).
+  local out
+  out=$(gh api "repos/{owner}/{repo}/actions/runs?head_sha=$1&per_page=100" 2>/dev/null) || return 1
+  jq -e '.workflow_runs | type == "array"' >/dev/null 2>&1 <<<"$out" || return 1
+  jq -r '.workflow_runs[] | "\((.path // "") | sub("@.*$"; ""))\t\(.status // "")\t\(.name // "")"' <<<"$out"
 }
 
 wf_events() { # wf_events: the trigger events of the workflow file on stdin, one per line: the top-level `on:` key only
@@ -215,7 +227,11 @@ regen_conflict() { # regen_conflict <wt> <base> <premerge> <tracked changes befo
     git -C "$wt" ls-files -z --others --exclude-standard | while IFS= read -r -d '' f; do
       ! wf_match "$f" "${WF_REGEN_GLOBS[@]}" || rm -f "$wt/$f"; done
     git -C "$wt" reset -q --hard "$pre"
-    if [ -n "${regen_installed:-}" ]; then (cd "$wt" && wf_run wf_install) || echo "WARN: reinstall after the reset failed in $wt"; fi
+    # the reinstall may rewrite a tracked lockfile: reset again, so the tree is exactly <pre> and a rerun can regen (#89)
+    if [ -n "${regen_installed:-}" ]; then
+      (cd "$wt" && wf_run wf_install) || echo "WARN: reinstall after the reset failed in $wt"
+      git -C "$wt" reset -q --hard "$pre"
+    fi
     die "$1 in $wt: merge undone, nothing pushed; route to a fix worker (merge origin/$base, resolve, verify, push)"
   }
   merged=$(git -C "$wt" rev-parse HEAD)
@@ -225,22 +241,30 @@ regen_conflict() { # regen_conflict <wt> <base> <premerge> <tracked changes befo
   if wf_has wf_install && grep -qxE 'package(-lock)?\.json' <<<"$out"; then
     regen_installed=1; (cd "$wt" && wf_run wf_install) || undo "dependency install before wf_regen failed"
   fi
-  # what the install changed (a rewritten lockfile) is not wf_regen's change and is not committed, as after prep's own install
-  before=$(git -C "$wt" diff -z --name-only HEAD | tr '\0' '\n')
+  # what the install changed (a rewritten lockfile) is not wf_regen's change and is not committed, as after prep's own install;
+  # wf_regen must leave every tracked file outside the globs as it found it: compared by content, not by name (#89)
+  before=$(outside_snap "$wt")
   echo "conflict limited to WF_REGEN_GLOBS (${files[*]}): base version taken, running wf_regen"
   (cd "$wt" && wf_regen "${files[@]}") || undo "wf_regen failed"
   [ "$(git -C "$wt" rev-parse HEAD)" = "$merged" ] || undo "wf_regen moved HEAD (it must leave committing to prep)"
-  out=""
-  while IFS= read -r -d '' f; do
-    if wf_match "$f" "${WF_REGEN_GLOBS[@]}"; then add+=("$f"); elif ! grep -qxF -- "$f" <<<"$before"; then out="$out $f"; fi
-  done < <(git -C "$wt" diff -z --name-only HEAD)
-  [ -z "$out" ] || undo "wf_regen changed files outside WF_REGEN_GLOBS:$out"
+  out=$(LC_ALL=C comm -3 <(printf '%s\n' "$before") <(outside_snap "$wt") | sed 's/^[[:space:]]*//; s/^[^ ]* //' | { grep . || :; } | LC_ALL=C sort -u | tr '\n' ' ')
+  [ -z "$out" ] || undo "wf_regen changed files outside WF_REGEN_GLOBS: ${out% }"
+  while IFS= read -r -d '' f; do ! wf_match "$f" "${WF_REGEN_GLOBS[@]}" || add+=("$f"); done < <(git -C "$wt" diff -z --name-only HEAD)
   while IFS= read -r -d '' f; do ! wf_match "$f" "${WF_REGEN_GLOBS[@]}" || add+=("$f"); done < <(git -C "$wt" ls-files -z --others --exclude-standard)
   if [ ${#add[@]} -gt 0 ]; then
     { git -C "$wt" add -- "${add[@]}" && git -C "$wt" commit -q -m "chore: regenerate ${files[*]} after merging origin/$base (merge-pr.sh prep)"; } ||
       undo "commit of the regenerated files failed"
   fi
   echo "regenerated after a conflict limited to WF_REGEN_GLOBS: ${files[*]}"
+}
+
+outside_snap() { # outside_snap <wt>: "<blob hash|deleted> <path>" per tracked file changed against HEAD outside WF_REGEN_GLOBS
+  local f h
+  git -C "$1" diff -z --name-only --no-renames HEAD | while IFS= read -r -d '' f; do
+    wf_match "$f" "${WF_REGEN_GLOBS[@]}" && continue
+    h=$(git -C "$1" hash-object -- "$f" 2>/dev/null) && [ -n "$h" ] || h=deleted
+    printf '%s %s\n' "$h" "$f"
+  done | LC_ALL=C sort
 }
 
 changelog_misplaced() { # changelog_misplaced <wt> <base ref>: "<heading> | <line>" per non-blank line the PR adds to
@@ -263,36 +287,45 @@ changelog_misplaced() { # changelog_misplaced <wt> <base ref>: "<heading> | <lin
 }
 
 dirty_paths() { # dirty_paths <dir> [--tracked]: tracked files changed against HEAD (staged or not, deleted included) and,
-  # without --tracked, untracked files that are not ignored and no earlier prep verify created (prep-output in the
-  # worktree's git dir); minus WF_DIRTY_OK_GLOBS (setup-made, e.g. a rewritten lockfile)
-  local p out
-  out="$(cd "$1" && git rev-parse --absolute-git-dir)/prep-output"
-  { git -C "$1" diff --name-only --no-renames -z HEAD; [ "${2:-}" = --tracked ] || git -C "$1" ls-files --others --exclude-standard -z; } |
-    while IFS= read -r -d '' p; do
-      wf_match "$p" "${WF_DIRTY_OK_GLOBS[@]+"${WF_DIRTY_OK_GLOBS[@]}"}" && continue
-      [ "${2:-}" != --tracked ] && [ -f "$out" ] && grep -qxF -- "$p" "$out" && continue
-      printf '%s\n' "$p"
-    done
+  # without --tracked, untracked files that are not ignored and not output an earlier prep verify left (own_output);
+  # minus WF_DIRTY_OK_GLOBS (setup-made, e.g. a rewritten lockfile)
+  local p rec
+  rec="$(cd "$1" && git rev-parse --absolute-git-dir)/prep-output"
+  git -C "$1" diff --name-only --no-renames -z HEAD | while IFS= read -r -d '' p; do
+    wf_match "$p" "${WF_DIRTY_OK_GLOBS[@]+"${WF_DIRTY_OK_GLOBS[@]}"}" || printf '%s\n' "$p"
+  done
+  [ "${2:-}" = --tracked ] && return 0
+  git -C "$1" ls-files --others --exclude-standard -z | while IFS= read -r -d '' p; do
+    wf_match "$p" "${WF_DIRTY_OK_GLOBS[@]+"${WF_DIRTY_OK_GLOBS[@]}"}" && continue
+    own_output "$1" "$rec" "$p" && continue
+    printf '%s\n' "$p"
+  done
 }
 
-untracked() { git -C "$1" ls-files --others --exclude-standard | sort; } # untracked <dir>: untracked, not-ignored files
-
-wf_checks() { # wf_checks: the check names the workflow text on stdin declares, one per line: job ids (first-indent keys
-  # under a top-level `jobs:`) and every `name:` value
-  awk -v q="'" '
-    function unq(s) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); if (s ~ ("^[\"" q "].*[\"" q "]$")) s = substr(s, 2, length(s) - 2); return s }
-    { sub(/^#.*/, ""); sub(/[[:space:]]#.*/, "") }
-    /^[^[:space:]]/ { jobs = ($0 ~ /^jobs[[:space:]]*:/); jind = -1 }
-    /^[[:space:]]*(- )?name[[:space:]]*:/ { v = $0; sub(/^[^:]*:/, "", v); v = unq(v); if (v != "") print v }
-    jobs && /^[[:space:]]+[^[:space:]]/ {
-      match($0, /^[[:space:]]*/); if (jind < 0) jind = RLENGTH
-      if (RLENGTH == jind) { k = substr($0, jind + 1); sub(/[[:space:]]*:.*/, "", k); print unq(k) }
-    }'
+# prep's own verify output (#89): `prep-output` in the worktree's git dir holds "<blob hash> <path>" per untracked file an
+# earlier prep verify created. A file is exempt from the dirty-tree refusal only while it is still untracked and still
+# those bytes: a user's edit, a tracked path or a path-only line from before matches nothing (fail closed).
+own_output() { # own_output <dir> <record> <path>: exit 0 when <path> is a recorded output of prep's verify, unchanged
+  local h
+  [ -f "$2" ] || return 1
+  case "$3" in *$'\n'*) return 1 ;; esac
+  h=$(git -C "$1" hash-object -- "$3" 2>/dev/null) && [ -n "$h" ] || return 1
+  grep -qxF -- "$h $3" "$2"
+}
+own_output_write() { # own_output_write <dir> <record> <created paths file>: rewrite the record from its entries that still
+  # hold plus the files the verify just created (pruned: a removed, edited or now tracked file drops out)
+  local p h
+  { untracked "$1" | while IFS= read -r p; do
+      if grep -qxF -- "$p" "$3" || own_output "$1" "$2" "$p"; then
+        h=$(git -C "$1" hash-object -- "$p" 2>/dev/null) && [ -n "$h" ] && printf '%s %s\n' "$h" "$p"
+      fi
+    done; } >"$2.t" && mv "$2.t" "$2"
 }
 
-wf_text() { # wf_text <dir> <ref>: the workflow files of <ref>, concatenated
-  local f
-  git -C "$1" ls-tree -r --name-only "$2" .github/workflows/ 2>/dev/null | while IFS= read -r f; do git -C "$1" show "$2:$f" 2>/dev/null; done
+untracked() { # untracked <dir>: untracked, not-ignored files, raw names read NUL-separated (a name with a newline is left out)
+  git -C "$1" ls-files -z --others --exclude-standard | while IFS= read -r -d '' p; do
+    case "$p" in *$'\n'*) ;; *) printf '%s\n' "$p" ;; esac
+  done | LC_ALL=C sort
 }
 
 short_list() { # short_list: the lines on stdin as "a, b, c" (at most 5, then "and <k> more")
@@ -512,8 +545,8 @@ case "$cmd" in
         (cd "$wt" && wf_run wf_build) || { rm -f "$idxcopy"; die "build failed on the head in $wt (nothing pushed)"; }
       fi
       touched_after=$(touched); rm -f "$idxcopy"
-      { untracked "$wt" | comm -13 <(printf '%s\n' "$ut_pre") -; cat "$gitdir/prep-output" 2>/dev/null || :; } | { grep . || :; } | sort -u >"$gitdir/prep-output.t" &&
-        mv "$gitdir/prep-output.t" "$gitdir/prep-output"
+      untracked "$wt" | LC_ALL=C comm -13 <(printf '%s\n' "$ut_pre") - >"$gitdir/prep-output.new"
+      own_output_write "$wt" "$gitdir/prep-output" "$gitdir/prep-output.new"; rm -f "$gitdir/prep-output.new"
       dirt=$(dirty_paths "$wt" --tracked)
       if [ -n "$dirt" ]; then
         printf 'NOT READY #%s:\nverify or build changed tracked files in %s: %s: the head is not the tree that passed; commit or discard them, then rerun prep (nothing pushed)\n' "$pr" "$wt" "$(short_list <<<"$dirt")"
@@ -525,25 +558,24 @@ case "$cmd" in
     fi
     rm -f "$idxcopy"
     if [ $behind = 1 ] || [ $unpushed = 1 ]; then
-      if pre=$(check_names "$pr"); then pre_state=known; else pre_state=unknown; pre=""; fi
-      # workflows that differ from the old head's (a base merge or the PR renamed a check): a name the old workflows
-      # declared (job id or `name:`, exact) and the new ones do not is no expectation, nor a matrix leg `<declared> (…)`
-      # of them (its legs may have changed); names neither declares (other apps' checks) stay
-      if [ $pre_state = known ] && [ -n "$pre" ] && ! git -C "$wt" diff --quiet "origin/$head" HEAD -- .github/workflows 2>/dev/null; then
-        old_ck=$(wf_text "$wt" "origin/$head" | wf_checks | sort -u); new_ck=$(wf_text "$wt" HEAD | wf_checks | sort -u)
-        gone=$(printf '%s\n' "$pre" | while IFS= read -r n; do
-          [ -n "$n" ] || continue
-          if grep -qxF -- "$n" <<<"$old_ck"; then grep -qxF -- "$n" <<<"$new_ck" || printf '%s\n' "$n"
-          elif [ "${n% (*)}" != "$n" ] && grep -qxF -- "${n% (*)}" <<<"$old_ck"; then printf '%s\n' "$n"; fi
-        done)
-        if [ -n "$gone" ]; then
-          pre=$(printf '%s\n' "$pre" | grep -vxF -f <(printf '%s\n' "$gone"))
-          echo "note: the workflows no longer name $(short_list <<<"$gone"): not waited for"
-        fi
+      # what the pushed head's CI must show (#89: facts from GitHub, no workflow YAML is read): the checks of other apps
+      # than Actions by name (prep-expect), and every workflow file that ran on the old head and still exists in HEAD or
+      # the base by its run (prep-expect-wf). A run covers its jobs, also renamed ones and matrix legs.
+      if rows=$(check_rows "$pr"); then pre_state=known; pre=$(other_names <<<"$rows"); else pre_state=unknown; pre=""; fi
+      old_sha=$(git -C "$wt" rev-parse "origin/$head")
+      if old_runs=$(runs_of "$old_sha"); then
+        pre_wf=$(cut -f1 <<<"$old_runs" | while IFS= read -r f; do
+          [ -n "$f" ] || continue
+          { git -C "$wt" cat-file -e "HEAD:$f" || git -C "$wt" cat-file -e "origin/$base:$f"; } 2>/dev/null && printf '%s\n' "$f"
+        done | sort -u)
+      else
+        pre_wf=""; echo "note: the workflow runs of the old head $(git -C "$wt" rev-parse --short "$old_sha") could not be read: no workflow is expected by name"
       fi
       git -C "$wt" push -q origin "HEAD:$head" || die "push failed in $wt"
-      # remembered for a rerun after a WAIT: "<sha> <epoch> <known|unknown>", then the old head's check names, one per line
+      # remembered for a rerun after a WAIT: "<sha> <epoch> <known|unknown>", then the old head's check names of other
+      # apps, one per line; prep-expect-wf: "<sha>", then the workflow paths
       { printf '%s %s %s\n' "$now_sha" "$(date +%s)" "$pre_state"; [ -z "$pre" ] || printf '%s\n' "$pre"; } >"$gitdir/prep-expect"
+      { printf '%s\n' "$now_sha"; [ -z "$pre_wf" ] || printf '%s\n' "$pre_wf"; } >"$gitdir/prep-expect-wf"
     else
       echo "up to date with origin/$base, nothing to push"
     fi
@@ -561,8 +593,9 @@ case "$cmd" in
     done
     # a fresh head whose CI has not registered yet shows no or only some checks, which reads as a pass. For 10 minutes
     # after prep first saw this commit as the PR head (prep-seen; after prep's own push that is the push) it is a WAIT
-    # (a rerun included) while a check the old head had is missing (by name; known only after prep's own push), or while
-    # no check is reported although a workflow runs on this PR (pr_trigger). A time that is no epoch (missing, not digits,
+    # (a rerun included) while a check of another app the old head had is missing (by name) or a workflow that ran on the
+    # old head has no run yet (both known only after prep's own push), or while no check is reported although a workflow
+    # runs on this PR (pr_trigger). A time that is no epoch (missing, not digits,
     # 13+ digits, in the future) restarts the window. After the window a
     # deliberately removed check passes; not with WF_NO_WAIT_CI=1, which waits for no CI.
     if ! { read -r ss since <"$gitdir/prep-seen" && [ "$ss" = "$mine" ] && case "${since:-}" in '' | *[!0-9]* | ?????????????*) false ;; esac; } 2>/dev/null; then
@@ -574,10 +607,16 @@ case "$cmd" in
       exp_state=""
       { read -r es _ exp_state <"$gitdir/prep-expect"; } 2>/dev/null && [ "$es" = "$mine" ] || exp_state=""
       if [ $(($(date +%s) - since)) -lt 600 ]; then
-        cur=$(check_names "$pr") || { printf 'WAIT #%s: cannot read the checks of the head yet (rerun prep)\n' "$pr"; exit 2; }
+        rows=$(check_rows "$pr") || { printf 'WAIT #%s: cannot read the checks of the head yet (rerun prep)\n' "$pr"; exit 2; }
+        cur=$(cut -f2- <<<"$rows" | { grep . || :; })
         if [ "$exp_state" = known ]; then
-          missing=$(tail -n +2 "$gitdir/prep-expect" | grep -vxF -f <(printf '%s\n' "$cur") | tr '\n' ',' | sed 's/,$//; s/,/, /g')
+          missing=$(tail -n +2 "$gitdir/prep-expect" | grep -vxF -f <(other_names <<<"$rows"; echo) | tr '\n' ',' | sed 's/,$//; s/,/, /g')
           [ -z "$missing" ] || { printf 'WAIT #%s: CI has not registered %s on the pushed head yet (rerun prep)\n' "$pr" "$missing"; exit 2; }
+        fi
+        if [ "$(head -1 "$gitdir/prep-expect-wf" 2>/dev/null)" = "$mine" ] && [ -n "$(tail -n +2 "$gitdir/prep-expect-wf")" ]; then
+          runs=$(runs_of "$mine") || { printf 'WAIT #%s: cannot read the workflow runs of the head yet (rerun prep)\n' "$pr"; exit 2; }
+          missing=$(tail -n +2 "$gitdir/prep-expect-wf" | grep -vxF -f <(cut -f1 <<<"$runs"; echo) | tr '\n' ',' | sed 's/,$//; s/,/, /g')
+          [ -z "$missing" ] || { printf 'WAIT #%s: CI has not started %s on the pushed head yet (rerun prep)\n' "$pr" "$missing"; exit 2; }
         fi
         if [ -z "$cur" ] && ev=$(pr_trigger "$wt" "origin/$base"); then
           printf 'WAIT #%s: no check registered on head %s yet although a workflow runs on %s (rerun prep)\n' "$pr" "$(git -C "$wt" rev-parse --short HEAD)" "$ev"; exit 2
@@ -590,6 +629,13 @@ case "$cmd" in
       pending:*) if [ "${WF_NO_WAIT_CI:-0}" = 1 ]; then printf 'note: CI pending:%s, not waited for (WF_NO_WAIT_CI=1)\n' "${ci#pending:}"
                  else printf 'WAIT #%s: CI pending:%s (rerun prep when it is done)\n' "$pr" "${ci#pending:}"; exit 2; fi ;;
     esac
+    # a run that is not completed has jobs still to come (a `needs` job, matrix legs not registered yet): its checks so far
+    # pass, the run does not (#89). WF_REQUIRED_CHECKS names the checks that decide instead.
+    if [ "${WF_NO_WAIT_CI:-0}" != 1 ] && [ -z "${WF_REQUIRED_CHECKS:-}" ]; then
+      runs=$(runs_of "$mine") || { printf 'WAIT #%s: cannot read the workflow runs of the head (rerun prep)\n' "$pr"; exit 2; }
+      open_runs=$(awk -F'\t' '$2 != "completed" && ($1 != "" || $3 != "") { print ($3 == "" ? $1 : $3) " (" ($2 == "" ? "unknown" : $2) ")" }' <<<"$runs" | sort -u | short_list)
+      [ -z "$open_runs" ] || { printf 'WAIT #%s: CI pending: workflow %s (rerun prep when it is done)\n' "$pr" "$open_runs"; exit 2; }
+    fi
     echo "ready: gh pr merge $pr --merge" ;;
   after)
     pr=${1:?usage: after <pr> "<summary>"}; summary=${2:?usage: after <pr> "<summary>"}

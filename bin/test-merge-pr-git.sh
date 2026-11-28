@@ -30,7 +30,7 @@ cd "$R/main" || exit 1
 q checkout -q -b main
 mkdir .claude
 cat >.claude/issue-workflow.sh <<'EOF'
-wf_verify() { [ ! -f "$T/FAILVERIFY" ] || { echo verify-failed; return 1; }; [ ! -f "$T/mkcov" ] || : >cov.out; [ ! -f "$T/rewrite" ] || echo x >>a
+wf_verify() { [ ! -f "$T/FAILVERIFY" ] || { echo verify-failed; return 1; }; [ ! -f "$T/mkcov" ] || : >cov.out; [ ! -f "$T/mkuml" ] || echo u >"ü.out"; [ ! -f "$T/rewrite" ] || echo x >>a
   if [ -f "$T/restore" ]; then c=$(cat a); echo x >>a; git status -s >/dev/null; printf '%s\n' "$c" >a; git status -s >/dev/null; fi; echo verify-ok; }
 wf_after_merge() { echo "after-merge in $(basename "$PWD") on $(git branch --show-current) keep=$WF_KEEP_CWD"; [ -z "${WF_TEST_RM:-}" ] || rm -rf "$WF_TEST_RM"; }
 EOF
@@ -47,11 +47,16 @@ case "$*" in
     # $T/prlabels (a JSON array of {name}) and $T/prbody (the text above `## Review`) override the defaults
     jq -nc --argjson l "$(cat "$T/prlabels" 2>/dev/null || echo '[]')" --arg b "$(cat "$T/prbody" 2>/dev/null || echo 'Closes #70')" \
       '{state: "OPEN", headRefName: "feat/7-x", baseRefName: "main", labels: $l, body: ($b + "\n## Review\nroute: lead · effort: low · by: sonnet\nlows: 0\n")}' ;;
-  "pr checks 7 --json name")
+  "api repos/{owner}/{repo}/actions/runs?head_sha="*) # $T/runs/<sha> or $T/runs/any (JSON {workflow_runs}); $T/runsfail: unreadable
+    sha=${2#*head_sha=}; sha=${sha%%&*}
+    if [ -f "$T/runsfail" ]; then echo "HTTP 502" >&2; exit 1
+    elif [ -f "$T/runs/$sha" ]; then cat "$T/runs/$sha"; elif [ -f "$T/runs/any" ]; then cat "$T/runs/any"
+    else echo '{"workflow_runs":[]}'; fi ;;
+  "pr checks 7 --json name,workflow") # $T/ckwf: the workflow every name belongs to (empty: other apps' checks)
     if [ -f "$T/namesfail" ]; then rm -f "$T/namesfail"; echo "HTTP 502" >&2; exit 1; fi # unreadable once
     if [ -f "$T/lenseq" ]; then l=$(head -1 "$T/lenseq"); tail -n +2 "$T/lenseq" >"$T/lenseq.t"; mv "$T/lenseq.t" "$T/lenseq"
     elif [ -f "$T/checks" ]; then l=$(jq length "$T/checks"); else echo "no checks reported on the 'x' branch" >&2; exit 1; fi
-    jq -nc --argjson n "$l" '[range($n) | {name: "c\(.)"}]'; exit 8 ;; # gh exits non-zero on pending/failed checks, JSON stays valid
+    jq -nc --argjson n "$l" --arg w "$(cat "$T/ckwf" 2>/dev/null)" '[range($n) | {name: "c\(.)", workflow: $w}]'; exit 8 ;; # gh exits non-zero on pending/failed checks, JSON stays valid
   "pr checks 7 --json name,bucket") [ -f "$T/checks" ] || { echo "no checks reported on the 'x' branch" >&2; exit 1; }; cat "$T/checks" ;;
   "pr view 7 --json files"*) printf 'b\t1\t0\n' ;;
   "pr view 7 --json headRefOid"*) if [ -f "$T/stalehead" ]; then echo 0000stale; else git -C "$R/origin.git" rev-parse refs/heads/feat/7-x; fi ;;
@@ -141,20 +146,44 @@ eq "rerun after that WAIT waits too" "$rc:$(printf '%s' "$out" | grep -c 'has no
 printf '3\n' >"$T/lenseq"
 ck '[]'
 eq "all checks registered: past the guard" "$rc:$(printf '%s' "$out" | grep -c 'has not registered')" "0:0"
-# #81 item 5: a base merge that changes the workflows: a check name they no longer have (renamed) is no expectation,
-# the others still are
-mkdir -p .github/workflows; printf 'on: push\njobs:\n  c0:\n  c1:\n  c2:\n' >.github/workflows/ci.yml; q add .github; q commit -qm ci-wf; q push -q origin main 2>/dev/null
-printf '3\n3\n' >"$T/lenseq"
+# #89: the CI settle asks GitHub's workflow runs, no workflow YAML is read. Checks of Actions are not expected by name
+# (their run covers renamed jobs, matrix legs and `needs` jobs); a workflow file that ran on the old head and still exists
+# must have a run on the pushed head (inside the window), and every run of the head must be completed.
+mvmain() { echo "$1" >"$1"; q add "$1"; q commit -qm "$1"; q push -q origin main 2>/dev/null; }
+wtgd=$(git -C "$R/wt" rev-parse --absolute-git-dir); mkdir -p "$T/runs"
+run() { printf '{"path":"%s","status":"%s","name":"%s"}' "$1" "$2" "$3"; } # run <path> <status> <name>
+runs() { local f=$1; shift; local IFS=,; printf '{"workflow_runs":[%s]}' "$*" >"$T/runs/$f"; } # runs <sha|any> <run JSON>...
+mkdir -p .github/workflows; printf 'on: push\njobs:\n  c0:\n' >.github/workflows/ci.yml; q add .github; q commit -qm ci-wf; q push -q origin main 2>/dev/null
+echo ci >"$T/ckwf"; printf '3\n1\n' >"$T/lenseq"; mvmain w1
 ck '[]'
-eq "#81 workflows changed, every old name still in them: nothing dropped" "$rc:$(printf '%s' "$out" | grep -c 'no longer name')" "0:0"
-printf 'on: push\njobs:\n  c0:\n  c1:\n  c20:\n' >.github/workflows/ci.yml; q add .github; q commit -qm ci-rename; q push -q origin main 2>/dev/null
-printf '3\n1\n' >"$T/lenseq"
+eq "#89 Actions checks are no expectation by name: a missing job name does not WAIT, none recorded" "$rc:$(printf '%s' "$out" | grep -c 'has not registered'):$(tail -n +2 "$wtgd/prep-expect" | wc -l | tr -d ' ')" "0:0:0"
+rm -f "$T/ckwf" "$T/lenseq"
+old=$(git -C "$R/origin.git" rev-parse refs/heads/feat/7-x)
+runs "$old" "$(run .github/workflows/ci.yml@refs/pull/7/merge completed CI)" "$(run dynamic/pages/pages-build-deployment completed pages)" "$(run .github/workflows/gone.yml completed Gone)"
+mvmain w2; ck '[]'; new=$(git -C "$R/wt" rev-parse HEAD)
+eq "#89 a workflow that ran on the old head and still exists: WAIT until the pushed head has its run" "$rc:$(printf '%s' "$out" | grep -c '^WAIT #7: CI has not started .github/workflows/ci.yml on the pushed head yet (rerun prep)$')" "2:1"
+eq "#89 ... the record names it with the pushed head, not a dynamic or removed workflow" "$(tr '\n' ' ' <"$wtgd/prep-expect-wf")" "$new .github/workflows/ci.yml "
 ck '[]'
-eq "#81 a name the changed workflows dropped is not waited for, the others are" "$rc:$(printf '%s' "$out" | grep -c 'the workflows no longer name c2: not waited for'):$(printf '%s' "$out" | grep -c 'has not registered c1 on the pushed head')" "2:1:1"
-eq "#81 ... the record keeps the names still in the workflows" "$(tail -n +2 "$(git -C "$R/wt" rev-parse --absolute-git-dir)/prep-expect" | tr '\n' ' ')" "c0 c1 "
-printf '2\n' >"$T/lenseq"
-ck '[]'
-eq "#81 ... the rerun passes once those registered" "$rc:$(printf '%s' "$out" | grep -c 'has not registered')" "0:0"
+eq "#89 ... a rerun waits too" "$rc:$(printf '%s' "$out" | grep -c 'has not started')" "2:1"
+runs "$new" "$(run .github/workflows/ci.yml in_progress CI)"; ck '[]'
+eq "#89 a run that is not completed (jobs still to come: needs, matrix legs) is pending although its checks pass" "$rc:$(printf '%s' "$out" | grep -c '^WAIT #7: CI pending: workflow CI (in_progress) (rerun prep when it is done)$'):$(printf '%s' "$out" | grep -c '^ready:')" "2:1:0"
+echo 'WF_NO_WAIT_CI=1' >>"$R/main/.claude/issue-workflow.sh"; ck '[]'; sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"
+eq "#89 ... WF_NO_WAIT_CI=1 waits for no run" "$rc:$(printf '%s' "$out" | grep -c '^ready:')" "0:1"
+echo 'WF_REQUIRED_CHECKS="e2e"' >>"$R/main/.claude/issue-workflow.sh"; ck '[{"name":"e2e","bucket":"pass"}]'; sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"
+eq "#89 ... with WF_REQUIRED_CHECKS the named checks decide" "$rc:$(printf '%s' "$out" | grep -c '^ready:')" "0:1"
+runs "$new" "$(run .github/workflows/ci.yml queued CI)" "$(run .github/workflows/lint.yml waiting Lint)"; ck '[]'
+eq "#89 ... every open run is named with its status" "$rc:$(printf '%s' "$out" | grep -c 'CI pending: workflow CI (queued), Lint (waiting)')" "2:1"
+runs "$new" "$(run .github/workflows/ci.yml completed CI)"; ck '[]'
+eq "#89 ... completed: ready" "$rc:$(printf '%s' "$out" | grep -c '^ready:')" "0:1"
+touch "$T/runsfail"; ck '[]'
+eq "#89 runs of the head unreadable: WAIT, never a pass" "$rc:$(printf '%s' "$out" | grep -c '^WAIT #7: cannot read the workflow runs of the head yet'):$(printf '%s' "$out" | grep -c '^ready:')" "2:1:0"
+mvmain w3; ck '[]'
+eq "#89 runs of the old head unreadable before the push: pushes, says so, records no workflow" "$rc:$(printf '%s' "$out" | grep -c 'workflow runs of the old head .* could not be read'):$(git -C "$R/origin.git" rev-parse refs/heads/feat/7-x | grep -c "$(git -C "$R/wt" rev-parse HEAD)"):$(tail -n +2 "$wtgd/prep-expect-wf" | wc -l | tr -d ' ')" "2:1:1:0"
+rm -f "$T/runsfail"; ck '[]'
+eq "#89 ... readable again, nothing expected: ready" "$rc:$(printf '%s' "$out" | grep -c '^ready:')" "0:1"
+printf '0000000000000000000000000000000000000000\n.github/workflows/ci.yml\n' >"$wtgd/prep-expect-wf"; ck '[]'
+eq "#89 a workflow record of another head is ignored" "$rc:$(printf '%s' "$out" | grep -c 'has not started')" "0:0"
+rm -rf "$T/runs" "$R/main/.claude/issue-workflow.sh.bak"
 rm -f "$T/lenseq"
 # #48: a pushed, up-to-date head prep never verified (the lead ran part of the suite) is verified; a rerun skips it
 (cd "$R/wt" && echo l1 >l1 && q add l1 && q commit -qm l1 && q push -q 2>/dev/null)
@@ -179,7 +208,28 @@ eq "#48 ... the rerun on the same head skips verify, its left-behind output is n
 (cd "$R/wt" && echo l2c >l2c && q add l2c && q commit -qm l2c && q push -q 2>/dev/null)
 ck '[{"name":"e2e","bucket":"pass"}]'
 eq "#79 ... nor on a new head (prep's own verify made it): verifies, ready" "$rc:$(printf '%s' "$out" | grep -c uncommitted):$(printf '%s' "$out" | grep -c verify-ok)" "0:0:1"
-rm -f "$R/wt/cov.out"
+# #89: prep's own output is a content-bound record ("<blob hash> <path>", untracked files only, pruned on each verify)
+pout="$wtgd/prep-output"
+(cd "$R/wt" && echo l2u >l2u && q add l2u && q commit -qm l2u && q push -q 2>/dev/null)
+touch "$T/mkuml"; ck '[{"name":"e2e","bucket":"pass"}]'; rm -f "$T/mkuml"
+eq "#89 the record holds hash and raw path, also a non-ASCII one" "$(grep -c "^$(git -C "$R/wt" hash-object ü.out) ü.out$" "$pout"):$(grep -c "^$(git -C "$R/wt" hash-object cov.out) cov.out$" "$pout")" "1:1"
+(cd "$R/wt" && echo l2v >l2v && q add l2v && q commit -qm l2v && q push -q 2>/dev/null)
+ck '[{"name":"e2e","bucket":"pass"}]'
+eq "#89 a non-ASCII file an earlier prep verify created is no dirt on a new head" "$rc:$(printf '%s' "$out" | grep -c uncommitted):$(printf '%s' "$out" | grep -c verify-ok)" "0:0:1"
+echo edited >>"$R/wt/ü.out"; (cd "$R/wt" && echo l2w >l2w && q add l2w && q commit -qm l2w && q push -q 2>/dev/null)
+ck '[{"name":"e2e","bucket":"pass"}]'
+eq "#89 a recorded output edited since is dirt again" "$rc:$(printf '%s' "$out" | grep -c 'has uncommitted changes: ü.out:')" "1:1"
+rm -f "$R/wt/ü.out"; ck '[{"name":"e2e","bucket":"pass"}]'
+eq "#89 a removed output is pruned from the record by the next verify" "$rc:$(grep -c 'ü.out' "$pout")" "0:0"
+echo "$(git -C "$R/wt" hash-object a) a" >>"$pout"; echo more >>"$R/wt/a"; echo "$(git -C "$R/wt" hash-object a) a" >>"$pout"
+(cd "$R/wt" && echo l2x >l2x && git add l2x && q commit -qm l2x -- l2x && q push -q 2>/dev/null)
+ck '[{"name":"e2e","bucket":"pass"}]'
+eq "#89 a tracked path in the record is never exempt" "$rc:$(printf '%s' "$out" | grep -c 'has uncommitted changes: a:')" "1:1"
+git -C "$R/wt" checkout -q -- a
+echo p >"$R/wt/plain.out"; echo plain.out >>"$pout"
+ck '[{"name":"e2e","bucket":"pass"}]'
+eq "#89 a path-only line (record from before #89) exempts nothing" "$rc:$(printf '%s' "$out" | grep -c 'has uncommitted changes: plain.out:')" "1:1"
+rm -f "$R/wt/plain.out" "$R/wt/cov.out"
 # #79: a dirty worktree is refused before anything is merged, verified or pushed (main moves on first: prep would merge)
 echo n1 >n1; q add n1; q commit -qm n1; q push -q origin main 2>/dev/null
 wtgd=$(git -C "$R/wt" rev-parse --absolute-git-dir)
@@ -345,7 +395,8 @@ WF_REGEN_GLOBS=('snap/**')
 wf_regen() { echo "$*" >>"$T/regen.log"; [ ! -f "$T/regenfail" ] || return 1; [ ! -f "$T/regenout" ] || echo x >>a
   [ ! -f "$T/regennew" ] || echo n >snap/new.png; [ ! -f "$T/regenstray" ] || echo s >stray.txt
   [ -f "$T/regennoop" ] || for f; do echo "regen $(cat "$f")" >"$f"; done
-  [ ! -f "$T/regencommit" ] || { echo y >>a; git commit -qam self; }; }
+  [ ! -f "$T/regencommit" ] || { echo y >>a; git commit -qam self; }
+  [ ! -f "$T/regenlock" ] || echo again >>package-lock.json; [ ! -f "$T/regenrestore" ] || git checkout -q -- package-lock.json; }
 wf_install() { echo install >>"$T/regen.log"; [ ! -f "$T/lockrw" ] || echo rw >>package-lock.json; }
 CFGEOF
 }
@@ -430,7 +481,7 @@ git -C "$R/wt" checkout -q -- b; unpushed_reset; regen_cfg
 conflict snap/a.png; echo mine >"$R/wt/snap/local.png"; rp
 eq "regen: an untracked glob file before prep is refused, file kept" "$rc:$([ -f "$T/regen.log" ] && echo ran || echo none):$(cat "$R/wt/snap/local.png"):$(clean_state)" "1:none:mine:clean"
 pout="$(cd "$R/wt" && git rev-parse --absolute-git-dir)/prep-output"; cp "$pout" "$T/pout.bak" 2>/dev/null || : >"$T/pout.bak"
-echo snap/local.png >>"$pout"; rp
+echo "$(git -C "$R/wt" hash-object snap/local.png) snap/local.png" >>"$pout"; rp
 eq "regen: an earlier verify's untracked glob file aborts as today, file kept" "$rc:$([ -f "$T/regen.log" ] && echo ran || echo none):$(cat "$R/wt/snap/local.png"):$(printf '%s' "$out" | grep -c 'regen skipped: untracked files inside WF_REGEN_GLOBS: snap/local.png')" "64:none:mine:1"
 cp "$T/pout.bak" "$pout"; rm -f "$R/wt/snap/local.png"; unpushed_reset
 conflict snap/a.png; echo mine >"$R/wt/snap/ü local.png"; rp
@@ -462,6 +513,17 @@ git -C "$R/wt" checkout -q -- package-lock.json; git -C "$R/wt" reset -q --hard 
 basedep; touch "$T/regenfail"; rp; rm -f "$T/regenfail"
 eq "regen fails after an install: reinstalled for the reset tree" "$rc:$(tr '\n' ' ' <"$T/regen.log"):$(git -C "$R/wt" rev-parse HEAD)" "64:install snap/a.png install :$head_before"
 unpushed_reset
+# #89: the reinstall in undo rewrites a tracked lockfile: undo still leaves the exact pre-merge tree, so a rerun can regen
+basedep; touch "$T/regenfail" "$T/lockrw"; rp; rm -f "$T/regenfail" "$T/lockrw"
+eq "#89 regen fails, the reinstall rewrote the lockfile: tree clean at the pre-merge head" "$rc:$(git -C "$R/wt" status --porcelain --untracked-files=no):$(git -C "$R/wt" rev-parse HEAD)" "64::$head_before"
+rp; eq "#89 ... the rerun regenerates" "$rc:$(printf '%s' "$out" | grep -c '^regenerated after a conflict')" "0:1"
+git -C "$R/wt" checkout -q -- package-lock.json 2>/dev/null; unpushed_reset
+# #89: the outside-globs guard compares content: wf_regen changing (or restoring) a file the install dirtied is refused
+for c in regenlock regenrestore; do
+  basedep; touch "$T/lockrw" "$T/$c"; rp; rm -f "$T/lockrw" "$T/$c"
+  eq "#89 $c: wf_regen changed a file the install dirtied: refused, undone, nothing pushed" "$rc:$(printf '%s' "$out" | grep -c 'wf_regen changed files outside WF_REGEN_GLOBS: package-lock.json'):$(git -C "$R/wt" rev-parse HEAD):$(pushed):$(git -C "$R/wt" status --porcelain --untracked-files=no)" "64:1:$head_before:no:"
+  unpushed_reset
+done
 cp "$T/cfg.orig" "$CFG"
 
 # I4: after, invoked from the PR worktree, acts on the main checkout.
