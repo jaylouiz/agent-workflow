@@ -13,6 +13,7 @@ WF_PROTO_PORTS=3111-3119              # prototype previews that stay up while a 
 # WF_MODEL_HEAVY=opus                 # any WF_MODEL_* tier (install.sh sets them globally), here only to differ
 WF_RISK_GLOBS=()                      # quoted globs, e.g. ('store/**' 'server/**'): PRs touching them get a separate reviewer; ** = any depth
 WF_IGNORE_GLOBS=(package-lock.json)   # not counted for the diff-size route
+WF_REGEN_GLOBS=()                     # generated files, e.g. ('tests/e2e/**/*.png'): a prep merge conflict limited to them takes the base's version and runs wf_regen (below); empty = abort as for any conflict
 WF_DIRTY_OK_GLOBS=(package-lock.json) # uncommitted files merge-pr.sh prep allows in the PR worktree (setup-made, e.g. a lockfile `npm install` rewrote); any other change or untracked, not-ignored file is NOT READY
 WF_REVIEW_LINES=400                   # changed lines above which the route is reviewer
 WF_HOLD_LABELS="on-hold on-hold-after-spec do-not-merge"   # PR or issue labels that hold a merge (on-hold always counts, and also stops every stage start)
@@ -27,6 +28,9 @@ WF_CHECKS_TSV=""                      # gate log with the PR head SHA per row, p
 # wf_build_needed() { git diff --name-only "$1"...HEAD | grep -Eq '^(package\.json|build\.config)'; }   # $1 = origin/<base>
 # wf_build() { npm run build; }
 # wf_install() { npm ci; }   # prep runs it in the PR worktree when merging the base brought a package.json change
+# wf_regen() { npx playwright test --update-snapshots; }   # $@ = the conflicted WF_REGEN_GLOBS files, holding the base's version; prep
+#   commits what it changes inside the globs, verifies and pushes. A change outside them or a failure undoes the merge.
+#   The regenerated baselines show the merged state nobody looked at: prep names them in its output.
 
 # cwd: the main checkout, after the merge.
 # wf_after_merge() { [ "$(git branch --show-current)" = main ] && git fetch -q origin main && git merge -q --ff-only origin/main; }

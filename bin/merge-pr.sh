@@ -16,7 +16,7 @@
 #        files (WF_DIRTY_OK_GLOBS and output of an earlier prep verify allowed; not checked on a rerun for the head it
 #        verified) or a wf_install that changed a tracked file; then, in the PR's worktree (wf_install first when the base brought a package.json change),
 #        fast-forward to a remote head that moved ahead (gh pr update-branch; diverged = exit 64, nothing pushed),
-#        merge the base branch in when behind (no rebase, no force-push), wf_verify (+ wf_build when
+#        merge the base branch in when behind (no rebase, no force-push; a conflict only in WF_REGEN_GLOBS: regen_conflict), wf_verify (+ wf_build when
 #        wf_build_needed) on every head prep has not verified itself (also an up-to-date pushed one; a rerun on the same
 #        SHA and the same tracked changes skips it; a verify that changed a tracked file = NOT READY), push when it merged or the head was unpushed, wait until GitHub reports the commit as the PR head
 #        and, for 10 min after prep first saw that head, every check name the old head had and at least one check when
@@ -179,6 +179,62 @@ pr_trigger() { # pr_trigger <dir> <base ref>: print the first PR event a committ
   return 1
 }
 
+regen_conflict() { # regen_conflict <wt> <base> <premerge> <tracked changes before the merge>, inside a failed merge of
+  # origin/<base>: when every conflicted file matches WF_REGEN_GLOBS (generated files, e.g. visual baselines) and the
+  # project has wf_regen, take the base's version, commit the merge, run `wf_regen <files>` and commit what it changed
+  # inside the globs (#15). 1 = not this case (the caller aborts the merge as before). A failure after the merge commit
+  # resets to <premerge> and dies; a clean tree before the merge is required, so that reset never drops local work.
+  # Paths are read NUL-separated (-z): a quoted non-ASCII name would match no glob.
+  local wt=$1 base=$2 pre=$3 f out merged before
+  local -a files=() add=()
+  [ ${#WF_REGEN_GLOBS[@]} -gt 0 ] && wf_has wf_regen || return 1
+  git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null || return 1
+  while IFS= read -r -d '' f; do files+=("$f"); done < <(git -C "$wt" diff -z --name-only --diff-filter=U)
+  [ ${#files[@]} -gt 0 ] || return 1
+  for f in "${files[@]}"; do
+    wf_match "$f" "${WF_REGEN_GLOBS[@]}" || return 1
+    # both sides must have the file (a modify/delete has no version to regenerate from)
+    [ "$(git -C "$wt" ls-files -u -- "$f" | awk '$3==2||$3==3{print $3}' | sort -u | tr -d '\n')" = 23 ] || return 1
+  done
+  [ -z "$4" ] || { echo "regen skipped: tracked local changes in $wt"; return 1; }
+  # untracked files inside the globs from before prep (a local snapshot run) are no one's to delete or commit
+  out=$(git -C "$wt" ls-files -z --others --exclude-standard | while IFS= read -r -d '' f; do
+    ! wf_match "$f" "${WF_REGEN_GLOBS[@]}" || printf '%s ' "$f"; done)
+  [ -z "$out" ] || { echo "regen skipped: untracked files inside WF_REGEN_GLOBS: ${out% }"; return 1; }
+  git -C "$wt" checkout -q --theirs -- "${files[@]}" && git -C "$wt" add -- "${files[@]}" && git -C "$wt" commit -q --no-edit || return 1
+  undo() { # the files wf_regen created inside the globs go too, so the next merge is not refused over them; an install
+    # for the merged tree is redone for the reset one, so the fix worker finds matching dependencies
+    git -C "$wt" ls-files -z --others --exclude-standard | while IFS= read -r -d '' f; do
+      ! wf_match "$f" "${WF_REGEN_GLOBS[@]}" || rm -f "$wt/$f"; done
+    git -C "$wt" reset -q --hard "$pre"
+    if [ -n "${regen_installed:-}" ]; then (cd "$wt" && wf_run wf_install) || echo "WARN: reinstall after the reset failed in $wt"; fi
+    die "$1 in $wt: merge undone, nothing pushed; route to a fix worker (merge origin/$base, resolve, verify, push)"
+  }
+  merged=$(git -C "$wt" rev-parse HEAD)
+  # the renderer must be the merged one: install first when the base brought a dependency change (prep's own install
+  # after the merge then skips: regen_installed). Captured first: `grep -q` on a pipe can SIGPIPE git under pipefail.
+  out=$(git -C "$wt" diff --name-only "$pre" HEAD)
+  if wf_has wf_install && grep -qxE 'package(-lock)?\.json' <<<"$out"; then
+    regen_installed=1; (cd "$wt" && wf_run wf_install) || undo "dependency install before wf_regen failed"
+  fi
+  # what the install changed (a rewritten lockfile) is not wf_regen's change and is not committed, as after prep's own install
+  before=$(git -C "$wt" diff -z --name-only HEAD | tr '\0' '\n')
+  echo "conflict limited to WF_REGEN_GLOBS (${files[*]}): base version taken, running wf_regen"
+  (cd "$wt" && wf_regen "${files[@]}") || undo "wf_regen failed"
+  [ "$(git -C "$wt" rev-parse HEAD)" = "$merged" ] || undo "wf_regen moved HEAD (it must leave committing to prep)"
+  out=""
+  while IFS= read -r -d '' f; do
+    if wf_match "$f" "${WF_REGEN_GLOBS[@]}"; then add+=("$f"); elif ! grep -qxF -- "$f" <<<"$before"; then out="$out $f"; fi
+  done < <(git -C "$wt" diff -z --name-only HEAD)
+  [ -z "$out" ] || undo "wf_regen changed files outside WF_REGEN_GLOBS:$out"
+  while IFS= read -r -d '' f; do ! wf_match "$f" "${WF_REGEN_GLOBS[@]}" || add+=("$f"); done < <(git -C "$wt" ls-files -z --others --exclude-standard)
+  if [ ${#add[@]} -gt 0 ]; then
+    { git -C "$wt" add -- "${add[@]}" && git -C "$wt" commit -q -m "chore: regenerate ${files[*]} after merging origin/$base (merge-pr.sh prep)"; } ||
+      undo "commit of the regenerated files failed"
+  fi
+  echo "regenerated after a conflict limited to WF_REGEN_GLOBS: ${files[*]}"
+}
+
 dirty_paths() { # dirty_paths <dir> [--tracked]: tracked files changed against HEAD (staged or not, deleted included) and,
   # without --tracked, untracked files that are not ignored and no earlier prep verify created (prep-output in the
   # worktree's git dir); minus WF_DIRTY_OK_GLOBS (setup-made, e.g. a rewritten lockfile)
@@ -320,23 +376,29 @@ case "$cmd" in
     unpushed=0; [ "$(git -C "$wt" rev-parse HEAD)" = "$(git -C "$wt" rev-parse "origin/$head")" ] || unpushed=1
     if [ $behind = 1 ]; then
       echo "behind origin/$base: merging it in ($wt)"
-      premerge=$(git -C "$wt" rev-parse HEAD)
+      # tracked changes here can only be WF_DIRTY_OK_GLOBS files (the dirty-worktree refusal above): regen_conflict then
+      # stays out, its reset on a failure would drop them
+      premerge=$(git -C "$wt" rev-parse HEAD); dirty=$(git -C "$wt" status --porcelain --untracked-files=no)
       if ! git -C "$wt" merge -q --no-edit "origin/$base" 2>"$gitdir/prep-merge.err"; then
         cat "$gitdir/prep-merge.err" >&2
         if git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null; then
-          git -C "$wt" merge --abort
-          die "merge conflict with origin/$base in $wt (merge aborted): route to a fix worker (spec.sh fix --extra: merge origin/$base, resolve, verify, push)"
+          if ! regen_conflict "$wt" "$base" "$premerge" "$dirty"; then
+            git -C "$wt" merge --abort
+            die "merge conflict with origin/$base in $wt (merge aborted): route to a fix worker (spec.sh fix --extra: merge origin/$base, resolve, verify, push)"
+          fi
+        else
+          # no merge started: git refused (mostly a local change the merge would overwrite, an allowed WF_DIRTY_OK_GLOBS file)
+          why=$(grep -v '^[[:space:]]' "$gitdir/prep-merge.err" | head -1 | sed 's/:$//'); named=$(grep '^[[:space:]]' "$gitdir/prep-merge.err" | sed 's/^[[:space:]]*//' | short_list)
+          rm -f "$gitdir/prep-merge.err"
+          die "cannot merge origin/$base in $wt: git refused to start: $why${named:+: $named}: restore or remove the files it names (git -C $wt checkout HEAD -- <path>), then rerun prep (nothing merged or pushed)"
         fi
-        # no merge started: git refused (mostly a local change the merge would overwrite, an allowed WF_DIRTY_OK_GLOBS file)
-        why=$(grep -v '^[[:space:]]' "$gitdir/prep-merge.err" | head -1 | sed 's/:$//'); named=$(grep '^[[:space:]]' "$gitdir/prep-merge.err" | sed 's/^[[:space:]]*//' | short_list)
-        rm -f "$gitdir/prep-merge.err"
-        die "cannot merge origin/$base in $wt: git refused to start: $why${named:+: $named}: restore or remove the files it names (git -C $wt checkout HEAD -- <path>), then rerun prep (nothing merged or pushed)"
       fi
     fi
     rm -f "$gitdir/prep-merge.err"
     # a worktree with its own node_modules misses dependencies the merge brought in (verify: command not found)
+    # (regen_conflict installed already: not again, but its install's tracked changes are checked the same way)
     if [ $behind = 1 ] && wf_has wf_install && git -C "$wt" diff --name-only "$premerge" HEAD | grep -qxE 'package(-lock)?\.json'; then
-      (cd "$wt" && wf_run wf_install) || die "dependency install failed in $wt (nothing pushed)"
+      [ -n "${regen_installed:-}" ] || (cd "$wt" && wf_run wf_install) || die "dependency install failed in $wt (nothing pushed)"
       # an install that rewrites a committed file (a lockfile out of sync with package.json): verify would run on a tree
       # the push does not carry. A setup-made path the project allows (WF_DIRTY_OK_GLOBS) stays allowed.
       inst=$(dirty_paths "$wt" --tracked)
