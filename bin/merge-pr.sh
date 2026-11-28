@@ -544,13 +544,17 @@ case "$cmd" in
       ut_pre=$(untracked "$wt")
       # prep's own output before this verify stays its own after it, whatever bytes the verify writes into it now
       own_pre=$(printf '%s\n' "$ut_pre" | while IFS= read -r p; do [ -z "$p" ] || ! own_output "$wt" "$gitdir/prep-output" "$p" || printf '%s\n' "$p"; done)
-      (cd "$wt" && wf_run wf_verify) || { rm -f "$idxcopy"; die "verify failed on the head in $wt (nothing pushed)"; }
+      # also after a failed verify or build: the reports it wrote are its own on the rerun
+      record_own() {
+        { untracked "$wt" | LC_ALL=C comm -13 <(printf '%s\n' "$ut_pre") -; [ -z "$own_pre" ] || printf '%s\n' "$own_pre"; } >"$gitdir/prep-output.new"
+        own_output_write "$wt" "$gitdir/prep-output" "$gitdir/prep-output.new"; rm -f "$gitdir/prep-output.new"
+      }
+      (cd "$wt" && wf_run wf_verify) || { rm -f "$idxcopy"; record_own; die "verify failed on the head in $wt (nothing pushed)"; }
       if wf_has wf_build_needed && (cd "$wt" && wf_build_needed "origin/$base"); then
-        (cd "$wt" && wf_run wf_build) || { rm -f "$idxcopy"; die "build failed on the head in $wt (nothing pushed)"; }
+        (cd "$wt" && wf_run wf_build) || { rm -f "$idxcopy"; record_own; die "build failed on the head in $wt (nothing pushed)"; }
       fi
       touched_after=$(touched); rm -f "$idxcopy"
-      { untracked "$wt" | LC_ALL=C comm -13 <(printf '%s\n' "$ut_pre") -; [ -z "$own_pre" ] || printf '%s\n' "$own_pre"; } >"$gitdir/prep-output.new"
-      own_output_write "$wt" "$gitdir/prep-output" "$gitdir/prep-output.new"; rm -f "$gitdir/prep-output.new"
+      record_own
       dirt=$(dirty_paths "$wt" --tracked)
       if [ -n "$dirt" ]; then
         printf 'NOT READY #%s:\nverify or build changed tracked files in %s: %s: the head is not the tree that passed; commit or discard them, then rerun prep (nothing pushed)\n' "$pr" "$wt" "$(short_list <<<"$dirt")"
