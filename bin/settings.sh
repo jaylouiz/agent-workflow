@@ -8,7 +8,9 @@
 #   settings.sh path         the global and repo file and whether each exists
 #   settings.sh profile [<file>]  check the project profile (default .claude/issue-workflow.md): one line when it is older
 #                            than the template (`<!-- profile-template: N -->` in reference/project-profile.md), and over
-#                            15 KB a warning with the section sizes (over 20 KB: split now). Silent when fine; exit 0.
+#                            15 KB a warning with the section sizes (over 20 KB: split now); one line per `Full text: <path>` pointer whose
+#                            file is missing (path from the repo root) and per `.claude/issue-workflow/*.md` no pointer names.
+#                            Silent when fine; exit 0.
 # `show` ends with the same check. Exit 64: usage.
 set -uo pipefail
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -50,6 +52,19 @@ profile_check() { # profile_check [<file>]: see the header
     echo "  sections (bytes): $(LC_ALL=C awk '/^## /{if(h!="")printf "%s %d, ",h,n; h=substr($0,4); n=0} {n+=length($0)+1} END{if(h!="")printf "%s %d",h,n}' "$f")"
     echo "  convention: a long section keeps its heading and becomes one line, \`Full text: .claude/issue-workflow/<slug>.md (read when: <stage/step>)\` (reference/project-profile.md)"
   fi
+  # pointers: a `Full text: <path>` whose file is missing, and a partial no pointer names
+  local ptrs p
+  set -f
+  ptrs=$(sed -n 's/^[-* ]*`*Full text: *\([^ `<][^ `]*\).*$/\1/p' "$f")
+  for p in $ptrs; do
+    [ -f "$ROOT/$p" ] || echo "profile pointer without its partial: $p (renamed or deleted?)"
+  done
+  set +f
+  for p in "$ROOT"/.claude/issue-workflow/*.md; do
+    [ -f "$p" ] || continue
+    p=${p#"$ROOT"/}
+    case " $(set -f; echo $ptrs) " in *" $p "*) ;; *) echo "profile partial no pointer names: $p (add its \`Full text:\` line or delete it)" ;; esac
+  done
   return 0
 }
 
