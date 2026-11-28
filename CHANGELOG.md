@@ -32,9 +32,16 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
   default, safe to rerun); `/aw-setup` detects whether a repo has issue statuses and recommends `WF_PHASE_LABELS=off`
   only then. This repo runs with the switch off. Steps: docs/phase-label-cutover.md.
 - `settings.sh profile` reports a `Full text:` pointer whose partial is missing and a partial no pointer names.
+- `merge-pr.sh prep` and `after` take `-R <owner/repo>` (or `-C <checkout>`) for a pull request of another repo: they
+  run with that repo's config, worktrees, main checkout and coordination logs, so a two-repo change no longer needs a
+  plain `gh pr merge -R` without its own gate.
+- `merge-pr.sh prep` refuses a pull request whose `CHANGELOG.md` line sits under a released version after it merged
+  the base (a branch from before the release): move the line under `## [Unreleased]`, commit, rerun prep.
 
 ### Fixed
 
+- `merge-pr.sh prep` installs the dependencies after a large base merge that changes `package.json`; it skipped the
+  install when the list of merged files was longer than a pipe buffer.
 - `install.sh` no longer touches a login agent of another config dir: a run with a scratch `CLAUDE_CONFIG_DIR` or
   `HOME` leaves the real proto-serve LaunchAgent or systemd user unit alone (it warns when `--proto-agent` asks).
 - `install.sh --no-global-rules` and `--uninstall` keep a link of your own that only ends in the checkout

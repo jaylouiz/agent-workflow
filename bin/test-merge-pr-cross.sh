@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# Integration tests for merge-pr.sh prep/after on a PR of another repo (-R / -C, agent-workflow#44), the dependency install after a
+# large base merge (#93) and a CHANGELOG line a base merge moved under a released version (#92). Local bare origins
+# under a `github.com/<owner>/<repo>.git` path (so their origin names a GitHub repo), gh stubbed.
+# Run: bash bin/test-merge-pr-cross.sh
+set -u
+DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+T=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "$T"' EXIT
+export WF_GLOBAL_SETTINGS="$T/no-global-settings.sh" WF_PROTO_DIR="$T/proto-serve" WF_ISSUE_LOG_DIR="$T/issue-logs"
+unset GH_REPO WF_REPO
+fail=0; n=0
+eq() { n=$((n + 1)); [ "$2" = "$3" ] || { fail=$((fail + 1)); echo "FAIL [$1] want '$3' got '$2'"; }; }
+q() { git -c user.email=t@t -c user.name=t "$@"; }
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+
+# Repo A (acme/widgets): the coordinator's checkout, whose own config must not run for B's PR.
+mkdir -p "$T/github.com/acme"
+git init -q --bare "$T/github.com/acme/widgets.git"; git clone -q "$T/github.com/acme/widgets.git" "$T/A" 2>/dev/null
+mkdir "$T/A/.claude"; echo 'wf_verify() { echo verify-A; }; wf_after_merge() { echo after-A; }' >"$T/A/.claude/issue-workflow.sh"
+(cd "$T/A" && q checkout -q -b main && q add -A && q commit -qm a && q push -q origin main 2>/dev/null)
+
+# Repo B (acme/tools): main checkout $T/B, PR worktree $T/Bwt on feat/5-x (PR 5 closes #50).
+git init -q --bare "$T/github.com/acme/tools.git"; git clone -q "$T/github.com/acme/tools.git" "$T/B" 2>/dev/null
+cd "$T/B" || exit 1
+q checkout -q -b main; mkdir .claude
+cat >.claude/issue-workflow.sh <<'EOF'
+wf_verify() { echo "verify-B in $(basename "$PWD")"; }
+wf_install() { echo install-B >>"$T/install.log"; }
+wf_after_merge() { echo "after-B in $(basename "$PWD") on $(git branch --show-current) keep=$WF_KEEP_CWD"; }
+EOF
+printf '# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- old line\n' >CHANGELOG.md
+echo '{}' >package.json; echo a >a; q add -A; q commit -qm init; q push -q origin main 2>/dev/null
+q worktree add -q -b feat/5-x "$T/Bwt" 2>/dev/null
+(cd "$T/Bwt" && echo b >b && printf '# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- old line\n- pr line\n' >CHANGELOG.md &&
+  q add -A && q commit -qm b && q push -q -u origin feat/5-x 2>/dev/null)
+
+mkdir -p "$T/bin"
+cat >"$T/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+echo "GH_REPO=${GH_REPO:-} $*" >>"$T/gh.log"
+case "$*" in
+  "pr view 5 --json state,headRefName,baseRefName,labels,body")
+    jq -nc '{state: "OPEN", headRefName: "feat/5-x", baseRefName: "main", labels: [], body: "Closes #50\n## Review\nroute: reviewer · by: opus\nlows: 0\n"}' ;;
+  "pr checks 5 --json name"* ) echo "no checks reported on the 'feat/5-x' branch" >&2; exit 1 ;;
+  "pr view 5 --json files"*) printf 'b\t1\t0\n' ;;
+  "pr view 5 --json headRefOid"*) git -C "$T/github.com/acme/tools.git" rev-parse refs/heads/feat/5-x ;;
+  "pr diff 5 --name-only") : ;;
+  "issue view 50 --json labels"*) : ;;
+  "pr view 5 --json state,headRefOid") printf '{"state":"MERGED","headRefOid":"abc"}' ;;
+  "pr view 5 --json body"*) printf 'Closes #50\n' ;;
+  "issue comment 50"*) : ;;
+  "issue view 50 --json state"*) echo CLOSED ;;
+  *) echo "gh stub: $*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$T/bin/gh"
+export T PATH="$T/bin:$PATH" MERGE_PR_HEAD_POLLS=2 MERGE_PR_POLL_SECS=0
+mp() { out=$(cd "$T/A" && bash "$DIR/merge-pr.sh" "$@" 2>&1); rc=$?; }
+mb() { out=$(cd "$T/B" && bash "$DIR/merge-pr.sh" "$@" 2>&1); rc=$?; } # from inside B: no option (#93, #92)
+c() { printf '%s' "$out" | grep -c -- "$1"; }
+pushed() { git -C "$T/github.com/acme/tools.git" rev-parse refs/heads/feat/5-x; }
+
+# cross-repo: misuse: refused before anything runs (exit 64, nothing in gh.log)
+mp prep 5 -R acme; eq "cross-repo -R not owner/repo" "$rc:$(c 'not owner/repo')" "64:1"
+mp prep 5 -R a/b/c; eq "cross-repo -R with two slashes" "$rc:$(c 'not owner/repo')" "64:1"
+mp prep 5 -R; eq "cross-repo -R without a value" "$rc:$(c '\-R <owner/repo>')" "64:1"
+mp prep 5 -C; eq "cross-repo -C without a value" "$rc:$(c '\-C <dir>')" "64:1"
+mp prep 5 -C "$T/nope"; eq "cross-repo -C not a checkout" "$rc:$(c 'not a git checkout')" "64:1"
+mp prep 5 -R acme/tools -C "$T/A"; eq "cross-repo -C a checkout of another repo than -R" "$rc:$(c 'is a checkout of acme/widgets, not acme/tools')" "64:1"
+mp prep 5 -R acme/tools; eq "cross-repo -R, no checkout found: asks for -C" "$rc:$(c 'pass -C <checkout of acme/tools>')" "64:1"
+eq "cross-repo misuse never reached gh" "$(cat "$T/gh.log" 2>/dev/null | wc -l | tr -d ' ')" 0
+
+# cross-repo: -C (a worktree of B): B's config, B's worktrees, gh on that checkout's origin (no GH_REPO)
+mp prep 5 -C "$T/Bwt"
+eq "cross-repo -C: B's verify, not A's, ready" "$rc:$(c 'verify-B in Bwt'):$(c verify-A):$(c '^ready: gh pr merge 5')" "0:1:0:1"
+eq "cross-repo -C alone pins no repo" "$(grep -c '^GH_REPO= ' "$T/gh.log"):$(grep -vc '^GH_REPO= ' "$T/gh.log")" "$(wc -l <"$T/gh.log" | tr -d ' '):0"
+: >"$T/gh.log"
+# -R and -C together, before the subcommand, any case: every gh call pinned
+mp -R ACME/Tools -C "$T/B" prep 5
+eq "cross-repo -R -C before the subcommand: ready, A's verify never ran" "$rc:$(c verify-A):$(c '^ready:')" "0:0:1"
+eq "cross-repo -R pins every gh call (GH_REPO)" "$(grep -vc '^GH_REPO=ACME/Tools ' "$T/gh.log")" 0
+# the last -C wins (as gh's last flag does)
+mp prep 5 -C "$T/A" -C "$T/B"; eq "cross-repo -C twice: the last wins" "$rc:$(c '^ready:')" "0:1"
+# -R alone: the checkout merge-pr.sh lives in (a copy inside B's main checkout, untracked and excluded)
+mkdir -p "$T/B/.aw"; cp -R "$DIR" "$T/B/.aw/bin"; echo .aw/ >>"$(git -C "$T/B" rev-parse --git-common-dir)/info/exclude"
+out=$(cd "$T/A" && bash "$T/B/.aw/bin/merge-pr.sh" prep 5 --repo acme/tools 2>&1); rc=$?
+eq "cross-repo --repo alone finds merge-pr.sh's own checkout" "$rc:$(c '^ready:'):$(c verify-A)" "0:1:0"
+# -R alone from inside B: the current checkout
+out=$(cd "$T/Bwt" && bash "$DIR/merge-pr.sh" prep 5 -R acme/tools 2>&1); rc=$?
+eq "cross-repo -R from a checkout of that repo, warns about the worktree cwd" "$rc:$(c '^ready:'):$(c 'WARN: cwd is the PR')" "0:1:1"
+
+# #93: a base merge whose name list is longer than a pipe buffer and lists package.json first: wf_install runs
+mkdir zz; i=0; while [ $i -lt 20000 ]; do : >"zz/$i"; i=$((i + 1)); done
+echo '{"a":1}' >package.json; q add -A; q commit -qm big; q push -q origin main 2>/dev/null
+rm -f "$T/install.log"
+mb prep 5
+eq "#93 large base merge with a package.json change: install ran, ready" "$rc:$(cat "$T/install.log" 2>/dev/null):$(c 'behind origin/main'):$(c '^ready:')" "0:install-B:1:1"
+echo n >n; q add n; q commit -qm small; q push -q origin main 2>/dev/null
+rm -f "$T/install.log"
+mb prep 5
+eq "#93 a base merge without package.json: no install" "$rc:$(cat "$T/install.log" 2>/dev/null)" "0:"
+
+# #92: a release on main renames [Unreleased]; the clean merge moves the PR's line under the released version
+printf '# Changelog\n\n## [Unreleased]\n\n## [1.0.0] - 2026-01-01\n\n### Fixed\n\n- old line\n' >CHANGELOG.md
+q commit -qam release; q push -q origin main 2>/dev/null
+before=$(pushed)
+mb prep 5
+eq "#92 misplaced line after the base merge: NOT READY, line and heading named, no verify, nothing pushed" \
+  "$rc:$(c 'NOT READY #5:'):$(c '^## \[1.0.0\] - 2026-01-01 | - pr line$'):$(c 'verify-B'):$(pushed)" "1:1:1:0:$before"
+mb prep 5
+eq "#92 rerun, not behind any more (merge kept locally): still NOT READY" "$rc:$(c 'behind origin'):$(c '| - pr line')" "1:0:1"
+(cd "$T/Bwt" && printf '# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- pr line\n\n## [1.0.0] - 2026-01-01\n\n### Fixed\n\n- old line\n' >CHANGELOG.md && q commit -qam move)
+mb prep 5
+eq "#92 line moved under [Unreleased] (a removed line elsewhere does not count): verified, ready" "$rc:$(c 'verify-B'):$(c '^ready:')" "0:1:1"
+# a changelog without [Unreleased] is not checked (a project that does not keep one)
+printf '# Changelog\n\n## [2.0.0] - 2026-02-01\n\n### Fixed\n\n- old line\n' >CHANGELOG.md
+q commit -qam no-unreleased; q push -q origin main 2>/dev/null
+(cd "$T/Bwt" && printf '# Changelog\n\n## [2.0.0] - 2026-02-01\n\n### Fixed\n\n- old line\n- pr line 2\n' >CHANGELOG.md && q commit -qam two && q push -q 2>/dev/null)
+mb prep 5
+eq "#92 no [Unreleased] heading: not checked" "$rc:$(c 'NOT READY')" "0:0"
+# a PR that edits a `## ` heading itself (a release edit) is not checked
+(cd "$T/Bwt" && printf '# Changelog\n\n## [Unreleased]\n\n## [2.0.0] - 2026-02-01\n\n### Fixed\n\n- old line\n- pr line 2\n- pr line 3\n' >CHANGELOG.md && q commit -qam rel && q push -q 2>/dev/null)
+mb prep 5
+eq "#92 a PR that adds a ## heading: not checked" "$rc:$(c 'NOT READY')" "0:0"
+
+# cross-repo: after: B's main checkout and config, the coordinator's directory kept, B's issue log removed, A's kept
+mkdir -p "$WF_ISSUE_LOG_DIR/acme/tools" "$WF_ISSUE_LOG_DIR/acme/widgets"
+echo x >"$WF_ISSUE_LOG_DIR/acme/tools/50.md"; echo x >"$WF_ISSUE_LOG_DIR/acme/widgets/50.md"
+: >"$T/gh.log"
+mp after 5 "done" -R acme/tools -C "$T/Bwt"
+eq "cross-repo after: B's after-merge in B's main checkout, keeps the caller's directory" "$(c "after-B in B on main keep=$T/A$"):$(c after-A)" "1:0"
+eq "cross-repo after: summary posted to B's issue" "$(grep -c '^GH_REPO=acme/tools issue comment 50' "$T/gh.log")" 1
+eq "cross-repo after: B's coordination log removed, A's kept" "$([ -f "$WF_ISSUE_LOG_DIR/acme/tools/50.md" ] && echo kept || echo gone):$([ -f "$WF_ISSUE_LOG_DIR/acme/widgets/50.md" ] && echo kept || echo gone)" "gone:kept"
+eq "cross-repo after: the sweep ran over B's worktrees" "$(c "kept $T/Bwt (feat/5-x)")" 1
+
+[ $fail = 0 ] && echo "ok: $n checks" || { echo "$fail of $n failed"; exit 1; }
