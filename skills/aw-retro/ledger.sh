@@ -49,6 +49,8 @@ append() {
 }
 
 cmd=${1:-}; shift || true
+# -f is also accepted right after the command (specs wrote `add -f <file> ...` three times)
+if [ "${1:-}" = "-f" ]; then file=${2:?-f needs a path}; shift 2; fi
 case "$cmd" in
   add)
     [ $# -eq 4 ] || die 'usage: add <kind> <minutes> <target> "<what | cause | fix idea>"'
