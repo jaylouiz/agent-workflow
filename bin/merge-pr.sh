@@ -14,7 +14,8 @@
 #        failing review-check or a fix round without its delta-review (rounds.sh; subagent mode only: no round markers,
 #        no refusal; an unreadable round state refuses), or a PR worktree with uncommitted changes or untracked, not-ignored
 #        files (WF_DIRTY_OK_GLOBS and output of an earlier prep verify allowed; not checked on a rerun for the head it
-#        verified) or a wf_install that changed a tracked file; then, in the PR's worktree (wf_install first when the base brought a package.json change),
+#        verified) or a wf_install that changed a tracked file, or (after the base merge) a CHANGELOG.md line the PR adds
+#        outside `## [Unreleased]`; then, in the PR's worktree (wf_install first when the base brought a package.json change),
 #        fast-forward to a remote head that moved ahead (gh pr update-branch; diverged = exit 64, nothing pushed),
 #        merge the base branch in when behind (no rebase, no force-push; a conflict only in WF_REGEN_GLOBS: regen_conflict), wf_verify (+ wf_build when
 #        wf_build_needed) on every head prep has not verified itself (also an up-to-date pushed one; a rerun on the same
@@ -37,6 +38,12 @@
 #        runs `proto-serve.sh prune` (prototype servers of issues that are closed or no longer wait). Keeps, with
 #        the reason printed, the main checkout, the current directory, uncommitted or unpushed work and worktrees an
 #        Orca worker still uses.
+#   -R <owner/repo> | --repo <owner/repo>, -C <dir> (anywhere on the line, as with gh)
+#        run as if started in a checkout of another repo (a cross-repo PR): its config, worktrees, main
+#        checkout, coordination logs and GitHub repo. -C names any checkout or worktree of it; -R alone finds one
+#        itself (the current checkout when its origin is that repo, else the checkout merge-pr.sh lives in). Every gh
+#        call is pinned to that checkout's origin (GH_REPO, WF_REPO; one the caller exported is replaced); -R and -C
+#        together must name the same repo. File arguments stay relative to the caller's directory.
 # Project facts: <repo>/.claude/issue-workflow.sh (template: agent-workflow reference/project-config.sh).
 set -uo pipefail
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -72,7 +79,7 @@ review_check() { # review_check <body file> [route]
   if ! grep -q '^## Review[[:space:]]*$' "$body"; then
     echo "review: '## Review' section missing in the PR body"; return 1
   fi
-  printf '%s\n' "$sec" | grep -Eq '^route: .*by: ' || problems="$problems\nreview: not reviewed yet (no 'by:' on the route line)"
+  grep -Eq '^route: .*by: ' <<<"$sec" || problems="$problems\nreview: not reviewed yet (no 'by:' on the route line)"
   local open; open=$(printf '%s\n' "$sec" | grep -E '^- \[(medium|high|critical)\].*-> *open[[:space:]]*$' || true)
   [ -z "$open" ] || problems="$problems\nreview: open finding(s):\n$open"
   # the last route line counts: a late reviewer's line wins over the lead's
@@ -169,11 +176,12 @@ wf_events() { # wf_events: the trigger events of the workflow file on stdin, one
 
 pr_trigger() { # pr_trigger <dir> <base ref>: print the first PR event a committed workflow runs on and exit 0, else exit 1:
   # pull_request from the workflows of HEAD there, pull_request_target from the base branch's copy (GitHub runs that one)
-  local ev ref f
+  local ev ref f evs
   for ev in pull_request pull_request_target; do
     ref=HEAD; [ "$ev" = pull_request ] || ref=$2
     while IFS= read -r f; do
-      case "$f" in *.yml | *.yaml) git -C "$1" show "$ref:$f" 2>/dev/null | wf_events | grep -qxF "$ev" && { echo "$ev"; return 0; } ;; esac
+      # captured first: `grep -q` on a pipe can SIGPIPE the writer under pipefail and read as no match (#93)
+      case "$f" in *.yml | *.yaml) evs=$(git -C "$1" show "$ref:$f" 2>/dev/null | wf_events); grep -qxF "$ev" <<<"$evs" && { echo "$ev"; return 0; } ;; esac
     done < <(git -C "$1" ls-tree --name-only "$ref" .github/workflows/ 2>/dev/null)
   done
   return 1
@@ -235,6 +243,25 @@ regen_conflict() { # regen_conflict <wt> <base> <premerge> <tracked changes befo
   echo "regenerated after a conflict limited to WF_REGEN_GLOBS: ${files[*]}"
 }
 
+changelog_misplaced() { # changelog_misplaced <wt> <base ref>: "<heading> | <line>" per non-blank line the PR adds to
+  # CHANGELOG.md (its net diff against the base it contains) that sits under another `## ` heading than `## [Unreleased]`
+  # in HEAD's file (#92). Nothing when HEAD has no CHANGELOG.md or no `## [Unreleased]`, or when the PR adds or removes a
+  # `## ` heading itself (a release edit, which moves lines on purpose).
+  local wt=$1 ref=$2 cl d nums
+  cl=$(git -C "$wt" show HEAD:CHANGELOG.md 2>/dev/null) || return 0
+  grep -q '^## \[Unreleased\]' <<<"$cl" || return 0
+  d=$(git -C "$wt" diff -U0 --no-color --no-ext-diff "$ref" HEAD -- CHANGELOG.md 2>/dev/null) || return 0
+  [ -n "$d" ] || return 0
+  ! grep -Eq '^[-+]## ' <<<"$d" || return 0
+  # new-side numbers of the added lines (-U0: no context lines; `-` lines do not advance the new side)
+  nums=$(awk '/^@@ /{ h = 1; split($3, a, ","); n = substr(a[1], 2) + 0; next } !h { next }
+    /^\+/ { if ($0 !~ /^\+[[:space:]]*$/) print n; n++ }' <<<"$d")
+  [ -n "$nums" ] || return 0
+  NUMS=$nums awk 'BEGIN { k = split(ENVIRON["NUMS"], a, "\n"); for (i = 1; i <= k; i++) want[a[i]] = 1 }
+    /^## / { head = $0 }
+    (NR in want) && head !~ /^## \[Unreleased\]/ { print (head == "" ? "(no heading)" : head) " | " $0 }' <<<"$cl"
+}
+
 dirty_paths() { # dirty_paths <dir> [--tracked]: tracked files changed against HEAD (staged or not, deleted included) and,
   # without --tracked, untracked files that are not ignored and no earlier prep verify created (prep-output in the
   # worktree's git dir); minus WF_DIRTY_OK_GLOBS (setup-made, e.g. a rewritten lockfile)
@@ -276,25 +303,71 @@ worktree_of() { # worktree path that has <branch> checked out
   git worktree list --porcelain | awk -v b="refs/heads/$1" '/^worktree /{p=substr($0,10)} $0=="branch " b {print p; exit}'
 }
 
+origin_slug() { # origin_slug <dir>: owner/repo of the dir's GitHub origin, as the URL spells it; fails when it has none
+  local u
+  u=$(git -C "$1" remote get-url origin 2>/dev/null) || return 1
+  case "$u" in *github.com[:/]*/*) u=${u%/}; u=${u%.git}; printf '%s\n' "${u#*github.com[:/]}" ;; *) return 1 ;; esac
+}
+lc() { printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]'; }
+
+# -R/--repo and -C, anywhere on the line (cross-repo PRs); every other word stays in order
+repo_opt=""; dir_opt=""; args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -R | --repo) [ $# -ge 2 ] && [ -n "$2" ] || die "$1 <owner/repo>"; repo_opt=$2; shift 2 ;;
+    --repo=*) repo_opt=${1#--repo=}; [ -n "$repo_opt" ] || die "--repo <owner/repo>"; shift ;;
+    -C) [ $# -ge 2 ] && [ -n "$2" ] || die "-C <dir>"; dir_opt=$2; shift 2 ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+set -- "${args[@]+"${args[@]}"}"
+CALLER_PWD=$PWD # the caller's directory: kept by after's cleanup, compared by prep's worktree warning
+if [ -n "$repo_opt" ] || [ -n "$dir_opt" ]; then
+  want=""
+  if [ -n "$repo_opt" ]; then
+    case "$repo_opt" in */*/* | /* | */ | *[!A-Za-z0-9_./-]*) die "-R $repo_opt: not owner/repo" ;; */*) ;; *) die "-R $repo_opt: not owner/repo" ;; esac
+    want=$(lc "$repo_opt")
+  fi
+  if [ -n "$dir_opt" ]; then
+    target=$(git -C "$dir_opt" rev-parse --show-toplevel 2>/dev/null) || die "-C $dir_opt: not a git checkout"
+    if [ -n "$want" ] && [ "$(lc "$(origin_slug "$target" || :)")" != "$want" ]; then
+      die "-C $dir_opt is a checkout of $(origin_slug "$target" || echo 'no GitHub repo'), not $repo_opt"
+    fi
+  else
+    target=""
+    for c in "$PWD" "$DIR/.."; do
+      t=$(git -C "$c" rev-parse --show-toplevel 2>/dev/null) || continue
+      [ "$(lc "$(origin_slug "$t" || :)")" = "$want" ] && { target=$t; break; }
+    done
+    [ -n "$target" ] || die "no local checkout of $repo_opt found (neither the current one nor merge-pr.sh's own): pass -C <checkout of $repo_opt>"
+  fi
+  cd "$target" || die "cd $target failed"
+  # gh, rounds.sh, decide.sh and sweep.sh read the target's repo, spelled as its origin spells it (the coordination-log
+  # dir is case-sensitive), never a GH_REPO/WF_REPO the caller exported for its own repo; -C on a checkout without a
+  # GitHub origin: gh resolves it there
+  if slug=$(origin_slug "$target"); then export GH_REPO=$slug WF_REPO=$slug; else unset GH_REPO WF_REPO; fi
+fi
+inarg() { case "$1" in /*) printf '%s\n' "$1" ;; *) printf '%s\n' "$CALLER_PWD/$1" ;; esac; } # a file argument: the caller's
+
 cmd=${1:-}; shift || true
 wf_load
 case "$cmd" in
   route)
     if [ "${1:-}" = --files ]; then
-      [ -f "${2:-}" ] || die "route --files <file>"
+      f=$(inarg "${2:-}"); [ -n "${2:-}" ] && [ -f "$f" ] || die "route --files <file>"
       lines=0; [ "${3:-}" = --lines ] && lines=${4:?}
-      route_files "$2" "$lines"
+      route_files "$f" "$lines"
     else
       [ -n "${1:-}" ] || die "route <pr>"
       route_pr "$1"
     fi ;;
   issues-of)
-    [ -f "${1:-}" ] || die "issues-of <body file>"
-    issues_of "$1" ;;
+    f=$(inarg "${1:-}"); [ -n "${1:-}" ] && [ -f "$f" ] || die "issues-of <body file>"
+    issues_of "$f" ;;
   review-check)
-    [ -f "${1:-}" ] || die "review-check <body file> [--route lead|reviewer]"
+    f=$(inarg "${1:-}"); [ -n "${1:-}" ] && [ -f "$f" ] || die "review-check <body file> [--route lead|reviewer]"
     want=""; [ "${2:-}" = --route ] && want=${3:-}
-    review_check "$1" "$want" ;;
+    review_check "$f" "$want" ;;
   prep)
     pr=${1:?usage: prep <pr>}
     info=$(gh pr view "$pr" --json state,headRefName,baseRefName,labels,body) || die "gh pr view $pr failed"
@@ -347,7 +420,7 @@ case "$cmd" in
     wt=$(worktree_of "$head")
     [ -n "$wt" ] || die "no local worktree has $head checked out; check it out (git worktree add) and rerun"
     git -C "$wt" fetch -q origin "$base" "$head" || die "fetch failed in $wt"
-    case "$(pwd -P)/" in "$wt"/*) echo "WARN: cwd is the PR's worktree: cd to the main checkout before gh pr merge and after (cleanup removes the worktree)" ;; esac
+    case "$(cd "$CALLER_PWD" 2>/dev/null && pwd -P)/" in "$wt"/*) echo "WARN: cwd is the PR's worktree: cd to the main checkout before gh pr merge and after (cleanup removes the worktree)" ;; esac
     # remote head ahead of the local one (someone ran `gh pr update-branch`): fast-forward below, never push over it
     ffwd=0
     if ! git -C "$wt" merge-base --is-ancestor "origin/$head" HEAD && git -C "$wt" merge-base --is-ancestor HEAD "origin/$head"; then ffwd=1; fi
@@ -397,7 +470,10 @@ case "$cmd" in
     rm -f "$gitdir/prep-merge.err"
     # a worktree with its own node_modules misses dependencies the merge brought in (verify: command not found)
     # (regen_conflict installed already: not again, but its install's tracked changes are checked the same way)
-    if [ $behind = 1 ] && wf_has wf_install && git -C "$wt" diff --name-only "$premerge" HEAD | grep -qxE 'package(-lock)?\.json'; then
+    # captured first: `git diff | grep -q` under pipefail reads as no match once grep exits before git is done (a diff
+    # longer than the pipe buffer: SIGPIPE, 141), and the install was skipped (#93)
+    merged_files=""; [ $behind = 0 ] || merged_files=$(git -C "$wt" diff --name-only "$premerge" HEAD)
+    if [ $behind = 1 ] && wf_has wf_install && grep -qxE 'package(-lock)?\.json' <<<"$merged_files"; then
       [ -n "${regen_installed:-}" ] || (cd "$wt" && wf_run wf_install) || die "dependency install failed in $wt (nothing pushed)"
       # an install that rewrites a committed file (a lockfile out of sync with package.json): verify would run on a tree
       # the push does not carry. A setup-made path the project allows (WF_DIRTY_OK_GLOBS) stays allowed.
@@ -406,6 +482,12 @@ case "$cmd" in
         printf 'NOT READY #%s:\nwf_install changed tracked files in %s: %s: commit them, or name a setup-made path in WF_DIRTY_OK_GLOBS, then rerun prep (base merged locally, nothing pushed)\n' "$pr" "$wt" "$(short_list <<<"$inst")"
         exit 1
       fi
+    fi
+    # a CHANGELOG line the PR added under [Unreleased] that a base merge moved under a released version (#92)
+    misplaced=$(changelog_misplaced "$wt" "origin/$base")
+    if [ -n "$misplaced" ]; then
+      printf 'NOT READY #%s:\nCHANGELOG.md: line(s) this PR adds sit under a released version, not under ## [Unreleased]:\n%s\nmove them under ## [Unreleased] in %s, commit, then rerun prep (nothing pushed)\n' "$pr" "$misplaced" "$wt"
+      exit 1
     fi
     # the head GitHub merges must be the verified one: a lead's or fixer's own run may have been partial, so every head
     # prep has not verified itself is verified here (a rerun after a WAIT on the same SHA and the same tracked changes skips)
@@ -519,7 +601,7 @@ case "$cmd" in
       echo "gate: ${row:-no row for $sha (a stamped pass writes none)}"
     fi
     main=$(wf_main_root); [ -n "$main" ] || die "cannot find the main checkout"
-    origcwd=$PWD
+    origcwd=$CALLER_PWD
     cd "$main" || die "cd $main failed"
     wf_load # the main checkout's config, not a worktree's copy
     rc=0
