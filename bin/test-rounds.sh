@@ -56,8 +56,11 @@ eq "AC18 delta without a round in flight: exit 0, nothing written" "$(r delta 1 
 eq "AC17 fixed again after the round's delta marker (the same head): no new round" "$(r fixed 1 10); $(marks 1); $(st 10 1)" "round=1 settled before (nothing written); 3; 1 0 none"
 head_is ccc333
 eq "round 2 opens" "$(r start 1 10)" "round=2 started ccc333"
-eq "AC18 a delta on a started round settles it (the session was lost before FIXED was read)" "$(r delta 1 10 skipped)" "round=2 delta skipped"
-eq "its marker" "$(last 1)" "round: delta 2 skipped pr=10"
+m=$(marks 1)
+eq "#66 delta skipped on a started round whose head did not move: refused, nothing written" "$(rc delta 1 10 skipped); $(marks 1); $(st 10 1)" "1; $m; 2 2 started"
+eq "#66 ... the message asks for FIXED first" "$(r delta 1 10 skipped | grep -c "a skip comes only after the fix worker's FIXED was read")" 1
+eq "AC18 a delta on a started round settles it (the session was lost before FIXED was read)" "$(r delta 1 10 open=0)" "round=2 delta settled open=0"
+eq "its marker" "$(last 1)" "round: delta 2 settled open=0 pr=10"
 eq "state: two rounds used" "$(st 10 1)" "2 0 none"
 eq "AC16 both rounds used: start refuses a third, exit 1" "$(rc start 1 10); $(marks 1); $(st 10 1)" "1; 5; 2 0 none"
 
@@ -75,8 +78,9 @@ eq "... the message points to plan.sh" "$(r delta 2 20 skipped | grep -c 'run pl
 eq "... delta open=0 on it still settles" "$(r delta 2 20 open=0)" "round=2 delta settled open=0"
 # start -> delta skipped (no settled marker), then a late FIXED on another head (e.g. prep merged the base in)
 closes 25 2
-head_is fed666; r start 2 25 >/dev/null; r delta 2 25 skipped >/dev/null; head_is abc777
-eq "a late fixed after start -> delta skipped: nothing written, no extra round" "$(r fixed 2 25); $(st 25 2)" "round=1 settled before (nothing written); 1 0 none"
+head_is fed666; r start 2 25 >/dev/null; r fixed 2 25 >/dev/null; r delta 2 25 skipped >/dev/null; head_is abc777
+eq "#66 skipped on a settled round still settles it" "$(st 25 2)" "1 0 none"
+eq "a late fixed after start -> fixed -> delta skipped: nothing written, no extra round" "$(r fixed 2 25); $(st 25 2)" "round=1 settled before (nothing written); 1 0 none"
 eq "a repeated fixed on yet another head: still nothing" "$(head_is abd888; r fixed 2 25); $(st 25 2)" "round=1 settled before (nothing written); 1 0 none"
 
 # AC25: a write under an issue the PR does not close would land on a log nobody reads: refused

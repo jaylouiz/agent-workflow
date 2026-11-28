@@ -131,6 +131,7 @@ for want in "spec.sh review 21 --helper --runner orca" "orca orchestration worke
   check "orca lead reviewer route: $(printf '%s' "$want" | cut -c1-50)" 'printf "%s" "$od" | grep -qF -- "$want"'
 done
 check "lead never dismisses a reviewer finding; skipped only when every finding was fixed" 'for t in "$od" "$os"; do printf "%s" "$t" | grep -qF "you never dismiss one" && printf "%s" "$t" | grep -qF "only when every finding was fixed" && printf "%s" "$t" | grep -qF -- "--extra <file>" || exit 1; done; ! printf "%s" "$od" | grep -qF "or \`-> dismissed: <reason>\` with evidence); \`rounds.sh fixed 21"'
+check "lead skips a delta-review only after rounds.sh fixed (rounds.sh refuses a skip on a started round)" 'printf "%s" "$od" | grep -qF "only after \`rounds.sh fixed\`"'
 check "lead stops its own dev server before the helper takes its port" 'printf "%s" "$od" | grep -qF "stop it first, by its port"'
 check "no lead hands the route back by default" '! printf "%s\n%s" "$od" "$os" | grep -qF "A separate reviewer takes over"'
 sl=$(bash "$DIR/spec.sh" lead 21 --runner subagent --branch fix/21-x --no-port --ledger "$T/ledger" 2>&1)
