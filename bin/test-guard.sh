@@ -518,6 +518,12 @@ expect 0 "pr create --help 2>&1 | head" "gh pr create --help 2>&1 | head -5"
 expect 2 "pr create --title <<<x --help: a here-string is no value" "gh pr create --title <<<x --help --fill"
 expect 0 "pr create -t x >/dev/null --help" "gh pr create -t x >/dev/null --help"
 
+expect 2 "pr create -t >| x --help: clobber redirect" "gh pr create -t >| $T/x --help --fill"
+expect 2 "pr merge --match-head-commit >| x --help && echo" "gh pr merge 5 --match-head-commit >| $T/x --help && echo x"
+expect 2 "pr create -t {fd}>x --help: named fd before a redirect" "gh pr create -t {fd}>$T/x --help --fill"
+expect 2 "pr create -t >! x --help: zsh clobber" "gh pr create -t >! $T/x --help --fill"
+expect 0 "pr create --help >| x" "gh pr create --help >| $T/x"
+
 # mentions only
 expect 0 "commit message mentions pr create" "git commit -m \"gh pr create later\""
 expect 0 "echo mentions ask &" "echo \"orca orchestration ask &\""
