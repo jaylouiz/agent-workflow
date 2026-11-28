@@ -142,10 +142,14 @@ regen_conflict() { # regen_conflict <wt> <base> <premerge> <tracked changes befo
   # project has wf_regen, take the base's version, commit the merge, run `wf_regen <files>` and commit what it changed
   # inside the globs (#15). 1 = not this case (the caller aborts the merge as before). A failure after the merge commit
   # resets to <premerge> and dies; a clean tree before the merge is required, so that reset never drops local work.
-  local wt=$1 base=$2 pre=$3 f out new
+  local wt=$1 base=$2 pre=$3 f out new merged
   local -a files=()
-  [ ${#WF_REGEN_GLOBS[@]} -gt 0 ] && wf_has wf_regen && [ -z "$4" ] || return 1
+  [ ${#WF_REGEN_GLOBS[@]} -gt 0 ] && wf_has wf_regen || return 1
   git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null || return 1
+  [ -z "$4" ] || { echo "regen skipped: tracked local changes in $wt"; return 1; }
+  # untracked files inside the globs from before prep (a local snapshot run) are no one's to delete or commit
+  out=$(git -C "$wt" ls-files --others --exclude-standard | while IFS= read -r f; do ! wf_match "$f" "${WF_REGEN_GLOBS[@]}" || echo "$f"; done | tr '\n' ' ')
+  [ -z "$out" ] || { echo "regen skipped: untracked files inside WF_REGEN_GLOBS: ${out% }"; return 1; }
   while IFS= read -r f; do [ -n "$f" ] && files+=("$f"); done < <(git -C "$wt" diff --name-only --diff-filter=U)
   [ ${#files[@]} -gt 0 ] || return 1
   for f in "${files[@]}"; do
@@ -159,8 +163,15 @@ regen_conflict() { # regen_conflict <wt> <base> <premerge> <tracked changes befo
       ! wf_match "$f" "${WF_REGEN_GLOBS[@]}" || rm -f "$wt/$f"; done
     git -C "$wt" reset -q --hard "$pre"; die "$1 in $wt: merge undone, nothing pushed; route to a fix worker (merge origin/$base, resolve, verify, push)"
   }
+  merged=$(git -C "$wt" rev-parse HEAD)
+  # the renderer must be the merged one: install first when the base brought a dependency change (prep's own install
+  # after the merge then skips: regen_installed)
+  if wf_has wf_install && git -C "$wt" diff --name-only "$pre" HEAD | grep -qxE 'package(-lock)?\.json'; then
+    (cd "$wt" && wf_run wf_install) || undo "dependency install before wf_regen failed"; regen_installed=1
+  fi
   echo "conflict limited to WF_REGEN_GLOBS (${files[*]}): base version taken, running wf_regen"
   (cd "$wt" && wf_regen "${files[@]}") || undo "wf_regen failed"
+  [ "$(git -C "$wt" rev-parse HEAD)" = "$merged" ] || undo "wf_regen moved HEAD (it must leave committing to prep)"
   out=$(git -C "$wt" diff --name-only HEAD | while IFS= read -r f; do wf_match "$f" "${WF_REGEN_GLOBS[@]}" || echo "$f"; done | tr '\n' ' ')
   [ -z "$out" ] || undo "wf_regen changed files outside WF_REGEN_GLOBS: ${out% }"
   git -C "$wt" add -u -- . || undo "git add failed"
@@ -265,7 +276,7 @@ case "$cmd" in
       fi
     fi
     # a worktree with its own node_modules misses dependencies the merge brought in (verify: command not found)
-    if [ $behind = 1 ] && wf_has wf_install && git -C "$wt" diff --name-only "$premerge" HEAD | grep -qxE 'package(-lock)?\.json'; then
+    if [ $behind = 1 ] && [ -z "${regen_installed:-}" ] && wf_has wf_install && git -C "$wt" diff --name-only "$premerge" HEAD | grep -qxE 'package(-lock)?\.json'; then
       (cd "$wt" && wf_run wf_install) || die "dependency install failed in $wt (nothing pushed)"
     fi
     # the head GitHub merges must be the verified one: a lead's or fixer's own run may have been partial, so every head

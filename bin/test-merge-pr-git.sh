@@ -250,7 +250,9 @@ regen_cfg() { cp "$T/cfg.orig" "$CFG"; cat >>"$CFG" <<'CFGEOF'
 WF_REGEN_GLOBS=('snap/**')
 wf_regen() { echo "$*" >>"$T/regen.log"; [ ! -f "$T/regenfail" ] || return 1; [ ! -f "$T/regenout" ] || echo x >>a
   [ ! -f "$T/regennew" ] || echo n >snap/new.png; [ ! -f "$T/regenstray" ] || echo s >stray.txt
-  [ -f "$T/regennoop" ] || for f; do echo "regen $(cat "$f")" >"$f"; done; }
+  [ -f "$T/regennoop" ] || for f; do echo "regen $(cat "$f")" >"$f"; done
+  [ ! -f "$T/regencommit" ] || { echo y >>a; git commit -qam self; }; }
+wf_install() { echo install >>"$T/regen.log"; }
 CFGEOF
 }
 k=0
@@ -316,10 +318,27 @@ git -C "$R/main" fetch -q origin; pushed_before=$(git -C "$R/main" rev-parse ori
 eq "regen: a delete on one side aborts as today" "$rc:$(clean_state):$([ -f "$T/regen.log" ] && echo ran || echo none):$(pushed)" "64:clean:none:no"
 unpushed_reset
 
-# tracked local changes in the worktree: no regen path (the reset must never drop them)
+# tracked local changes in the worktree: no regen path (the reset must never drop them), and prep says why
 conflict snap/a.png; echo local >>"$R/wt/b"; rp
 eq "regen: a dirty worktree aborts as today, local change kept" "$rc:$([ -f "$T/regen.log" ] && echo ran || echo none):$(git -C "$R/wt" diff --name-only)" "64:none:b"
+eq "regen: a dirty worktree is named as the reason" "$(printf '%s' "$out" | grep -c 'regen skipped: tracked local changes')" 1
 git -C "$R/wt" checkout -q -- b; unpushed_reset
+
+# an untracked file inside the globs from before prep (a local --update-snapshots run): never deleted, never committed
+conflict snap/a.png; echo mine >"$R/wt/snap/local.png"; rp
+eq "regen: an untracked glob file before prep aborts as today, file kept" "$rc:$([ -f "$T/regen.log" ] && echo ran || echo none):$(cat "$R/wt/snap/local.png"):$(printf '%s' "$out" | grep -c 'regen skipped: untracked files inside WF_REGEN_GLOBS: snap/local.png')" "64:none:mine:1"
+rm -f "$R/wt/snap/local.png"; unpushed_reset
+
+# wf_regen commits by itself: undone, nothing pushed
+conflict snap/a.png; touch "$T/regencommit"; rp; rm -f "$T/regencommit"
+eq "regen commits by itself: dies, head reset, nothing pushed" "$rc:$(printf '%s' "$out" | grep -c 'wf_regen moved HEAD'):$(git -C "$R/wt" rev-parse HEAD):$(pushed)" "64:1:$head_before:no"
+unpushed_reset
+
+# the base brings a package.json change: wf_install runs before wf_regen, once
+k=$((k + 1)); echo "main-$k" >"$R/main/snap/a.png"; echo "{\"v\":$k}" >"$R/main/package.json"
+q -C "$R/main" add -A; q -C "$R/main" commit -qm "main $k"; q -C "$R/main" push -q origin main 2>/dev/null
+echo "wt-$k" >"$R/wt/snap/a.png"; (cd "$R/wt" && q commit -qam "wt $k" && q push -q 2>/dev/null); rp
+eq "regen: wf_install before wf_regen, once" "$rc:$(tr '\n' ' ' <"$T/regen.log")" "0:install snap/a.png "
 cp "$T/cfg.orig" "$CFG"
 
 # I4: after, invoked from the PR worktree, acts on the main checkout.
