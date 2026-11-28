@@ -25,10 +25,15 @@
 # A gh call is matched by its command group and subcommand with flags skipped (gh -R x pr create, gh pr -R x create)
 # and the aliases pr new / issue new (#45).
 # A help call (`-h`, `--help`, `--help=true`) runs nothing and is never checked; a help word gh reads as a flag's value
-# (`--title --help`, `-dt --help`, after a flag not known as bool; a redirect where a value is due fails closed) or a positional
-# (after `--`) does not make one (#71).
-# A --body-file that does not exist yet (written in the same command) and a body the shell builds at run time
-# ("$(cat …)", "$VAR", an ANSI-C $'…' word, a heredoc) are allowed: they cannot be checked here. Exit 2 blocks.
+# (`--title --help`, `-dt --help`, after a flag not known as bool) or a positional (after `--`) does not make one (#71).
+# Fail closed (#90): the help word counts only after plain words; a redirect, variable, glob or other shell syntax before it
+# voids the exemption, so no redirect form (`>!`, `{fd}>`, `2>`) can reopen it. Redirect operators and their targets are
+# dropped before flags are read (a target is never a flag); zsh `>!` reads as `>|`.
+# A --body-file path is resolved as the shell would (#88): $NAME / ${NAME} from assignments earlier in the same command
+# (`S=x;`, `export S=x`; not a prefix of the gh call itself), else the hook environment; a leading ~; a relative path after a
+# literal cd. A path it cannot resolve ($(..), ${S:-x}, $1, an unset variable) blocks. A resolved file that does not exist yet
+# (written in the same command) is allowed, and so is an inline body the shell builds at run time ("$(cat …)", "$VAR", an
+# ANSI-C $'…' word, a heredoc): they cannot be checked here. Exit 2 blocks.
 set -uo pipefail
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
@@ -149,6 +154,8 @@ def prep(text):  # one quote-aware scan: comments, line continuations and heredo
                     pending.append((m.group(2) or m.group(3) or m.group(4), m.group(1) == "-")); out.append(m.group(0)); i = m.end()
                 else:
                     out.append("<<"); i += 2
+            elif text.startswith(">!", i):  # zsh clobber (also `>>!`, `&>!`): the same redirect as `>|`, its target is the next word (#90)
+                out.append(">|"); i += 2
             elif ch == NL:
                 out.append(NL); i = bodies(i + 1)
             else:
@@ -183,17 +190,21 @@ BOOL = {  # flags without a value per guarded command (gh <cmd> --help, gh 2.x);
 TRUE = ("1", "t", "T", "true", "TRUE", "True")  # pflag ParseBool
 def redirect(t):  # a redirect operator as shlex splits it (`>`, `2` `>&` `1`, `&>`, `>|`, `<<<`): it and its target are not arguments
     return bool(t) and set(t) <= set("<>&|") and ("<" in t or ">" in t)
+def argv(s):  # the words gh gets: redirect operators and their targets dropped, so a redirect target is never read as a flag (#90)
+    out, skip = [], False
+    for t in s:
+        if skip: skip = False
+        elif redirect(t): skip = True
+        else: out.append(t)
+    return out
+META = re.compile(r"[$`*?\[\]{}~<>|&;()!]")  # shell syntax in a word (tokens come unquoted, so a quoted one counts too: fail closed)
 def gh_help(s, g):  # gh prints help and runs nothing: a real -h/--help, not a flag value (--title --help, -dt --help) nor after `--`
-    bools, i, need = BOOL.get(g, set()), 1, False  # need: the flag before still takes the next argument as its value
-    while i < len(s):
-        t = s[i]
-        if redirect(t):
-            if need: return False  # a redirect where a flag waits for its value (`-t >| x`, zsh `-t >! x`): fail closed
-            i += 2; continue
+    bools, need = BOOL.get(g, set()), False  # need: the flag before still takes the next argument as its value
+    for t in s[1:]:
+        if META.search(t): return False  # fail closed (#90): the help word counts only after plain words; any redirect, variable, glob or fd before it voids the exemption
         if need:
             need = False
-            if re.fullmatch(r"\d+|\{\w+\}", t) and i + 1 < len(s) and redirect(s[i + 1]): return False  # `-t 2>x`, `-t {fd}>x` or `-t 2 >x`: the lexer cannot tell, fail closed
-            i += 1; continue
+            continue
         if t == "--": return False
         if t in ("-h", "--help") or t.startswith("--help=") and t[7:] in TRUE: return True
         if t.startswith("--"):
@@ -203,10 +214,9 @@ def gh_help(s, g):  # gh prints help and runs nothing: a real -h/--help, not a f
                 if "-" + t[k] not in bools:
                     need = k == len(t) - 1
                     break
-        i += 1
     return False
 def pr_merge(s):  # gh [-R repo] pr [-R repo] merge …, not a help call
-    return gh_cmd(s) == ("pr", "merge") and not gh_help(s, ("pr", "merge"))
+    return gh_cmd(argv(s)) == ("pr", "merge") and not gh_help(s, ("pr", "merge"))
 END = ("fi", "done", "esac", "}", "end")
 def merge_scan(text, depth=0):  # (has a real `gh pr merge`, another command follows one in the same call)
     try:
@@ -253,25 +263,67 @@ def target(s, env):  # the repo a gh call names: -R / --repo, else a GH_REPO= pr
     for t in env:
         if t.startswith("GH_REPO="): return t.split("=", 1)[1] or "-"
     return "-"
+VAR = re.compile(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
+ASSIGN = re.compile(r"([A-Za-z_]\w*)=(.*)", re.S)
+def expand(w, env):  # a word as the shell expands it, for $NAME, ${NAME} and a leading ~ only; None: built at run time (#88)
+    if w == "~" or w.startswith("~/"):
+        home = env["HOME"] if "HOME" in env else os.environ.get("HOME")
+        if home is None: return None
+        w = home + w[1:]
+    out, i = [], 0
+    for m in VAR.finditer(w):
+        name = m.group(1) or m.group(2)
+        v = env[name] if name in env else os.environ.get(name)  # assigned in this command (None: at run time), else the hook environment
+        if v is None: return None
+        out += [w[i:m.start()], v]; i = m.end()
+    out.append(w[i:])
+    lits = [p for k, p in enumerate(out) if k % 2 == 0]  # the parts no variable filled in
+    return None if any("$" in p or "`" in p for p in lits) else "".join(out)
+def track(s, env, cwd):  # apply what a segment sets for later ones: NAME=value alone or after export & co, a cd. Returns cwd (None: unknown)
+    if not strip_env(s) or s[0] in ("export", "declare", "typeset", "local", "readonly"):
+        for t in s:
+            m = ASSIGN.fullmatch(t)
+            if m: env[m.group(1)] = expand(m.group(2), env)
+    elif s[0] == "cd":
+        a = [t for t in argv(s)[1:] if t not in ("-L", "-P", "-e", "-@")]
+        d = expand(a[0], env) if a and a[0] != "-" else (None if a else expand("~", env))
+        if d is None: return None
+        cwd = d if os.path.isabs(d) else (os.path.join(cwd, d) if cwd is not None else None)
+        return os.path.normpath(cwd) if cwd is not None else None
+    return cwd
+def resolve(kv, env, cwd):  # a body file path the shell would open, or ("unresolved", path) when the guard cannot know it (#88)
+    k, v = kv
+    if k != "file" or v == "-": return kv
+    p = expand(v, env)
+    if p is not None and not os.path.isabs(p): p = os.path.join(cwd, p) if cwd is not None else None
+    return ("file", p) if p is not None else ("unresolved", v)
 def findings(segs, seps):
+    env = {}
+    try: cwd = os.getcwd()
+    except OSError: cwd = None  # the session cwd is gone: a relative body-file path is unresolvable
+
     for raw, sep in zip(segs, seps):
         s = strip_env(raw)
-        if not s: continue
+        if not s:
+            track(raw, env, cwd); continue
+        a = argv(s)
         exe = os.path.basename(s[0])
-        g = gh_cmd(s) if exe == "gh" else ()
+        g = gh_cmd(a) if exe == "gh" else ()
         if g and gh_help(s, g): continue  # a help call runs nothing (#71)
+        bd = lambda: resolve(body(a), env, cwd)
         if g == ("pr", "create"):
-            k, v = body(s); yield "pr-create\t%s\t%s\t%s" % (k, target(s, raw[:len(raw) - len(s)]), v)
+            k, v = bd(); yield "pr-create\t%s\t%s\t%s" % (k, target(a, raw[:len(raw) - len(s)]), v)
         elif g == ("issue", "comment"):
-            yield "issue-comment\t%s\t-\t%s" % body(s)
+            yield "issue-comment\t%s\t-\t%s" % bd()
         elif g == ("pr", "edit"):
-            k, v = body(s); yield "pr-edit\t%s\t%s\t%s" % (k, target(s, raw[:len(raw) - len(s)]), v)
+            k, v = bd(); yield "pr-edit\t%s\t%s\t%s" % (k, target(a, raw[:len(raw) - len(s)]), v)
         elif g in (("issue", "edit"), ("issue", "create")):
-            yield "body-write\t%s\t-\t%s" % body(s)
+            yield "body-write\t%s\t-\t%s" % bd()
         elif exe == "orca" and s[1:2] == ["orchestration"] and s[2:3] == ["check"] and "--wait" in s:
             yield "check-wait\tnone\t-\t"
         elif exe == "orca" and s[1:2] == ["orchestration"] and sep == "&" and s[2:3] == ["ask"]:
             yield "trailing-amp\tnone\t-\t"
+        cwd = track(s, env, cwd)
 # One view: prep() (comments, heredoc bodies and line continuations gone, quotes normalised) lexed by shlex. A command it
 # still cannot lex is reported as `unparsable` (the shell part warns; D2 on #36), never dropped silently.
 try:
@@ -342,6 +394,8 @@ project_check() { # project_check <body file> <target repo>: the session repo's 
 }
 
 while IFS=$'\t' read -r kind bkind repo value; do
+  # A body file the guard cannot locate would skip every check below (an empty $S/body.md once wiped a spec, #88): fail closed.
+  [ "$bkind" = unresolved ] && block "cannot tell which file '--body-file $value' names (a variable or substitution built at run time, or a relative path after a cd it cannot follow), so the body checks would be skipped. Use a literal path, or set the variable in the same command (S=/dir; gh … --body-file \$S/body.md)."
   case "$kind" in
     unparsable)
       # Valid bash this lexer cannot read, or a command the shell rejects too: fail open, but say so (D2 on #36).

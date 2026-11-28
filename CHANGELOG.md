@@ -52,7 +52,11 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 - The guard hook lets a help call through (`gh pr create --help`, `gh issue comment 5 -h`, `gh pr merge 5 --help && …`)
   instead of blocking it as the real command; a help word gh reads as a flag value (`--title --help`) or after `--`
-  is still checked.
+  is still checked. A help word counts only after plain words: a redirect, variable or glob before it (zsh
+  `--title x >! --help`, `-t x >/dev/null --help`) makes the call checked as the real command.
+- The guard hook resolves a `--body-file` path built from a variable (`S=/dir; gh issue edit 5 --body-file $S/b.md`,
+  `~/b.md`, a relative path after `cd`) and runs its checks on that file, so an empty one no longer wipes the body;
+  a path it cannot resolve (`$(mktemp)`, an unset variable) is refused with a hint to use a literal path.
 - The guard hook checks `gh pr create|edit` and `gh issue comment|edit|create` also when a flag sits before or
   between the command group and the subcommand (`gh pr -R owner/repo create`, `gh -R owner/repo issue comment`), and
   for the aliases `gh pr new` and `gh issue new`; before, those spellings skipped every check.
