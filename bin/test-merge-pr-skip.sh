@@ -4,13 +4,10 @@
 # Run: bash bin/test-merge-pr-skip.sh
 set -u
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-T=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "$T"' EXIT
-export WF_GLOBAL_SETTINGS="$T/no-global-settings.sh" WF_PROTO_DIR="$T/proto-serve" WF_ISSUE_LOG_DIR="$T/issue-logs"
-unset GH_REPO WF_REPO WF_PREP_SKIP_DISJOINT
-fail=0; n=0
-eq() { n=$((n + 1)); [ "$2" = "$3" ] || { fail=$((fail + 1)); echo "FAIL [$1] want '$3' got '$2'"; }; }
+# shellcheck source=testkit.sh
+. "$DIR/testkit.sh" # $T, isolation, pinned git (main, no background gc), gh/ssh stubs, eq
+unset WF_PREP_SKIP_DISJOINT
 q() { git -c user.email=t@t -c user.name=t "$@"; }
-export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 
 # Repo: bare origin, main checkout $R/main, PR worktree $R/wt on feat/7-x (PR 7 closes #70); CHANGELOG.md is union-merged.
 R="$T/r"; mkdir -p "$R"; git init -q --bare "$R/origin.git"; git clone -q "$R/origin.git" "$R/main" 2>/dev/null
@@ -28,13 +25,9 @@ pr_commit() { (cd "$R/wt" && "$@" && q add -A && q commit -qm pr && q push -q -u
 pr_commit eval 'echo b >b; printf "# Changelog\n\n## [Unreleased]\n\n- pr line\n- old line\n" >CHANGELOG.md'
 main_commit() { (cd "$R/main" && "$@" && q add -A && q commit -qm base && q push -q origin main 2>/dev/null); }
 
-mkdir -p "$T/bin"
-cat >"$T/bin/gh" <<'EOF'
-#!/usr/bin/env bash
-case "$*" in
+fx_gh_stub <<'EOF' # PR-specific arms; repo view, actions/runs and the unhandled-call failure are testkit's
   "pr view 7 --json state,headRefName,baseRefName,labels,body")
     jq -nc '{state: "OPEN", headRefName: "feat/7-x", baseRefName: "main", labels: [], body: "Closes #70\n## Review\nroute: lead · by: opus\nlows: 0\n"}' ;;
-  "api repos/{owner}/{repo}/actions/runs?head_sha="*) echo '{"workflow_runs":[]}' ;;
   "pr checks 7 --json name,workflow") [ -f "$T/checks" ] || { echo "no checks reported on the 'x' branch" >&2; exit 1; }
     jq -c '[.[] | {name, workflow: ""}]' "$T/checks" ;;
   "pr checks 7 --json name,bucket") [ -f "$T/checks" ] || { echo "no checks reported on the 'x' branch" >&2; exit 1; }; cat "$T/checks" ;;
@@ -42,12 +35,8 @@ case "$*" in
   "pr diff 7 --name-only") git -C "$R/origin.git" diff --name-only main...feat/7-x ;;
   "pr view 7 --json headRefOid"*) git -C "$R/origin.git" rev-parse refs/heads/feat/7-x ;;
   "issue view 70 --json labels"*) : ;;
-  "repo view --json nameWithOwner"*) echo acme/widgets ;;
-  *) echo "gh stub: $*" >&2; exit 1 ;;
-esac
 EOF
-chmod +x "$T/bin/gh"
-export T R PATH="$T/bin:$PATH" MERGE_PR_HEAD_POLLS=2 MERGE_PR_POLL_SECS=0
+export R MERGE_PR_HEAD_POLLS=2 MERGE_PR_POLL_SECS=0
 gd=$(git -C "$R/wt" rev-parse --absolute-git-dir)
 prep() { out=$(cd "$R/main" && bash "$DIR/merge-pr.sh" prep 7 2>&1); rc=$?; [ -z "${DBG:-}" ] || printf "%s\n--\n" "$out" >&2; }
 remote() { git -C "$R/origin.git" rev-parse refs/heads/feat/7-x; }
@@ -142,5 +131,4 @@ prep
 eq "reset fails: falls back to the push" "$(has '^no CI skip: reset to .* failed'):$(git -C "$R/origin.git" merge-base --is-ancestor main feat/7-x && echo pushed)" "1:pushed"
 sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; rm -f "$R/main/.claude/issue-workflow.sh.bak"
 
-echo "merge-pr-skip: $((n - fail))/$n passed"
-[ $fail = 0 ]
+fx_done merge-pr-skip

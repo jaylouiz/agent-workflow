@@ -5,13 +5,9 @@
 # Run: bash bin/test-merge-pr-cross.sh
 set -u
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-T=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "$T"' EXIT
-export WF_GLOBAL_SETTINGS="$T/no-global-settings.sh" WF_PROTO_DIR="$T/proto-serve" WF_ISSUE_LOG_DIR="$T/issue-logs"
-unset GH_REPO WF_REPO
-fail=0; n=0
-eq() { n=$((n + 1)); [ "$2" = "$3" ] || { fail=$((fail + 1)); echo "FAIL [$1] want '$3' got '$2'"; }; }
+# shellcheck source=testkit.sh
+. "$DIR/testkit.sh" # $T, isolation, pinned git (main, no background gc), gh/ssh stubs, eq
 q() { git -c user.email=t@t -c user.name=t "$@"; }
-export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 
 # Repo A (acme/widgets): the coordinator's checkout, whose own config must not run for B's PR.
 mkdir -p "$T/github.com/acme"
@@ -35,15 +31,12 @@ q worktree add -q -b feat/5-x "$T/Bwt" 2>/dev/null
 (cd "$T/Bwt" && echo b >b && printf '# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- old line\n- pr line\n' >CHANGELOG.md &&
   q add -A && q commit -qm b && q push -q -u origin feat/5-x 2>/dev/null)
 
-mkdir -p "$T/bin"
-cat >"$T/bin/gh" <<'EOF'
-#!/usr/bin/env bash
-echo "GH_REPO=${GH_REPO:-} $*" >>"$T/gh.log"
-case "$*" in
+fx_gh_stub <<'EOF' # PR-specific arms; repo view, actions/runs and the unhandled-call failure are testkit's
   "pr view 5 --json state,headRefName,baseRefName,labels,body")
-    jq -nc '{state: "OPEN", headRefName: "feat/5-x", baseRefName: "main", labels: [], body: "Closes #50\n## Review\nroute: reviewer · by: opus\nlows: 0\n"}' ;;
+    # $T/prbody: the whole PR body instead of the default
+    jq -nc --arg b "$(cat "$T/prbody" 2>/dev/null || printf 'Closes #50\n## Review\nroute: reviewer · by: opus\nlows: 0\n')" \
+      '{state: "OPEN", headRefName: "feat/5-x", baseRefName: "main", labels: [], body: $b}' ;;
   "pr checks 5 --json name"* ) echo "no checks reported on the 'feat/5-x' branch" >&2; exit 1 ;;
-  "api repos/{owner}/{repo}/actions/runs?head_sha="*) echo '{"workflow_runs":[]}' ;;
   "pr view 5 --json files"*) printf 'b\t1\t0\n' ;;
   "pr view 5 --json headRefOid"*) git -C "$T/github.com/acme/tools.git" rev-parse refs/heads/feat/5-x ;;
   "pr diff 5 --name-only") : ;;
@@ -52,11 +45,8 @@ case "$*" in
   "pr view 5 --json body"*) printf 'Closes #50\n' ;;
   "issue comment 50"*) : ;;
   "issue view 50 --json state"*) echo CLOSED ;;
-  *) echo "gh stub: $*" >&2; exit 1 ;;
-esac
 EOF
-chmod +x "$T/bin/gh"
-export T PATH="$T/bin:$PATH" MERGE_PR_HEAD_POLLS=2 MERGE_PR_POLL_SECS=0
+export MERGE_PR_HEAD_POLLS=2 MERGE_PR_POLL_SECS=0
 mp() { out=$(cd "$T/A" && bash "$DIR/merge-pr.sh" "$@" 2>&1); rc=$?; }
 mb() { out=$(cd "$T/B" && bash "$DIR/merge-pr.sh" "$@" 2>&1); rc=$?; } # from inside B: no option (#93, #92)
 c() { printf '%s' "$out" | grep -c -- "$1"; }
@@ -134,6 +124,63 @@ eq "#92 no [Unreleased] heading: not checked" "$rc:$(c 'NOT READY')" "0:0"
 mb prep 5
 eq "#92 a PR that adds a ## heading: not checked" "$rc:$(c 'NOT READY')" "0:0"
 
+# #100: corrections of a released entry and the preamble pass; a pure addition under a released version needs the body line
+printf '# Changelog\n\nPreamble.\n\n## [Unreleased]\n\n## [2.0.0] - 2026-02-01\n\n### Fixed\n\n- old line\n- typo lne\n' >CHANGELOG.md
+q commit -qam base-100; q push -q origin main 2>/dev/null
+base100=$(cat CHANGELOG.md)
+cl() { (cd "$T/Bwt" && q fetch -q origin && q merge -q --no-edit -X ours origin/main >/dev/null 2>&1; printf '%s\n' "$1" >CHANGELOG.md && q commit -qam "cl $n" && q push -q 2>/dev/null); mb prep 5; }
+fix=${base100/typo lne/typo line}
+cl "$fix"; eq "#100 a replaced line in a released version passes" "$rc:$(c 'NOT READY'):$(c '^ready:')" "0:0:1"
+cl "${fix/Preamble./Preamble, corrected.}"; eq "#100 a changed preamble line passes" "$rc:$(c 'NOT READY'):$(c '^ready:')" "0:0:1"
+cl "${fix/Preamble./Preamble.
+A new preamble line.}"; eq "#100 a line added to the preamble passes" "$rc:$(c 'NOT READY'):$(c '^ready:')" "0:0:1"
+cl "$base100
+- forgotten line" # an addition alone (next to a corrected line it would share that hunk and pass)
+eq "#100 a pure addition under a released version: NOT READY, names the override" \
+  "$rc:$(c '^## \[2.0.0\] - 2026-02-01 | - forgotten line$'):$(c 'Changelog: released-edit')" "1:1:1"
+printf 'Closes #50\nChangelog: released-edit\n## Review\nroute: reviewer · by: opus\nlows: 0\n' >"$T/prbody"; mb prep 5
+eq "#100 the same with a line-leading Changelog: released-edit: ready, the line noted" \
+  "$rc:$(c '^note: CHANGELOG.md'):$(c '^## \[2.0.0\] - 2026-02-01 | - forgotten line$'):$(c '^ready:')" "0:1:1:1"
+{ printf 'Closes #50\nChangelog: released-edit\n'; awk 'BEGIN { for (i = 0; i < 1500; i++) print "filler line of a long PR body, about forty bytes" }'
+  printf '## Review\nroute: reviewer · by: opus\nlows: 0\n'; } >"$T/prbody"; mb prep 5
+eq "#100 the body line in a PR body over 64 KB still counts (no SIGPIPE under pipefail)" "$rc:$(c '^note: CHANGELOG.md'):$(c '^ready:')" "0:1:1"
+printf 'Closes #50\n## Review\nroute: reviewer · by: opus\nlows: 0\nChangelog: released-edit\n' >"$T/prbody"; mb prep 5
+eq "#100 the body line inside ## Review does not count" "$rc:$(c 'NOT READY')" "1:1"
+printf 'Closes #50\nsee Changelog: released-edit\n## Review\nroute: reviewer · by: opus\nlows: 0\n' >"$T/prbody"; mb prep 5
+eq "#100 the body line not line-leading does not count" "$rc:$(c 'NOT READY')" "1:1"
+rm -f "$T/prbody"; cl "$fix"; eq "#100 back to a correction only: ready" "$rc:$(c '^ready:')" "0:1"
+
+# #100: the repo of a checkout (-C): probed with -R of another repo, whose refusal names what -C resolved to
+probe() { mp prep 5 -R zz/zz -C "$1"; printf '%s' "$out" | sed -n 's/.* is a checkout of \(.*\), not zz\/zz$/\1/p'; }
+mkrepo() { rm -rf "$T/P"; git init -q "$T/P"; }
+mkrepo; git -C "$T/P" remote add origin git@gh-work:acme/Alias.git; echo 'gh-work github.com' >"$T/ssh-hosts"
+eq "#100 scp-style origin on an SSH host alias of github.com" "$(probe "$T/P")" acme/Alias
+mkrepo; git -C "$T/P" remote add origin git@gitlab-work:acme/other.git; echo 'gitlab-work gitlab.com' >>"$T/ssh-hosts"
+: >"$T/gh.log"; FX_GH_REPO=gh/fallback
+export FX_GH_REPO GH_REPO=caller/repo
+eq "#100 an alias of another host is not GitHub: gh repo view in that checkout" "$(probe "$T/P")" gh/fallback
+unset GH_REPO
+eq "#100 the gh fallback ran in the checkout, a caller's GH_REPO not passed on" "$(grep -c '^GH_REPO= repo view --json nameWithOwner' "$T/gh.log")" 1
+unset FX_GH_REPO
+mkrepo; git -C "$T/P" remote add origin ssh://git@github.com/acme/viassh.git
+eq "#100 ssh:// URL" "$(probe "$T/P")" acme/viassh
+mkrepo; git -C "$T/P" remote add origin ssh://git@ssh.github.com:443/acme/viaport.git
+eq "#100 ssh:// URL with a port, GitHub's ssh.github.com host" "$(probe "$T/P")" acme/viaport
+mkrepo; git -C "$T/P" remote add origin ssh://git@github.com:22/acme/port22.git
+eq "#100 ssh:// URL with a port on github.com" "$(probe "$T/P")" acme/port22
+mkrepo; git -C "$T/P" remote add origin https://github.com/acme/viahttps
+eq "#100 https URL without .git" "$(probe "$T/P")" acme/viahttps
+mkrepo; git -C "$T/P" remote add origin git@github.com:me/fork.git; git -C "$T/P" remote add upstream https://github.com/acme/up.git
+eq "#100 fork checkout: upstream, not the fork origin" "$(probe "$T/P")" acme/up
+git -C "$T/P" remote add other git@gh-work:acme/chosen.git; git -C "$T/P" config remote.other.gh-resolved base
+eq "#100 gh repo set-default's remote wins over upstream and origin" "$(probe "$T/P")" acme/chosen
+# end to end: a fork clone of B (origin the fork, upstream B): -C pins every gh call to B, -R acme/tools accepts it
+git clone -q "$T/github.com/acme/tools.git" "$T/F" 2>/dev/null; git -C "$T/F" remote rename origin upstream
+git init -q --bare "$T/github.com/me/tools.git"; git -C "$T/F" remote add origin "$T/github.com/me/tools.git"
+: >"$T/gh.log"; mp prep 5 -C "$T/F"
+eq "#100 -C on a fork checkout: gh reached, every call on the PR's repo, not the fork" "$([ -s "$T/gh.log" ] && echo yes):$(grep -vc '^GH_REPO=acme/tools ' "$T/gh.log")" "yes:0"
+mp prep 5 -R acme/tools -C "$T/F"; eq "#100 -R with -C on a fork checkout of that repo is accepted" "$(c 'is a checkout of')" 0
+
 # cross-repo: after: B's main checkout and config, the coordinator's directory kept, B's issue log removed, A's kept
 mkdir -p "$WF_ISSUE_LOG_DIR/acme/tools" "$WF_ISSUE_LOG_DIR/acme/widgets"
 echo x >"$WF_ISSUE_LOG_DIR/acme/tools/50.md"; echo x >"$WF_ISSUE_LOG_DIR/acme/widgets/50.md"
@@ -144,4 +191,4 @@ eq "cross-repo after: summary posted to B's issue" "$(grep -c '^GH_REPO=acme/too
 eq "cross-repo after: B's coordination log removed, A's kept" "$([ -f "$WF_ISSUE_LOG_DIR/acme/tools/50.md" ] && echo kept || echo gone):$([ -f "$WF_ISSUE_LOG_DIR/acme/widgets/50.md" ] && echo kept || echo gone)" "gone:kept"
 eq "cross-repo after: the sweep ran over B's worktrees" "$(c "kept $T/Bwt (feat/5-x)")" 1
 
-[ $fail = 0 ] && echo "ok: $n checks" || { echo "$fail of $n failed"; exit 1; }
+fx_done merge-pr-cross

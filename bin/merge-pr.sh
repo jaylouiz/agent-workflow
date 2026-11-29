@@ -15,7 +15,8 @@
 #        no refusal; an unreadable round state refuses), or a PR worktree with uncommitted changes or untracked, not-ignored
 #        files (WF_DIRTY_OK_GLOBS and unchanged output of an earlier prep verify allowed; not checked on a rerun for the head it
 #        verified) or a wf_install that changed a tracked file, or (after the base merge) a CHANGELOG.md line the PR adds
-#        outside `## [Unreleased]`; then, in the PR's worktree (wf_install first when the base brought a package.json change),
+#        under a released `## ` heading (only an addition alone: a replaced line or the preamble passes; a deliberate one
+#        passes with the line-leading PR-body line `Changelog: released-edit`); then, in the PR's worktree (wf_install first when the base brought a package.json change),
 #        fast-forward to a remote head that moved ahead (gh pr update-branch; diverged = exit 64, nothing pushed),
 #        merge the base branch in when behind (no rebase, no force-push; a conflict only in WF_REGEN_GLOBS: regen_conflict), wf_verify (+ wf_build when
 #        wf_build_needed) on every head prep has not verified itself (also an up-to-date pushed one; a rerun on the same
@@ -47,9 +48,11 @@
 #   -R <owner/repo> | --repo <owner/repo>, -C <dir> (anywhere on the line, as with gh)
 #        run as if started in a checkout of another repo (a cross-repo PR): its config, worktrees, main
 #        checkout, coordination logs and GitHub repo. -C names any checkout or worktree of it; -R alone finds one
-#        itself (the current checkout when its origin is that repo, else the checkout merge-pr.sh lives in). Every gh
-#        call is pinned to that checkout's origin (GH_REPO, WF_REPO; one the caller exported is replaced); -R and -C
-#        together must name the same repo. File arguments stay relative to the caller's directory.
+#        itself (the current checkout when it is one of that repo, else the checkout merge-pr.sh lives in). Every gh
+#        call is pinned to that checkout's repo (GH_REPO, WF_REPO; one the caller exported is replaced): the remote
+#        `gh repo set-default` chose, else `upstream` (a fork checkout reads the PR's repo, not the fork), else origin;
+#        https, ssh:// or scp URLs, an SSH host alias counts when `ssh -G` resolves it to github.com; no GitHub remote:
+#        `gh repo view` there. -R and -C together must name the same repo. File arguments stay relative to the caller's directory.
 # Project facts: <repo>/.claude/issue-workflow.sh (template: agent-workflow reference/project-config.sh).
 set -uo pipefail
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -293,21 +296,23 @@ skip_ci_check() { # skip_ci_check <wt> <pre-merge head> <base ref>: whether the 
 
 changelog_misplaced() { # changelog_misplaced <wt> <base ref>: "<heading> | <line>" per non-blank line the PR adds to
   # CHANGELOG.md (its net diff against the base it contains) that sits under another `## ` heading than `## [Unreleased]`
-  # in HEAD's file (#92). Nothing when HEAD has no CHANGELOG.md or no `## [Unreleased]`, or when the PR adds or removes a
-  # `## ` heading itself (a release edit, which moves lines on purpose).
+  # in HEAD's file (#92). Only pure additions count (#100): a hunk that also removes lines is a correction of an entry
+  # (a moved [Unreleased] line arrives as an addition alone), and the preamble above the first `## ` heading is never a
+  # release. Nothing when HEAD has no CHANGELOG.md or no `## [Unreleased]`, or when the PR adds or removes a `## `
+  # heading itself (a release edit, which moves lines on purpose).
   local wt=$1 ref=$2 cl d nums
   cl=$(git -C "$wt" show HEAD:CHANGELOG.md 2>/dev/null) || return 0
   grep -q '^## \[Unreleased\]' <<<"$cl" || return 0
   d=$(git -C "$wt" diff -U0 --no-color --no-ext-diff "$ref" HEAD -- CHANGELOG.md 2>/dev/null) || return 0
   [ -n "$d" ] || return 0
   ! grep -Eq '^[-+]## ' <<<"$d" || return 0
-  # new-side numbers of the added lines (-U0: no context lines; `-` lines do not advance the new side)
-  nums=$(awk '/^@@ /{ h = 1; split($3, a, ","); n = substr(a[1], 2) + 0; next } !h { next }
-    /^\+/ { if ($0 !~ /^\+[[:space:]]*$/) print n; n++ }' <<<"$d")
+  # new-side numbers of the added lines of hunks that remove nothing (-U0: no context lines; the old side's count is 0)
+  nums=$(awk '/^@@ /{ h = 1; split($2, o, ","); pure = (o[2] != "" && o[2] + 0 == 0); split($3, a, ","); n = substr(a[1], 2) + 0; next }
+    !h { next } /^\+/ { if (pure && $0 !~ /^\+[[:space:]]*$/) print n; n++ }' <<<"$d")
   [ -n "$nums" ] || return 0
   NUMS=$nums awk 'BEGIN { k = split(ENVIRON["NUMS"], a, "\n"); for (i = 1; i <= k; i++) want[a[i]] = 1 }
     /^## / { head = $0 }
-    (NR in want) && head !~ /^## \[Unreleased\]/ { print (head == "" ? "(no heading)" : head) " | " $0 }' <<<"$cl"
+    (NR in want) && head != "" && head !~ /^## \[Unreleased\]/ { print head " | " $0 }' <<<"$cl"
 }
 
 dirty_paths() { # dirty_paths <dir> [--tracked]: tracked files changed against HEAD (staged or not, deleted included) and,
@@ -361,10 +366,36 @@ worktree_of() { # worktree path that has <branch> checked out
   git worktree list --porcelain | awk -v b="refs/heads/$1" '/^worktree /{p=substr($0,10)} $0=="branch " b {print p; exit}'
 }
 
-origin_slug() { # origin_slug <dir>: owner/repo of the dir's GitHub origin, as the URL spells it; fails when it has none
-  local u
-  u=$(git -C "$1" remote get-url origin 2>/dev/null) || return 1
-  case "$u" in *github.com[:/]*/*) u=${u%/}; u=${u%.git}; printf '%s\n' "${u#*github.com[:/]}" ;; *) return 1 ;; esac
+url_slug() { # url_slug <url>: owner/repo of a GitHub remote URL, as it spells it: https, ssh:// or scp-style
+  # (`git@host:owner/repo`), where an SSH host alias counts when `ssh -G <alias>` (no connection) resolves it to github.com
+  # or ssh.github.com (an ssh:// port is dropped);
+  # fails for any other URL
+  local u=${1%/} rest host path
+  u=${u%.git}
+  case "$u" in ssh://*) ;; *github.com[:/]*/*) printf '%s\n' "${u#*github.com[:/]}"; return 0 ;; esac
+  case "$u" in
+    ssh://*) rest=${u#ssh://}; rest=${rest#*@}; host=${rest%%/*}; host=${host%%:*}; path=${rest#*/} ;;
+    *://* | /* | ./* | ../*) return 1 ;;
+    *:*) rest=${u#*@}; host=${rest%%:*}; path=${rest#*:} ;;
+    *) return 1 ;;
+  esac
+  case "$path" in */*/* | /* | */ | *[!A-Za-z0-9_./-]*) return 1 ;; ?*/?*) ;; *) return 1 ;; esac
+  [ -n "$host" ] || return 1
+  case "$(ssh -G "$host" 2>/dev/null | awk '$1 == "hostname" { print tolower($2); exit }')" in github.com | ssh.github.com) ;; *) return 1 ;; esac
+  printf '%s\n' "$path"
+}
+repo_slug() { # repo_slug <dir>: owner/repo a checkout's PRs live on (#100), the way gh picks its base repo: the remote
+  # `gh repo set-default` marked (remote.<r>.gh-resolved=base), else an `upstream` remote (a fork's origin is the fork),
+  # else origin, each read by url_slug; none on GitHub: `gh repo view` in that checkout (a caller's GH_REPO ignored);
+  # fails when that finds none either
+  local r u
+  for r in $(git -C "$1" config --get-regexp '^remote\..*\.gh-resolved$' 2>/dev/null |
+    awk '$2 == "base" { sub(/^remote\./, "", $1); sub(/\.gh-resolved$/, "", $1); print $1 }') upstream origin; do
+    u=$(git -C "$1" remote get-url "$r" 2>/dev/null) || continue
+    url_slug "$u" && return 0
+  done
+  u=$(cd "$1" && env -u GH_REPO gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null) && [ -n "$u" ] || return 1
+  printf '%s\n' "$u"
 }
 lc() { printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]'; }
 
@@ -388,22 +419,23 @@ if [ -n "$repo_opt" ] || [ -n "$dir_opt" ]; then
   fi
   if [ -n "$dir_opt" ]; then
     target=$(git -C "$dir_opt" rev-parse --show-toplevel 2>/dev/null) || die "-C $dir_opt: not a git checkout"
-    if [ -n "$want" ] && [ "$(lc "$(origin_slug "$target" || :)")" != "$want" ]; then
-      die "-C $dir_opt is a checkout of $(origin_slug "$target" || echo 'no GitHub repo'), not $repo_opt"
+    if [ -n "$want" ]; then
+      got=$(repo_slug "$target") || got=""
+      [ "$(lc "$got")" = "$want" ] || die "-C $dir_opt is a checkout of ${got:-no GitHub repo}, not $repo_opt"
     fi
   else
     target=""
     for c in "$PWD" "$DIR/.."; do
       t=$(git -C "$c" rev-parse --show-toplevel 2>/dev/null) || continue
-      [ "$(lc "$(origin_slug "$t" || :)")" = "$want" ] && { target=$t; break; }
+      [ "$(lc "$(repo_slug "$t" || :)")" = "$want" ] && { target=$t; break; }
     done
     [ -n "$target" ] || die "no local checkout of $repo_opt found (neither the current one nor merge-pr.sh's own): pass -C <checkout of $repo_opt>"
   fi
   cd "$target" || die "cd $target failed"
-  # gh, rounds.sh, decide.sh and sweep.sh read the target's repo, spelled as its origin spells it (the coordination-log
-  # dir is case-sensitive), never a GH_REPO/WF_REPO the caller exported for its own repo; -C on a checkout without a
-  # GitHub origin: gh resolves it there
-  if slug=$(origin_slug "$target"); then export GH_REPO=$slug WF_REPO=$slug; else unset GH_REPO WF_REPO; fi
+  # gh, rounds.sh, decide.sh and sweep.sh read the target's repo, spelled as its remote spells it (the coordination-log
+  # dir is case-sensitive), never a GH_REPO/WF_REPO the caller exported for its own repo; -C on a checkout gh cannot
+  # name a repo for either: unset, gh resolves it there
+  if slug=$(repo_slug "$target"); then export GH_REPO=$slug WF_REPO=$slug; else unset GH_REPO WF_REPO; fi
 fi
 inarg() { case "$1" in /*) printf '%s\n' "$1" ;; *) printf '%s\n' "$CALLER_PWD/$1" ;; esac; } # a file argument: the caller's
 
@@ -437,6 +469,10 @@ case "$cmd" in
     done
     bodyf=$(mktemp); jq -r .body <<<"$info" >"$bodyf"
     issues=$(issues_of "$bodyf" || true)
+    # a deliberate addition to a released CHANGELOG version (#100): a line-leading `Changelog: released-edit` above `## Review`
+    cl_released_ok=0
+    # (one awk reads the whole body: a grep -q after a pipe would SIGPIPE the writer, and pipefail fails the test)
+    awk '/^## Review[[:space:]]*$/ { exit } /^Changelog: released-edit[[:space:]]*$/ { f = 1 } END { exit !f }' "$bodyf" && cl_released_ok=1
     # A PR without an issue (e.g. the user's own PR added to a run) opts out with a line-leading `No-issue: <reason>`
     [ -n "$issues" ] || grep -Eq '^(No-issue: [^[:space:]]|Part of +([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+)' "$bodyf" ||
       stop="$stop\nPR body has no line-leading 'Closes #<n>' (or 'No-issue: <reason>' or 'Part of #<n>')"
@@ -559,8 +595,10 @@ case "$cmd" in
     fi
     # a CHANGELOG line the PR added under [Unreleased] that a base merge moved under a released version (#92)
     misplaced=$(changelog_misplaced "$wt" "origin/$base")
-    if [ -n "$misplaced" ]; then
-      printf 'NOT READY #%s:\nCHANGELOG.md: line(s) this PR adds sit under a released version, not under ## [Unreleased]:\n%s\nmove them under ## [Unreleased] in %s, commit, then rerun prep (nothing pushed)\n' "$pr" "$misplaced" "$wt"
+    if [ -n "$misplaced" ] && [ "$cl_released_ok" = 1 ]; then
+      printf 'note: CHANGELOG.md: line(s) this PR adds to a released version (PR body: Changelog: released-edit):\n%s\n' "$misplaced"
+    elif [ -n "$misplaced" ]; then
+      printf 'NOT READY #%s:\nCHANGELOG.md: line(s) this PR adds sit under a released version, not under ## [Unreleased]:\n%s\nmove them under ## [Unreleased] in %s, commit, then rerun prep (nothing pushed); an addition to a released version on purpose: add the line-leading PR-body line `Changelog: released-edit`\n' "$pr" "$misplaced" "$wt"
       exit 1
     fi
     # the head GitHub merges must be the verified one: a lead's or fixer's own run may have been partial, so every head

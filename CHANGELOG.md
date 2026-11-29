@@ -7,6 +7,15 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ## [Unreleased]
 
+### Fixed
+
+- `merge-pr.sh prep` lets a PR correct a released CHANGELOG entry or the preamble (#100): only a line added alone under
+  a released version is refused (the line a base merge moved there), and a deliberate one passes with the PR-body line
+  `Changelog: released-edit`.
+- `merge-pr.sh -C` and `-R` find the right GitHub repo for more checkouts (#100): SSH host aliases, a fork checkout (its
+  `upstream`, or the remote `gh repo set-default` chose, wins over the fork's `origin`), and `gh repo view` when no
+  remote names GitHub.
+
 ### Removed
 
 - Prototype previews no longer restart at login (#108): `install.sh --proto-agent` (the LaunchAgent on macOS, the
