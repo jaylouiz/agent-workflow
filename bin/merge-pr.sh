@@ -367,11 +367,12 @@ worktree_of() { # worktree path that has <branch> checked out
 }
 
 url_slug() { # url_slug <url>: owner/repo of a GitHub remote URL, as it spells it: https, ssh:// or scp-style
-  # (`git@host:owner/repo`), where an SSH host alias counts when `ssh -G <alias>` (no connection) resolves it to github.com;
+  # (`git@host:owner/repo`), where an SSH host alias counts when `ssh -G <alias>` (no connection) resolves it to github.com
+  # or ssh.github.com (an ssh:// port is dropped);
   # fails for any other URL
   local u=${1%/} rest host path
   u=${u%.git}
-  case "$u" in *github.com[:/]*/*) printf '%s\n' "${u#*github.com[:/]}"; return 0 ;; esac
+  case "$u" in ssh://*) ;; *github.com[:/]*/*) printf '%s\n' "${u#*github.com[:/]}"; return 0 ;; esac
   case "$u" in
     ssh://*) rest=${u#ssh://}; rest=${rest#*@}; host=${rest%%/*}; host=${host%%:*}; path=${rest#*/} ;;
     *://* | /* | ./* | ../*) return 1 ;;
@@ -379,7 +380,8 @@ url_slug() { # url_slug <url>: owner/repo of a GitHub remote URL, as it spells i
     *) return 1 ;;
   esac
   case "$path" in */*/* | /* | */ | *[!A-Za-z0-9_./-]*) return 1 ;; ?*/?*) ;; *) return 1 ;; esac
-  [ -n "$host" ] && [ "$(ssh -G "$host" 2>/dev/null | awk '$1 == "hostname" { print tolower($2); exit }')" = github.com ] || return 1
+  [ -n "$host" ] || return 1
+  case "$(ssh -G "$host" 2>/dev/null | awk '$1 == "hostname" { print tolower($2); exit }')" in github.com | ssh.github.com) ;; *) return 1 ;; esac
   printf '%s\n' "$path"
 }
 repo_slug() { # repo_slug <dir>: owner/repo a checkout's PRs live on (#100), the way gh picks its base repo: the remote
@@ -469,7 +471,8 @@ case "$cmd" in
     issues=$(issues_of "$bodyf" || true)
     # a deliberate addition to a released CHANGELOG version (#100): a line-leading `Changelog: released-edit` above `## Review`
     cl_released_ok=0
-    awk '/^## Review[[:space:]]*$/{exit} 1' "$bodyf" | grep -Eq '^Changelog: released-edit[[:space:]]*$' && cl_released_ok=1
+    # (one awk reads the whole body: a grep -q after a pipe would SIGPIPE the writer, and pipefail fails the test)
+    awk '/^## Review[[:space:]]*$/ { exit } /^Changelog: released-edit[[:space:]]*$/ { f = 1 } END { exit !f }' "$bodyf" && cl_released_ok=1
     # A PR without an issue (e.g. the user's own PR added to a run) opts out with a line-leading `No-issue: <reason>`
     [ -n "$issues" ] || grep -Eq '^(No-issue: [^[:space:]]|Part of +([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+)' "$bodyf" ||
       stop="$stop\nPR body has no line-leading 'Closes #<n>' (or 'No-issue: <reason>' or 'Part of #<n>')"

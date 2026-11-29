@@ -141,6 +141,9 @@ eq "#100 a pure addition under a released version: NOT READY, names the override
 printf 'Closes #50\nChangelog: released-edit\n## Review\nroute: reviewer · by: opus\nlows: 0\n' >"$T/prbody"; mb prep 5
 eq "#100 the same with a line-leading Changelog: released-edit: ready, the line noted" \
   "$rc:$(c '^note: CHANGELOG.md'):$(c '^## \[2.0.0\] - 2026-02-01 | - forgotten line$'):$(c '^ready:')" "0:1:1:1"
+{ printf 'Closes #50\nChangelog: released-edit\n'; awk 'BEGIN { for (i = 0; i < 1500; i++) print "filler line of a long PR body, about forty bytes" }'
+  printf '## Review\nroute: reviewer · by: opus\nlows: 0\n'; } >"$T/prbody"; mb prep 5
+eq "#100 the body line in a PR body over 64 KB still counts (no SIGPIPE under pipefail)" "$rc:$(c '^note: CHANGELOG.md'):$(c '^ready:')" "0:1:1"
 printf 'Closes #50\n## Review\nroute: reviewer · by: opus\nlows: 0\nChangelog: released-edit\n' >"$T/prbody"; mb prep 5
 eq "#100 the body line inside ## Review does not count" "$rc:$(c 'NOT READY')" "1:1"
 printf 'Closes #50\nsee Changelog: released-edit\n## Review\nroute: reviewer · by: opus\nlows: 0\n' >"$T/prbody"; mb prep 5
@@ -161,6 +164,10 @@ eq "#100 the gh fallback ran in the checkout, a caller's GH_REPO not passed on" 
 unset FX_GH_REPO
 mkrepo; git -C "$T/P" remote add origin ssh://git@github.com/acme/viassh.git
 eq "#100 ssh:// URL" "$(probe "$T/P")" acme/viassh
+mkrepo; git -C "$T/P" remote add origin ssh://git@ssh.github.com:443/acme/viaport.git
+eq "#100 ssh:// URL with a port, GitHub's ssh.github.com host" "$(probe "$T/P")" acme/viaport
+mkrepo; git -C "$T/P" remote add origin ssh://git@github.com:22/acme/port22.git
+eq "#100 ssh:// URL with a port on github.com" "$(probe "$T/P")" acme/port22
 mkrepo; git -C "$T/P" remote add origin https://github.com/acme/viahttps
 eq "#100 https URL without .git" "$(probe "$T/P")" acme/viahttps
 mkrepo; git -C "$T/P" remote add origin git@github.com:me/fork.git; git -C "$T/P" remote add upstream https://github.com/acme/up.git
@@ -171,8 +178,7 @@ eq "#100 gh repo set-default's remote wins over upstream and origin" "$(probe "$
 git clone -q "$T/github.com/acme/tools.git" "$T/F" 2>/dev/null; git -C "$T/F" remote rename origin upstream
 git init -q --bare "$T/github.com/me/tools.git"; git -C "$T/F" remote add origin "$T/github.com/me/tools.git"
 : >"$T/gh.log"; mp prep 5 -C "$T/F"
-eq "#100 -C on a fork checkout: gh reads the PR's repo, not the fork" "$(grep -c . "$T/gh.log"):$(grep -vc '^GH_REPO=acme/tools ' "$T/gh.log")" "$(grep -c . "$T/gh.log"):0"
-eq "#100 -C on a fork checkout reached gh at all" "$([ -s "$T/gh.log" ] && echo yes)" yes
+eq "#100 -C on a fork checkout: gh reached, every call on the PR's repo, not the fork" "$([ -s "$T/gh.log" ] && echo yes):$(grep -vc '^GH_REPO=acme/tools ' "$T/gh.log")" "yes:0"
 mp prep 5 -R acme/tools -C "$T/F"; eq "#100 -R with -C on a fork checkout of that repo is accepted" "$(c 'is a checkout of')" 0
 
 # cross-repo: after: B's main checkout and config, the coordinator's directory kept, B's issue log removed, A's kept
