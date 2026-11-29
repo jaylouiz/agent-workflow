@@ -131,11 +131,67 @@ wf_main_root() { # the main checkout (first worktree), wherever the script runs 
   git worktree list --porcelain 2>/dev/null | awk '/^worktree /{print substr($0, 10); exit}'
 }
 
-wf_repo_slug() { # owner/repo: $WF_REPO, else the checkout's GitHub origin, else gh; prints nothing and fails when none
-  local u
+wf_url_slug() { # wf_url_slug <url>: owner/repo of a GitHub remote URL, as it spells it: https, ssh:// or scp-style
+  # (`git@host:owner/repo`), where an SSH host alias counts when `ssh -G <alias>` (no connection) resolves it to github.com
+  # or ssh.github.com (an ssh:// port is dropped); fails for any other URL
+  local u=${1%/} rest host path
+  u=${u%.git}
+  case "$u" in ssh://*) ;; *github.com[:/]*/*) printf '%s\n' "${u#*github.com[:/]}"; return 0 ;; esac
+  case "$u" in
+    ssh://*) rest=${u#ssh://}; rest=${rest#*@}; host=${rest%%/*}; host=${host%%:*}; path=${rest#*/} ;;
+    *://* | /* | ./* | ../*) return 1 ;;
+    *:*) rest=${u#*@}; host=${rest%%:*}; path=${rest#*:} ;;
+    *) return 1 ;;
+  esac
+  case "$path" in */*/* | /* | */ | *[!A-Za-z0-9_./-]*) return 1 ;; ?*/?*) ;; *) return 1 ;; esac
+  [ -n "$host" ] || return 1
+  case "$(ssh -G "$host" 2>/dev/null | awk '$1 == "hostname" { print tolower($2); exit }')" in github.com | ssh.github.com) ;; *) return 1 ;; esac
+  printf '%s\n' "$path"
+}
+
+wf_gh_base_remotes() { # the remotes `gh repo set-default` marked in checkout <dir> (remote.<r>.gh-resolved=base)
+  git -C "$1" config --get-regexp '^remote\..*\.gh-resolved$' 2>/dev/null |
+    awk '$2 == "base" { sub(/^remote\./, "", $1); sub(/\.gh-resolved$/, "", $1); print $1 }'
+}
+
+wf_pr_remotes() { # wf_pr_remotes <dir>: a checkout's remote names in the order gh picks its base repo (#100, #113): the
+  # remote `gh repo set-default` marked (remote.<r>.gh-resolved=base), then `upstream` (a fork's origin is the fork),
+  # then origin, then the rest; each once, only existing ones
+  local all r seen=" "
+  all=$(git -C "$1" remote 2>/dev/null) || return 0
+  for r in $(wf_gh_base_remotes "$1") upstream origin $all; do
+    case "$seen" in *" $r "*) continue ;; esac
+    grep -qxF -- "$r" <<<"$all" || continue
+    seen="$seen$r "; printf '%s\n' "$r"
+  done
+}
+
+wf_checkout_slug() { # wf_checkout_slug <dir>: owner/repo a checkout's PRs live on, read from its remotes the way gh
+  # picks its base repo (gh-resolved=base, upstream, origin; wf_url_slug), not the rest; fails when none is on GitHub
+  local r u
+  for r in $(wf_gh_base_remotes "$1") upstream origin; do
+    u=$(git -C "$1" remote get-url "$r" 2>/dev/null) || continue
+    wf_url_slug "$u" && return 0
+  done
+  return 1
+}
+
+wf_remote_for_slug() { # wf_remote_for_slug <dir> <owner/repo>: the first remote (wf_pr_remotes order) whose URL names
+  # that repo, compared case-insensitively; fails when none does
+  local r u s want
+  want=$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')
+  for r in $(wf_pr_remotes "$1"); do
+    u=$(git -C "$1" remote get-url "$r" 2>/dev/null) || continue
+    s=$(wf_url_slug "$u") || continue
+    [ "$(printf '%s' "$s" | tr '[:upper:]' '[:lower:]')" = "$want" ] && { printf '%s\n' "$r"; return 0; }
+  done
+  return 1
+}
+
+wf_repo_slug() { # owner/repo: $WF_REPO, else the checkout's remotes as gh reads them (wf_checkout_slug: a fork checkout
+  # names the upstream repo, #113), else gh; prints nothing and fails when none
   if [ -n "${WF_REPO:-}" ]; then echo "$WF_REPO"; return 0; fi
-  u=$(git remote get-url origin 2>/dev/null) || u=""
-  case "$u" in *github.com[:/]*/*) u=${u%/}; u=${u%.git}; echo "${u#*github.com[:/]}"; return 0 ;; esac
+  wf_checkout_slug . 2>/dev/null && return 0
   gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null
 }
 
