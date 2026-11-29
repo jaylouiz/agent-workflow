@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Tests for install.sh in a throwaway CLAUDE_CONFIG_DIR: links, recorded choices, dev mode, global rules, uninstall, the
 # rename migration (stale links, rename map, the removed old script paths), the CLAUDE_CONFIG_DIR warning (throwaway
-# HOME), the version and external-skill notes of --check, the systemd user unit (stubbed uname and systemctl, redirected
-# unit dir) and --update (throwaway origin and clones). Nothing here reads or writes the real ~/.claude or the real
+# HOME), the version and external-skill notes of --check, the removal of the old login job (stubbed uname and systemctl,
+# redirected agent dirs) and --update (throwaway origin and clones). Nothing here reads or writes the real ~/.claude or the real
 # login agents.
 # Run: bash .claude/test-install.sh
 set -u
@@ -199,108 +199,76 @@ check "fresh install: no link under an old name" '[ -z "$(renames | while read -
 check "the settings hint names the bin path" 'grep -qF "bash $C/agent-workflow/bin/settings.sh show" "$T/out"'
 check "the bin path runs through the checkout link" '[ "$(WF_GLOBAL_SETTINGS=$C/agent-workflow-settings.sh bash "$C/agent-workflow/bin/settings.sh" get WF_MODEL_FAST)" = haiku ]'
 
-# the login LaunchAgent starts proto-serve.sh from bin/ (macOS only; the plist dir is redirected, launchctl skipped)
-if [ "$(uname)" = Darwin ]; then
-  new; run --yes --proto-agent
-  check "proto agent: runs bin/proto-serve.sh" 'grep -qF "$C/agent-workflow/bin/proto-serve.sh" "$AW_LAUNCHAGENTS_DIR"/*.plist && [ -f "$C/agent-workflow/bin/proto-serve.sh" ]'
-fi
-
-# Linux: the same flag installs a systemd user unit. uname and systemctl are stubs first on PATH (the suite runs on
-# macOS and Linux alike), the unit dir is redirected; the stub logs every systemctl call.
+# The login job older versions installed (--proto-agent, removed) is removed by every run, only for its own config dir.
+# Fixtures write the old files by hand into the redirected dirs; uname and systemctl are stubs first on PATH (the suite
+# runs on macOS and Linux alike), launchctl is skipped while AW_LAUNCHAGENTS_DIR is set; the stub logs every systemctl call.
 UNIT=agent-workflow-proto-serve.service
+stub "$T/mac" uname 'echo Darwin'
 stub "$T/linux" uname 'echo Linux'
 stub "$T/sysd" uname 'echo Linux'
 stub "$T/sysd" systemctl 'echo "$*" >>"$SYSTEMCTL_LOG"'
-export SYSTEMCTL_LOG="$T/systemctl.log"
-lrun() { CLAUDE_CONFIG_DIR=$C PATH="$T/sysd:$P" bash "$ROOT/install.sh" "$@" </dev/null >"$T/out" 2>&1; }
-new; : >"$SYSTEMCTL_LOG"; lrun --yes --proto-agent; rc=$?
-U="$AW_SYSTEMD_USER_DIR/$UNIT"
-eq "unit on: exit 0" "$rc" 0
-check "unit on: the unit file is in the redirected dir" '[ -f "$U" ]'
-check "unit on: runs bin/proto-serve.sh ensure in a login shell" 'grep -qxF "ExecStart=/bin/bash -lc '"'"'bash \"$C/agent-workflow/bin/proto-serve.sh\" ensure'"'"'" "$U"'
-check "unit on: oneshot that leaves the servers running" 'grep -qx "Type=oneshot" "$U" && grep -qx "RemainAfterExit=yes" "$U" && grep -qx "KillMode=process" "$U"'
-check "unit on: started at login" 'grep -qx "WantedBy=default.target" "$U"'
-eq "unit on: reloaded, then enabled and started" "$(cat "$SYSTEMCTL_LOG")" "--user daemon-reload
---user enable --now $UNIT"
-eq "unit on: recorded" "$(setting WF_INSTALL_PROTO_AGENT)" 1
-check "unit on: said" 'grep -q "systemd user unit" "$T/out"'
-check "unit on: no LaunchAgent on Linux" '[ ! -e "$AW_LAUNCHAGENTS_DIR" ]'
-: >"$SYSTEMCTL_LOG"; lrun --yes
-check "unit rerun: the recorded choice keeps the unit, nothing is reloaded" '[ -f "$U" ] && ! grep -qv -e is-enabled "$SYSTEMCTL_LOG"'
-lrun --yes --no-proto-agent
-check "unit off: file removed" '[ ! -e "$U" ]'
-eq "unit off: disabled and stopped, then reloaded" "$(grep -v is-enabled "$SYSTEMCTL_LOG")" "--user disable --now $UNIT
---user daemon-reload"
-eq "unit off: recorded" "$(setting WF_INSTALL_PROTO_AGENT)" 0
-lrun --yes --proto-agent; lrun --uninstall
-check "unit: uninstall removes it" '[ ! -e "$U" ]'
-# a unit file from an install whose settings file is gone: the choice is read from disk
-new; lrun --yes --proto-agent; rm "$C/agent-workflow-settings.sh"; lrun --yes
-eq "unit: found on disk, kept and recorded" "$([ -f "$AW_SYSTEMD_USER_DIR/$UNIT" ] && setting WF_INSTALL_PROTO_AGENT)" 1
-# a systemctl that fails (no user session): warned, the install still succeeds and the unit file stays for the next login
 stub "$T/sysd-fail" uname 'echo Linux'; stub "$T/sysd-fail" systemctl 'exit 1'
-new; CLAUDE_CONFIG_DIR=$C PATH="$T/sysd-fail:$P" bash "$ROOT/install.sh" --yes --proto-agent </dev/null >"$T/out" 2>&1; rc=$?
-check "unit: failing systemctl is a warning, exit 0, file kept" '[ $rc = 0 ] && grep -q "systemctl --user enable --now $UNIT failed" "$T/out" && [ -f "$AW_SYSTEMD_USER_DIR/$UNIT" ]'
-# the enable that failed is retried by the next install (unchanged file, unit not enabled), and a success says so
-stub "$T/sysd-retry" uname 'echo Linux'
-stub "$T/sysd-retry" systemctl 'echo "$*" >>"$SYSTEMCTL_LOG"; case $2 in is-enabled) [ -f "$SYSTEMCTL_LOG.on" ] ;; enable) touch "$SYSTEMCTL_LOG.on" ;; esac'
-rm -f "$SYSTEMCTL_LOG.on"; : >"$SYSTEMCTL_LOG"
-new; CLAUDE_CONFIG_DIR=$C PATH="$T/sysd-fail:$P" bash "$ROOT/install.sh" --yes --proto-agent </dev/null >"$T/out" 2>&1
-check "unit retry: the failed enable tells the next run retries it" 'grep -q "the next install.sh or --update retries it" "$T/out"'
-CLAUDE_CONFIG_DIR=$C PATH="$T/sysd-retry:$P" bash "$ROOT/install.sh" --yes </dev/null >"$T/out" 2>&1
-check "unit retry: unchanged unit, not enabled -> enable --now again, said" 'grep -qx -e "--user enable --now $UNIT" "$SYSTEMCTL_LOG" && grep -q "enabled the systemd user unit" "$T/out"'
-: >"$SYSTEMCTL_LOG"; CLAUDE_CONFIG_DIR=$C PATH="$T/sysd-retry:$P" bash "$ROOT/install.sh" --yes </dev/null >"$T/out" 2>&1
-check "unit retry: once enabled, no further enable" '! grep -q -e "enable --now" "$SYSTEMCTL_LOG"'
-# a still-failing retry warns again, exit 0
-new; CLAUDE_CONFIG_DIR=$C PATH="$T/sysd-fail:$P" bash "$ROOT/install.sh" --yes --proto-agent </dev/null >"$T/out" 2>&1
-CLAUDE_CONFIG_DIR=$C PATH="$T/sysd-fail:$P" bash "$ROOT/install.sh" --yes </dev/null >"$T/out" 2>&1; rc=$?
-check "unit retry: still failing -> warned again, exit 0" '[ $rc = 0 ] && grep -q "enable --now $UNIT failed" "$T/out"'
-# Linux without systemd: a warning, nothing installed, recorded off
-new; CLAUDE_CONFIG_DIR=$C PATH="$T/linux:$P" bash "$ROOT/install.sh" --yes --proto-agent </dev/null >"$T/out" 2>&1; rc=$?
-check "no systemctl: exit 0, warned, no unit" '[ $rc = 0 ] && grep -q "needs systemd (no systemctl on PATH)" "$T/out" && [ ! -e "$AW_SYSTEMD_USER_DIR" ]'
-eq "no systemctl: recorded off" "$(setting WF_INSTALL_PROTO_AGENT)" 0
-# another platform: the warning names both supported ones
-stub "$T/other" uname 'echo SunOS'
-new; CLAUDE_CONFIG_DIR=$C PATH="$T/other:$P" bash "$ROOT/install.sh" --yes --proto-agent </dev/null >"$T/out" 2>&1
-check "other platform: warning names macOS and Linux" 'grep -q "macOS (LaunchAgent) and Linux (systemd --user) only" "$T/out"'
-# the interactive prompt offers the unit on Linux as it offers the LaunchAgent on macOS; not without systemctl
-new; : >"$SYSTEMCTL_LOG"; printf '\n\n\n\nn\ny\n' | CLAUDE_CONFIG_DIR=$C PATH="$T/sysd:$P" AW_INSTALL_INTERACTIVE=1 bash "$ROOT/install.sh" >"$T/out" 2>&1
-check "interactive on Linux: asks for the systemd user unit" 'grep -q "Restart them at login with a systemd user unit? (y/n) \[n\]" "$T/out"'
-check "interactive on Linux: y installs it" '[ -f "$AW_SYSTEMD_USER_DIR/$UNIT" ] && [ "$(setting WF_INSTALL_PROTO_AGENT)" = 1 ]'
-new; printf '\n\n\n\nn\ny\n' | CLAUDE_CONFIG_DIR=$C PATH="$T/linux:$P" AW_INSTALL_INTERACTIVE=1 bash "$ROOT/install.sh" >"$T/out" 2>&1
-check "interactive on Linux without systemctl: not asked" '! grep -q "Restart them at login" "$T/out" && [ "$(setting WF_INSTALL_PROTO_AGENT)" = 0 ]'
-stub "$T/mac" uname 'echo Darwin'
-new; printf '\n\n\n\nn\nn\n' | CLAUDE_CONFIG_DIR=$C PATH="$T/mac:$P" AW_INSTALL_INTERACTIVE=1 bash "$ROOT/install.sh" >"$T/out" 2>&1
-check "interactive on macOS: asks for the LaunchAgent as before" 'grep -q "Restart them at login with a LaunchAgent? (y/n) \[n\]" "$T/out"'
-
-# a login agent of another config dir (the real one while a scratch config dir is tried out) is never rewritten,
-# inferred or removed: the file names the config dir it belongs to by its log path. Agent dirs stay redirected.
-for os in mac sysd; do
-  new; A="$C"; LA=$AW_LAUNCHAGENTS_DIR; UD=$AW_SYSTEMD_USER_DIR
-  CLAUDE_CONFIG_DIR=$A PATH="$T/$os:$P" bash "$ROOT/install.sh" --yes --proto-agent </dev/null >"$T/out" 2>&1
-  F=$(ls "$LA"/*.plist "$UD"/*.service 2>/dev/null | head -1); cp "$F" "$T/agent-before"
-  check "$os other dir: fixture agent written for the first config dir" '[ -f "$F" ] && grep -qF "$A/proto-serve-agent.log" "$F"'
-  new; export AW_LAUNCHAGENTS_DIR=$LA AW_SYSTEMD_USER_DIR=$UD; : >"$SYSTEMCTL_LOG"
-  orun() { CLAUDE_CONFIG_DIR=$C PATH="$T/$os:$P" bash "$ROOT/install.sh" "$@" </dev/null >"$T/out" 2>&1; }
-  orun --yes; rc=$?
-  check "$os other dir: --yes leaves the agent alone, not inferred" '[ $rc = 0 ] && cmp -s "$F" "$T/agent-before" && [ "$(setting WF_INSTALL_PROTO_AGENT)" = 0 ]'
-  orun --yes --proto-agent; rc=$?
-  check "$os other dir: --proto-agent warns, file unchanged, exit 0" '[ $rc = 0 ] && cmp -s "$F" "$T/agent-before" && grep -qF "$F belongs to another config dir" "$T/out" && [ "$(setting WF_INSTALL_PROTO_AGENT)" = 0 ]'
-  orun --yes --no-proto-agent
-  check "$os other dir: --no-proto-agent keeps it" 'cmp -s "$F" "$T/agent-before"'
-  orun --uninstall
-  check "$os other dir: --uninstall keeps it" 'cmp -s "$F" "$T/agent-before"'
-  check "$os other dir: systemctl never called" '[ ! -s "$SYSTEMCTL_LOG" ]'
-  # the owner still manages it: a rerun from the first dir keeps it, --no-proto-agent there removes it
-  CLAUDE_CONFIG_DIR=$A PATH="$T/$os:$P" bash "$ROOT/install.sh" --yes </dev/null >"$T/out" 2>&1
-  check "$os other dir: the owner's rerun keeps it" 'cmp -s "$F" "$T/agent-before"'
-  CLAUDE_CONFIG_DIR=$A PATH="$T/$os:$P" bash "$ROOT/install.sh" --yes --no-proto-agent </dev/null >"$T/out" 2>&1
-  check "$os other dir: the owner removes it" '[ ! -e "$F" ]'
-done
+export SYSTEMCTL_LOG="$T/systemctl.log"
+old_plist() { # old_plist <config dir>: the LaunchAgent the old install.sh wrote for that dir
+  mkdir -p "$AW_LAUNCHAGENTS_DIR"
+  printf '%s\n' '<plist version="1.0"><dict>' '<key>Label</key><string>com.agent-workflow.proto-serve</string>' \
+    "<key>StandardOutPath</key><string>$1/proto-serve-agent.log</string>" '</dict></plist>' \
+    >"$AW_LAUNCHAGENTS_DIR/com.agent-workflow.proto-serve.plist"
+}
+old_unit() { # old_unit <config dir>: the systemd user unit the old install.sh wrote for that dir
+  mkdir -p "$AW_SYSTEMD_USER_DIR"
+  printf '%s\n' '[Service]' "ExecStart=/bin/bash -lc 'bash \"$1/agent-workflow/bin/proto-serve.sh\" ensure'" \
+    "StandardOutput=append:$1/proto-serve-agent.log" >"$AW_SYSTEMD_USER_DIR/$UNIT"
+}
+osrun() { local os=$1; shift; CLAUDE_CONFIG_DIR=$C PATH="$T/$os:$P" bash "$ROOT/install.sh" "$@" </dev/null >"$T/out" 2>&1; }
+PL=com.agent-workflow.proto-serve.plist
+# macOS: a plain --yes run removes this dir's LaunchAgent and says so; a second run has nothing to remove
+new; old_plist "$C"; osrun mac --yes; rc=$?
+check "legacy plist: removed by --yes, exit 0, said" '[ $rc = 0 ] && [ ! -e "$AW_LAUNCHAGENTS_DIR/$PL" ] && grep -q "removed the login LaunchAgent" "$T/out"'
+osrun mac --yes
+check "legacy plist: second run says nothing about it" '! grep -q "LaunchAgent" "$T/out"'
+check "no login job written, no setting recorded" '[ -z "$(ls -A "$AW_LAUNCHAGENTS_DIR")" ] && ! grep -q "^WF_INSTALL_PROTO_AGENT=" "$C/agent-workflow-settings.sh"'
+new; old_plist "$C"; osrun mac --uninstall
+check "legacy plist: --uninstall removes it" '[ ! -e "$AW_LAUNCHAGENTS_DIR/$PL" ]'
 # the same config dir spelled with a trailing slash is still the owner
-new; CLAUDE_CONFIG_DIR="$C/" PATH="$T/mac:$P" bash "$ROOT/install.sh" --yes --proto-agent </dev/null >"$T/out" 2>&1
-CLAUDE_CONFIG_DIR=$C PATH="$T/mac:$P" bash "$ROOT/install.sh" --yes --no-proto-agent </dev/null >"$T/out" 2>&1
-check "trailing slash: same owner, removed" '[ -z "$(ls -A "$AW_LAUNCHAGENTS_DIR" 2>/dev/null)" ]'
+new; old_plist "$C/"; osrun mac --yes
+check "legacy plist: trailing slash, same owner, removed" '[ ! -e "$AW_LAUNCHAGENTS_DIR/$PL" ]'
+# Linux: disabled and stopped, deleted, reloaded; nothing on the second run
+new; old_unit "$C"; : >"$SYSTEMCTL_LOG"; osrun sysd --yes; rc=$?
+check "legacy unit: removed by --yes, exit 0, said" '[ $rc = 0 ] && [ ! -e "$AW_SYSTEMD_USER_DIR/$UNIT" ] && grep -q "removed the systemd user unit" "$T/out"'
+eq "legacy unit: disabled and stopped, then reloaded" "$(cat "$SYSTEMCTL_LOG")" "--user disable --now $UNIT
+--user daemon-reload"
+: >"$SYSTEMCTL_LOG"; osrun sysd --yes
+check "legacy unit: second run calls no systemctl" '[ ! -s "$SYSTEMCTL_LOG" ]'
+new; old_unit "$C"; osrun sysd --uninstall
+check "legacy unit: --uninstall removes it" '[ ! -e "$AW_SYSTEMD_USER_DIR/$UNIT" ]'
+new; old_unit "$C"; osrun linux --yes; rc=$?
+check "legacy unit without systemctl: file removed, exit 0" '[ $rc = 0 ] && [ ! -e "$AW_SYSTEMD_USER_DIR/$UNIT" ]'
+new; old_unit "$C"; osrun sysd-fail --yes; rc=$?
+check "legacy unit, failing systemctl: warned, file removed, exit 0" '[ $rc = 0 ] && grep -q "systemctl --user disable --now $UNIT failed" "$T/out" && [ ! -e "$AW_SYSTEMD_USER_DIR/$UNIT" ]'
+# the old flags: a warning, exit 0, nothing written
+for f in --proto-agent --no-proto-agent; do
+  for os in mac sysd; do
+    new; : >"$SYSTEMCTL_LOG"; osrun "$os" --yes "$f"; rc=$?
+    check "$os $f: warned as removed, exit 0, no login job" '[ $rc = 0 ] && grep -qF -- "$f was removed" "$T/out" && [ ! -e "$AW_LAUNCHAGENTS_DIR" ] && [ ! -e "$AW_SYSTEMD_USER_DIR" ] && [ ! -s "$SYSTEMCTL_LOG" ]'
+  done
+done
+# the interactive install no longer asks about prototype previews
+for os in mac sysd; do
+  new; printf '\n\n\n\nn\n' | CLAUDE_CONFIG_DIR=$C PATH="$T/$os:$P" AW_INSTALL_INTERACTIVE=1 bash "$ROOT/install.sh" >"$T/out" 2>&1
+  check "interactive on $os: no login question" '! grep -q -e "Restart them at login" -e "Prototype previews" "$T/out" && grep -q "agent-workflow installed" "$T/out"'
+done
+# a login job of another config dir (the real one while a scratch config dir is tried out) is never removed
+for os in mac sysd; do
+  new; A="$T/owner$n"
+  if [ $os = mac ]; then old_plist "$A"; F="$AW_LAUNCHAGENTS_DIR/$PL"; else old_unit "$A"; F="$AW_SYSTEMD_USER_DIR/$UNIT"; fi
+  cp "$F" "$T/agent-before"; : >"$SYSTEMCTL_LOG"
+  osrun "$os" --yes; rc=$?
+  check "$os other dir: --yes leaves it, exit 0" '[ $rc = 0 ] && cmp -s "$F" "$T/agent-before"'
+  osrun "$os" --uninstall
+  check "$os other dir: --uninstall leaves it" 'cmp -s "$F" "$T/agent-before"'
+  check "$os other dir: systemctl never called" '[ ! -s "$SYSTEMCTL_LOG" ]'
+done
 
 # CLAUDE_CONFIG_DIR is not supported: a dir other than ~/.claude is warned about on install and with --check; the
 # standard dir (unset, or set to ~/.claude) is not. HOME is a throwaway dir, so the real ~/.claude is never touched.

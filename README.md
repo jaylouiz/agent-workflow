@@ -62,7 +62,6 @@ Without `orca` on PATH, `/aw-coordinate 12 15 #18` runs in subagent mode: it scr
 
 - **Models**, one per tier (default / strong / fast / heavy, see [Settings](#settings)): a Claude Code alias; Enter keeps the value shown. No Fable access: answer `opus` for heavy. Without prompts: `--models balanced|quality|budget`, or `--model-<tier> <id>`.
 - **Global rules**: the author's [global/CLAUDE.md](global/CLAUDE.md), off by default. The prompt prints one line per rule, with `needs:` where a rule names an optional skill. On: linked as `~/.claude/CLAUDE.md`, or one import line appended to your own (a backup is kept).
-- **Prototype previews**: restart them at login (a LaunchAgent on macOS, a `systemd --user` unit on Linux).
 
 A rerun without a terminal (or with `--yes`) keeps every recorded choice and never overwrites a real file where a link belongs. All flags, `--uninstall` among them: the header of [install.sh](install.sh). Edit skills in this repo only.
 
