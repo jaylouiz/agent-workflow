@@ -7,6 +7,13 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ## [Unreleased]
 
+### Added
+
+- `merge-pr.sh defer <pr> <n> <m> D<k> [<text>]` marks a review finding the user deferred (#103): it rewrites the one
+  `-> open` line of the PR body's `## Review` to `-> deferred #<n> (user, #<m> D<k>)` after checking that decision D<k>
+  on #<m> was answered, and changes nothing else in the body. `review-check` and `prep` accept a deferral only in that
+  spelling.
+
 ### Fixed
 
 - `merge-pr.sh prep` lets a PR correct a released CHANGELOG entry or the preamble (#100): only a line added alone under

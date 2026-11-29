@@ -8,7 +8,15 @@
 #        changed lines (WF_IGNORE_GLOBS not counted; they never mask a risk file) exceed WF_REVIEW_LINES.
 #   merge-pr.sh review-check <body file> [--route lead|reviewer]
 #        exit 0 when the PR body's `## Review` is complete: reviewed (`by:`), no finding `-> open`, and not
-#        `route: lead` where the route says reviewer. Else exit 1 with the reasons.
+#        `route: lead` where the route says reviewer. Else exit 1 with the reasons. A finding line `-> deferred` passes
+#        only as `merge-pr.sh defer` writes it (`-> deferred #<n> (user, #<m> D<k>)`); any other spelling fails.
+#   merge-pr.sh defer <pr> <n> <m> D<k> [<text>]
+#        after the user's answer to decision D<k> on issue #<m> (merge with the finding deferred to the filed issue #<n>):
+#        rewrite the one `- [medium|high|critical] … -> open` line of the PR body's `## Review` (the one containing
+#        <text>, a fixed string, when several are open) to `-> deferred #<n> (user, #<m> D<k>)`; nothing else in the body
+#        changes. Refuses (exit 1, nothing written) when the PR is not open or has no `## Review`, #<n> is not open or is
+#        an issue the PR closes, #<m> has no `decision-resolved D<k>` marker, no or several lines match, or the body
+#        changed since it was read; reads the body back after the write. A rerun on a line already deferred so: exit 0.
 #   merge-pr.sh prep <pr>
 #        refuse on a hold label, an open needs-decision, no `Closes #<n>` (opt-out: `No-issue: <reason>` or `Part of #<n>`), a
 #        failing review-check or a fix round without its delta-review (rounds.sh; subagent mode only: no round markers,
@@ -82,6 +90,78 @@ route_pr() { # route_pr <pr>: file list and line count (without ignored files) f
   route_files "$tmp" "$lines"; rm -f "$tmp" "$tmp.tsv"
 }
 
+DEFER_RE='-> deferred #[0-9]+ \(user, #[0-9]+ D[0-9]+\)[[:space:]]*$'
+
+defer_line() { # defer_line <pr> <n> <m> D<k> [<text>]: the user deferred a review finding (#103)
+  local pr=${1:-} n=${2:-} m=${3:-} d=${4:-} text=${5:-} info st b1 b2 want got mark out status
+  refuse() { echo "merge-pr.sh defer: $*" >&2; exit 1; }
+  case "$pr$n$m" in '' | *[!0-9]*) die "defer <pr> <filed issue> <decision issue> D<k> [<text>]: numbers without '#'" ;; esac
+  [ -n "$pr" ] && [ -n "$n" ] && [ -n "$m" ] || die "defer <pr> <filed issue> <decision issue> D<k> [<text>]"
+  case "$d" in D[0-9]*) case "${d#D}" in *[!0-9]*) die "defer: decision id '$d' is not D<k>" ;; esac ;;
+    *) die "defer: decision id '$d' is not D<k>" ;; esac
+  mark="-> deferred #$n (user, #$m $d)"
+  b1=$(mktemp); out=$(mktemp); status=$(mktemp)
+  # shellcheck disable=SC2064
+  trap "rm -f '$b1' '$b1.2' '$b1.3' '$out' '$status'" EXIT
+  info=$(gh pr view "$pr" --json state,body) || refuse "cannot read PR #$pr (nothing written)"
+  st=$(jq -r .state <<<"$info") || refuse "PR #$pr: unreadable answer from gh"
+  [ "$st" = OPEN ] || refuse "PR #$pr is not open ($st)"
+  jq -j .body <<<"$info" >"$b1" # raw, as GitHub stores it: no newline added
+  grep -q '^## Review[[:space:]]*$' "$b1" || refuse "PR #$pr has no '## Review' section"
+  for c in $(issues_of "$b1" || true); do
+    [ "$c" = "$n" ] && refuse "PR #$pr closes #$n: defer to the issue filed for the finding, not one the merge closes"
+  done
+  st=$(gh issue view "$n" --json state | jq -r .state) || refuse "cannot read issue #$n (nothing written)"
+  [ "$st" = OPEN ] || refuse "#$n is not an open issue ($st): file the finding's issue first"
+  got=$(gh issue view "$m" --json comments | jq --arg k "<!-- decision-resolved $d -->" '[.comments[].body | select(contains($k))] | length') ||
+    refuse "cannot read the comments of #$m (nothing written)"
+  [ "$got" -gt 0 ] 2>/dev/null || refuse "$d on #$m is not answered (no resolved marker): ask the user (decide.sh request), resolve, then defer"
+  # one pass over the body: only `- [medium|high|critical]` lines inside ## Review whose text contains <text> (a fixed
+  # string) are candidates; a CR (web-UI edit) stays at the line end; the body's last line keeps its missing newline
+  awk -v mark="$mark" -v text="$text" -v status="$status" '
+    function emit(s) { if (have) printf "%s\n", prev; prev = s; have = 1 }
+    {
+      line = $0; cr = ""; if (sub(/\r$/, "", line)) cr = "\r"
+      if (line ~ /^## Review[[:space:]]*$/) on = 1; else if (on && line ~ /^## /) on = 0
+      if (on && line ~ /^- \[(medium|high|critical)\]/ && (text == "" || index(line, text))) {
+        tail = mark; sub(/[[:space:]]+$/, "", line)
+        if (substr(line, length(line) - length(tail) + 1) == tail) { done++; dl = line }
+        else if (line ~ /-> *open$/) { open++; ol[open] = NR; lines[open] = line }
+        else if (line ~ /-> *deferred/) { other++; xl = line }
+      }
+      raw[NR] = $0; crs[NR] = cr
+    }
+    END {
+      if (done) { print "already " dl > status; exit }
+      if (open != 1) {
+        s = (open ? "many" : (other ? "other " xl : "none"))
+        print s > status; for (i = 1; i <= open; i++) print "  " lines[i] > status; exit
+      }
+      for (i = 1; i <= NR; i++) {
+        s = raw[i]
+        if (i == ol[1]) { s = lines[1]; sub(/-> *open$/, mark, s); s = s crs[i]; picked = lines[1] }
+        emit(s)
+      }
+      if (have) printf "%s%s", prev, (endnl ? "\n" : "")
+      print "ok " picked > status
+    }' endnl="$([ -n "$(tail -c 1 "$b1")" ] && echo 0 || echo 1)" "$b1" >"$out"
+  case "$(head -1 "$status")" in
+    already*) echo "already deferred: $(sed '1s/^already //;q' "$status")"; exit 0 ;;
+    ok*) ;;
+    other*) refuse "the matching line is deferred to another issue or decision, not '$mark': $(sed '1s/^other //;q' "$status")" ;;
+    many) refuse "$(($(wc -l <"$status") - 1)) -> open lines in ## Review match: pass a <text> that only one contains:
+$(tail -n +2 "$status")" ;;
+    *) refuse "no -> open finding line in ## Review${text:+ contains '$text'}$(awk '/^## Review[[:space:]]*$/{on=1;next} on&&/^## /{exit} on&&/-> *open[[:space:]]*$/{printf "\n  %s", $0}' "$b1")" ;;
+  esac
+  # a concurrent edit (a reviewer helper writing ## Review) since the first read is never overwritten
+  gh pr view "$pr" --json state,body | jq -j .body >"$b1.2" || refuse "cannot re-read PR #$pr (nothing written)"
+  cmp -s "$b1" "$b1.2" || refuse "the body of PR #$pr changed while defer ran: nothing written, run it again"
+  gh pr edit "$pr" --body-file "$out" >/dev/null || refuse "gh pr edit $pr failed"
+  gh pr view "$pr" --json state,body | jq -j .body >"$b1.3" || refuse "cannot read back PR #$pr after the edit: check its body"
+  cmp -s "$out" "$b1.3" || refuse "the body read back from PR #$pr differs from the one written: check its ## Review (edit history on GitHub)"
+  echo "deferred on PR #$pr: $(sed '1s/^ok //;q' "$status") -> $mark"
+}
+
 review_check() { # review_check <body file> [route]
   local body=$1 want=${2:-} sec problems=""
   sec=$(awk '/^## Review[[:space:]]*$/{on=1; next} on && /^## /{exit} on' "$body")
@@ -91,6 +171,10 @@ review_check() { # review_check <body file> [route]
   grep -Eq '^route: .*by: ' <<<"$sec" || problems="$problems\nreview: not reviewed yet (no 'by:' on the route line)"
   local open; open=$(printf '%s\n' "$sec" | grep -E '^- \[(medium|high|critical)\].*-> *open[[:space:]]*$' || true)
   [ -z "$open" ] || problems="$problems\nreview: open finding(s):\n$open"
+  # a deferral the user decided (merge-pr.sh defer, #103) passes in exactly its own spelling; any other is no answer
+  local bad; bad=$(printf '%s\n' "$sec" | grep -E '^- \[(medium|high|critical)\].*-> *deferred' |
+    grep -Ev -e "$DEFER_RE" || true)
+  [ -z "$bad" ] || problems="$problems\nreview: malformed deferral (want '-> deferred #<n> (user, #<m> D<k>)', written by merge-pr.sh defer):\n$bad"
   # the last route line counts: a late reviewer's line wins over the lead's
   if [ "$want" = reviewer ] && [ "$(printf '%s\n' "$sec" | grep -E '^route:' | tail -1 | grep -Ec '^route: *lead')" = 1 ]; then
     problems="$problems\nreview: route says reviewer but the lead reviewed: start a reviewer worker (spec.sh review)"
@@ -458,6 +542,7 @@ case "$cmd" in
     f=$(inarg "${1:-}"); [ -n "${1:-}" ] && [ -f "$f" ] || die "review-check <body file> [--route lead|reviewer]"
     want=""; [ "${2:-}" = --route ] && want=${3:-}
     review_check "$f" "$want" ;;
+  defer) defer_line "$@" ;;
   prep)
     pr=${1:?usage: prep <pr>}
     info=$(gh pr view "$pr" --json state,headRefName,baseRefName,labels,body) || die "gh pr view $pr failed"
