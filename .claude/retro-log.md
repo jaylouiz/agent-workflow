@@ -12,6 +12,7 @@ Never loaded into a session. Format and rules: `skills/aw-retro/SKILL.md`.
 | 2026-11-28 | run_29b9827d36fa | 876 / 5299 | 573 | 11570 | 13019 | wave 1, 8 PRs; +15 words from this retro; no convergence pass; start 53490 (tools 74.7k chars, skill listing 30k chars, instruction files 5.7k chars; no growth cause found) |
 | 2026-11-28 | run_b989e24a7d39 | 876 / 5288 | 584 | 13064 | 14524 | wave 2, 5 PRs; +1494 words in SKILL.md from the wave-2 merges (#85 #87 #82), this retro adds ~14; no convergence pass; start-context not measured |
 | 2026-11-28 | run_1aa10a63811a | 876 / 5288 | 584 | 13145 | 14605 | wave 3, 7 PRs; +81 words from this retro (3 sentences); no convergence pass; start-context not measured |
+| 2026-11-28 | run_c948533a6e8a | 876 / 5288 | 584 | 13089 | 14549 | final wave-run retro; no context file changed besides a 3-line ledger.sh edit; start 54521 (median, tools 74.7k chars, skill listing 30k, instruction files 5.7k; +1031 vs 53490, no growth cause in listed parts); no convergence pass |
 
 ## Watch list
 | id | root cause | kind | target | seen | last | status |
@@ -26,7 +27,7 @@ Never loaded into a session. Format and rules: `skills/aw-retro/SKILL.md`.
 | W8 | another session's review (non-Orca Claude session, ended) not findable via orca/ListAgents; found by transcript grep in ~/.claude/projects/<repo>; 5 min | rediscovery | session-handoff (no target; epic #29 reshapes the skills) | 1 | session main-82d03bf9 | watching: act only if it recurs |
 
 | W9 | spec for a state-owning script (rounds.sh, #39 subagent round state) listed read-side transitions, not write-command misuse; fix rounds each added a new edge (40 min + 10 min, 2 runs of PRs) | spec-gap | aw-specify | 3 | run_1aa10a63811a | recurred (#89: tests wrote constant bytes, only on success; 20 min): extended 2026-11-28 skills/aw-specify/SKILL.md step 2 with every writer path (success, failure, rewrite) and real-content tests; expect no sibling mediums on state-record PRs |
-| W10 | decide.sh request reports one decision-format violation per call (4 tries, 4 min) | back-and-forth | bin/decision_format.py | 1 | run_895c8ded04d4 | watching: collect all violations if it recurs |
+| W10 | decide.sh request reports one decision-format violation per call (4 tries, 4 min); main coordinator hit the 3-keyword cap twice (2 min) although the message and usage name it | back-and-forth | bin/decision_format.py | 2 | run_c948533a6e8a | watching: collect all violations if it recurs |
 | W11 | new git-fixture tests: default branch name and background repack race passed locally, failed on CI (8 + 10 min) | escaped | test fixtures | 2 | run_895c8ded04d4 | watching: add a shared fixture helper if a third appears |
 | W12 | leads reported route=lead where merge-pr prep routes reviewer (>400 lines); every reviewer-route PR had medium+ findings | escaped | aw-build route report | 1 | run_895c8ded04d4 | watching |
 | W13 | review-section writers (worker replace on a substring matched inside a backtick span wiped PR #77's body; a review worker reported done without the section landing in PR #68); 7 min | escaped | skills/aw-coordinate/task-template.md reviewer step | 1 | run_29b9827d36fa | fixed 2026-11-28 task-template.md reviewer step: expect line-leading replace plus a body self-check, no lost PR bodies |
@@ -36,6 +37,13 @@ Never loaded into a session. Format and rules: `skills/aw-retro/SKILL.md`.
 | W19 | gh/git chained after a cd into the scratchpad ran outside the repo, silently emptied files (3 workers, ~8 min; one wiped issue #71's body, guard gap = #88) | tool-failure | task-template.md common | 3 | run_b989e24a7d39 | fixed 2026-11-28 task-template.md common 'Shell:' line: expect no cwd-lost gh calls |
 | W20 | prep reruns full CI on every open PR after each unrelated merge (6 min wait on #82) | wait | bin/merge-pr.sh prep | 1 | run_b989e24a7d39 | watching: inbox #94, parked D1 in run_1aa10a63811a (skip when the merged base touches none of the PR's files) |
 | W21 | gh pr checks watch loop with a hand-written tab pattern never matched, ran its 30 min limit | wait | worker habit | 1 | run_b989e24a7d39 | watching: use gh pr checks --watch |
+
+| W26 | ledger.sh -f only accepted before the command; 3 specs (trial coordinator, 2 workers) wrote `add ... -f` | spec-gap | skills/aw-retro/ledger.sh | 1 | run_c948533a6e8a | fixed 2026-11-28 ledger.sh: -f accepted after the command too; expect no more -f errors |
+| W27 | install.sh run by hand with a scratch CLAUDE_CONFIG_DIR by a reviewer rewrote the real LaunchAgent plist (5 min, restore denied) | escaped | install.sh | 1 | run_c948533a6e8a | watching: inbox #78 (commented), mechanism belongs there |
+| W28 | merge-pr sweep keeps settled trial worktrees (trial/<n>-b, review branches) in another repo; removed by hand (3 min) | tool-failure | bin/merge-pr.sh sweep | 1 | run_c948533a6e8a | watching: sweep could key on branch PR state |
+| W29 | PR-body guard (wf_pr_body_check) rejects `E2E specs: none` while the gate picks specs for gate-script changes (3+8+3 min, 3 ledgers of the Ponytail trial) | overkill | kan-do profile / wf_pr_body_check | 1 | run_05d75c84a83a | watching: kan-do fact, inbox draft in report |
+| W30 | inbox-only scope rule absent: each wave's reviews filed ever-narrower edge cases in merge-pr.sh prep and guard.sh, so "do every new inbox issue before the release" never converged (16 new inbox issues over 3 waves) | back-and-forth | aw-coordinate (release scope) | 1 | run_c948533a6e8a | watching: user capped scope after wave 3; ties to W15/W18 |
+| W31 | auto mode denied a chained decide.sh answer plus send as Undermining Oversight | tool-failure | coordinator habit | 1 | run_c948533a6e8a | watching |
 
 | W16 | CHANGELOG Unreleased conflicts between parallel PRs (3 conflict-only fix workers); filed as #75 | missing-instruction | docs/releasing.md | 1 | run_29b9827d36fa | watching: inbox #75 |
 | W17 | settings come only from config files (WF_NO_WAIT_CI env ignored, 3 min); lead told to wait on a CONFLICTING PR (10 min) | rediscovery | tests / wave brief | 1 | run_29b9827d36fa | watching |
