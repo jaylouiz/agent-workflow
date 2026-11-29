@@ -9,7 +9,7 @@ Why waves: the main coordinator (the user's session) keeps its context small. It
 <What earlier waves merged, one line (PR numbers).>
 - <Inbox issues to triage first: "run `/aw-inbox` yourself for #a #b (you count as the user caller). What it routes joins this wave, unless it needs the user's input before any work can start: then park it with a decision request and report it.">
 - <#n: one line each: what it is, suggested lane, suggested batch, risk area, an answer the user already gave.>
-- <Default-branch CI: "check the latest completed full run; red is fixed forward in this wave", when the project runs one. Wait on a CI run only through a background until-loop on `gh run view --json status` reaching `completed` (`gh run watch` returns at once on a queued run), never by ending your turn idle.>
+- <Default-branch CI: "check the latest completed full run; red is fixed forward in this wave", when the project runs one. Wait on a CI run only through a background until-loop (sleep inside, with a timeout) on `gh run view <id> --json status -q .status` reaching `completed` (id from `gh run list --branch <default> --limit 1 --json databaseId`) (`gh run watch` returns at once on a queued run), never by ending your turn idle.>
 
 Lanes and batches above are the main coordinator's screening, given as hints: verify them in your own screening (section 1b) and relabel where needed.
 

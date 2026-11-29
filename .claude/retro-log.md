@@ -13,7 +13,7 @@ Never loaded into a session. Format and rules: `skills/aw-retro/SKILL.md`.
 | 2026-11-28 | run_b989e24a7d39 | 876 / 5288 | 584 | 13064 | 14524 | wave 2, 5 PRs; +1494 words in SKILL.md from the wave-2 merges (#85 #87 #82), this retro adds ~14; no convergence pass; start-context not measured |
 | 2026-11-28 | run_1aa10a63811a | 876 / 5288 | 584 | 13145 | 14605 | wave 3, 7 PRs; +81 words from this retro (3 sentences); no convergence pass; start-context not measured |
 | 2026-11-28 | run_c948533a6e8a | 876 / 5288 | 584 | 13089 | 14549 | final wave-run retro; no context file changed besides a 3-line ledger.sh edit; start 54521 (median, tools 74.7k chars, skill listing 30k, instruction files 5.7k; +1031 vs 53490, no growth cause in listed parts); no convergence pass |
-| 2026-11-29 | run_8f2390ce41a4 | 876 / 5288 | 584 | 13170 | 14630 | 3 PRs (#102 #104 #105); +25 words from this retro; start 53301 (median, -1220 vs 54521); no convergence pass |
+| 2026-11-29 | run_8f2390ce41a4 | 876 / 5288 | 584 | 13170 | 14630 | 3 PRs (#102 #104 #105); +25 words from this retro, +~45 from the filing rule added in review; start 53301 (median, -1220 vs 54521); no convergence pass |
 
 ## Watch list
 | id | root cause | kind | target | seen | last | status |
