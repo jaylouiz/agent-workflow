@@ -16,7 +16,7 @@
 #        <text>, a fixed string, when several are open) to `-> deferred #<n> (user, #<m> D<k>)`; nothing else in the body
 #        changes. Refuses (exit 1, nothing written) when the PR is not open or has no `## Review`, #<n> is not open or is
 #        an issue the PR closes, #<m> has no `decision-resolved D<k>` marker, no or several lines match, or the body
-#        changed since it was read; reads the body back after the write. A rerun on a line already deferred so: exit 0.
+#        changed since it was read; reads the body back after the write. A rerun on a line already deferred so: exit 0 (refused while another matching line is still open).
 #   merge-pr.sh prep <pr>
 #        refuse on a hold label, an open needs-decision, no `Closes #<n>` (opt-out: `No-issue: <reason>` or `Part of #<n>`), a
 #        failing review-check or a fix round without its delta-review (rounds.sh; subagent mode only: no round markers,
@@ -118,7 +118,8 @@ defer_line() { # defer_line <pr> <n> <m> D<k> [<text>]: the user deferred a revi
   [ "$got" -gt 0 ] 2>/dev/null || refuse "$d on #$m is not answered (no resolved marker): ask the user (decide.sh request), resolve, then defer"
   # one pass over the body: only `- [medium|high|critical]` lines inside ## Review whose text contains <text> (a fixed
   # string) are candidates; a CR (web-UI edit) stays at the line end; the body's last line keeps its missing newline
-  awk -v mark="$mark" -v text="$text" -v status="$status" '
+  DEFER_TEXT=$text awk -v mark="$mark" -v status="$status" '
+    BEGIN { text = ENVIRON["DEFER_TEXT"] } # not -v: awk would read backslash escapes in it
     function emit(s) { if (have) printf "%s\n", prev; prev = s; have = 1 }
     {
       line = $0; cr = ""; if (sub(/\r$/, "", line)) cr = "\r"
@@ -132,9 +133,10 @@ defer_line() { # defer_line <pr> <n> <m> D<k> [<text>]: the user deferred a revi
       raw[NR] = $0; crs[NR] = cr
     }
     END {
-      if (done) { print "already " dl > status; exit }
-      if (open != 1) {
-        s = (open ? "many" : (other ? "other " xl : "none"))
+      # already deferred so: a no-op only when no other matching line is still open (a rerun must not hide one)
+      if (done && !open) { print "already " dl > status; exit }
+      if (open != 1 || done) {
+        s = (done ? "mixed " dl : (open ? "many" : (other ? "other " xl : "none")))
         print s > status; for (i = 1; i <= open; i++) print "  " lines[i] > status; exit
       }
       for (i = 1; i <= NR; i++) {
@@ -149,6 +151,8 @@ defer_line() { # defer_line <pr> <n> <m> D<k> [<text>]: the user deferred a revi
     already*) echo "already deferred: $(sed '1s/^already //;q' "$status")"; exit 0 ;;
     ok*) ;;
     other*) refuse "the matching line is deferred to another issue or decision, not '$mark': $(sed '1s/^other //;q' "$status")" ;;
+    mixed*) refuse "$(sed '1s/^mixed //;q' "$status") is already deferred so, and a matching line is still -> open: pass a <text> that only the open one contains:
+$(tail -n +2 "$status")" ;;
     many) refuse "$(($(wc -l <"$status") - 1)) -> open lines in ## Review match: pass a <text> that only one contains:
 $(tail -n +2 "$status")" ;;
     *) refuse "no -> open finding line in ## Review${text:+ contains '$text'}$(awk '/^## Review[[:space:]]*$/{on=1;next} on&&/^## /{exit} on&&/-> *open[[:space:]]*$/{printf "\n  %s", $0}' "$b1")" ;;

@@ -80,8 +80,18 @@ eq "text matching none" "$(defer 7 9 5 D2 'gamma')" 1
 eq "text is a fixed string, not a regex" "$(defer 7 9 5 D2 'beta [x]')" 0
 eq "picked line deferred" "$(grep -c -- "beta \[x\] (b.sh:2) $MARK\$" "$T/body")" 1
 eq "other line still open" "$(grep -c -- 'alpha (a.sh:1) -> open$' "$T/body")" 1
+cp "$T/body" "$T/body.orig"; : >"$T/gh.log"
+eq "rerun without text, another line still open" "$(defer 7 9 5 D2)" 1
+has "names the still open line" "alpha (a.sh:1)"
+eq "still open: nothing written" "$(edits)" 0
+same "still open: body kept"
 eq "second line, same decision, by text" "$(defer 7 9 5 D2 alpha)" 0
 eq "both deferred" "$(grep -c -- "$MARK\$" "$T/body")" 2
+
+# a <text> with a backslash matches as a fixed string
+reset '## Review\nroute: lead · by: opus\n- [medium] path C:\\tmp\\x (a.sh:1) -> open\n- [medium] other (b.sh:1) -> open\n'
+eq "backslash text" "$(defer 7 9 5 D2 'C:\tmp\x')" 0
+eq "backslash line deferred" "$(grep -c -- "tmp.x (a.sh:1) $MARK\$" "$T/body")" 1
 
 # only ## Review counts: no open line there, an open line elsewhere stays
 reset '## Review\nroute: lead · by: opus\n- [high] y -> fixed abc\nlows: 0\n\n## Notes\n- [medium] z -> open\n'
