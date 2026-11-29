@@ -32,8 +32,11 @@
 # A --body-file path is resolved as the shell would (#88): $NAME / ${NAME} from assignments earlier in the same command
 # (`S=x;`, `export S=x`; not a prefix of the gh call itself), else the hook environment; a leading ~; a relative path after a
 # literal cd. A path it cannot resolve ($(..), ${S:-x}, $1, an unset variable) blocks. A resolved file that does not exist yet
-# (written in the same command) is allowed, and so is an inline body the shell builds at run time ("$(cat …)", "$VAR", an
-# ANSI-C $'…' word, a heredoc): they cannot be checked here. Exit 2 blocks.
+# (written in the same command) is allowed. An inline body that is exactly one `$(cat f)` / `$(< f)` (#97) is resolved the
+# same way and must exist and be readable now (cat on a missing file gives an empty body); any other body the shell builds at
+# run time ("$VAR", mixed text, an ANSI-C $'…' word, a heredoc) cannot be checked here and is allowed.
+# A call wrapped in `bash|sh|zsh -c '…'` (also -lc) is checked like a direct one, two levels deep (#96); the script sees the
+# assignments and the cwd of the command around it. Exit 2 blocks.
 set -uo pipefail
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
@@ -75,6 +78,14 @@ SQ, DQ, BS, NL = chr(39), chr(34), chr(92), chr(10)  # no literal quotes here: t
 HEREDOC = re.compile(r"<<(-?)[ \t]*(?:" + SQ + "([^" + SQ + r"]*)" + SQ + r"|\"([^\"]*)\"|\\?([^\s;&|()<>`" + DQ + SQ + BS + BS + "]+))")
 WORD_START = " \t\n;&|()"  # a `#` after one of these starts a comment
 FD = re.compile(r"(?:\d+|\{[A-Za-z_]\w*\})(?=[<>])")  # an fd word glued to its redirect (`2>x`, `{fd}>x`)
+CAT_MARK = re.compile(r"\$\(cat:([A-Za-z0-9+/=]*)\)")
+def cat_sub(raw):  # the text of a $( .. ) that only reads one file (cat f, cat -- f, < f): a marker word carrying the path (#97), else None
+    if re.fullmatch(r"cat:[A-Za-z0-9+/=]*", raw): return "$(" + raw + ")"  # already marked (a script quoted inside bash -c, #96)
+    m = re.fullmatch(r"\s*<\s*(.*?)\s*", raw, re.S) or re.fullmatch(r"\s*cat\s+(?:--\s+)?(.*?)\s*", raw, re.S)
+    if not m or re.search(r"[\n;&|<>`]", m.group(1)): return None  # a pipe, a list, a heredoc or another redirect: not one file
+    try: w = shlex.split(m.group(1))
+    except ValueError: return None
+    return "$(cat:" + base64.b64encode(w[0].encode()).decode() + ")" if len(w) == 1 else None
 def prep(text):  # one quote-aware scan: comments, line continuations and heredoc bodies go, ANSI-C strings and quoted substitutions are normalised so shlex can lex the rest
     n, pending = len(text), []  # pending: heredocs whose body starts after the next newline
     def bodies(i):  # i: just after a newline; skip the bodies (and delimiter lines) of the pending heredocs
@@ -107,7 +118,7 @@ def prep(text):  # one quote-aware scan: comments, line continuations and heredo
             elif text.startswith("$((", i):
                 j = arith(i + 1); out.append(text[i:j]); i = j
             elif text.startswith("$(", i):
-                i = scan(i + 2, True)[1]; out.append("$()")  # never lexed as a command in a word, so its quotes must not reach shlex
+                j = scan(i + 2, True)[1]; out.append(cat_sub(text[i + 2:j - 1]) or "$()"); i = j  # never lexed as a command in a word, so its quotes must not reach shlex
             elif ch == "`":
                 j = text.find("`", i + 1)
                 if j < 0: raise ValueError("unbalanced backtick")
@@ -142,7 +153,8 @@ def prep(text):  # one quote-aware scan: comments, line continuations and heredo
                 j = n if j < 0 else j + 1
                 out.append(text[i:j]); i = j
             elif ch == "$" and text.startswith("(", i + 1):
-                s, i = scan(i + 2, True); out.append("$(" + s + ")")
+                s, j = scan(i + 2, True); c = cat_sub(text[i + 2:j - 1]); i = j
+                out.append(DQ + c + DQ if c else "$(" + s + ")")  # quoted: the marker is one word for shlex
             elif ch == ")" and closer and depth == 0:
                 return "".join(out), i + 1
             elif ch == "#" and esc != i - 1 and (i == 0 or text[i - 1] in WORD_START):
@@ -221,6 +233,18 @@ def gh_help(s, g):  # gh prints help and runs nothing: a real -h/--help, not a f
 def pr_merge(s):  # gh [-R repo] pr [-R repo] merge …, not a help call
     return gh_cmd(argv(s)) == ("pr", "merge") and not gh_help(s, ("pr", "merge"))
 END = ("fi", "done", "esac", "}", "end")
+SHELLS = ("bash", "sh", "zsh")
+def script(a):  # the script of a `bash|sh|zsh -c` call, else None. Mirrors bash 3.2 / /bin/sh option parsing (#96, #114)
+    j, c = 1, False  # c: a -c / +c was seen among the options
+    while j < len(a):
+        t = a[j]
+        if t in ("--", "-"): j += 1; break  # end of options: the next word is the script (with -c), else a script file
+        if re.fullmatch(r"[-+][A-Za-z]+", t):  # a short bundle: every o / O in it takes its own next word (-oe, -eo, -ooe x y, -Oe, +Oo), c may sit anywhere in it (-co, -oc)
+            c = c or "c" in t[1:]
+            j += 1 + sum(k in "oO" for k in t[1:])
+        elif t.startswith("--"): j += 2 if t in ("--rcfile", "--init-file") else 1  # bash long options before -c (--norc, --login, --rcfile FILE)
+        else: break
+    return a[j] if c and j < len(a) else None  # a missing value or script: the shell errors out, nothing runs
 def merge_scan(text, depth=0):  # (has a real `gh pr merge`, another command follows one in the same call)
     try:
         ms, _ = clean_split(text)
@@ -234,12 +258,10 @@ def merge_scan(text, depth=0):  # (has a real `gh pr merge`, another command fol
         found = False
         if exe == "gh" and pr_merge(s):
             found = True
-        elif exe in ("bash", "sh", "zsh") and depth < 2:  # bash -c '…', bash -lc '…'
-            c = [j for j, t in enumerate(s[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", t)]
-            if c:
-                h, chained = merge_scan(s[c[0] + 1], depth + 1)
-                if chained: return True, True
-                found = h
+        elif exe in SHELLS and depth < 2 and script(argv(s)) is not None:  # bash -c '…', bash -lc '…', bash -c -- '…'
+            h, chained = merge_scan(script(argv(s)), depth + 1)
+            if chained: return True, True
+            found = h
         if found:
             has = True
             for later in ms[i + 1:]:
@@ -249,7 +271,9 @@ def merge_scan(text, depth=0):  # (has a real `gh pr merge`, another command fol
 if merge_scan(cmd)[1]: print("merge-chain\tnone\t-\t")
 def dyn(v):  # built by the shell at run time (command substitution, variable, heredoc): cannot be checked here
     return "$" in v or "`" in v or "<<" in v
-def inline(v):
+def inline(v):  # an inline body: checked as is, or a body file when it is exactly one $(cat f) (#97), else built at run time
+    m = CAT_MARK.fullmatch(v)
+    if m: return "catfile", base64.b64decode(m.group(1)).decode()
     return ("unverifiable", "") if dyn(v) else ("inline", base64.b64encode(v.encode()).decode())
 def body(s):
     for i, t in enumerate(s):
@@ -296,14 +320,15 @@ def track(s, env, cwd):  # apply what a segment sets for later ones: NAME=value 
     return cwd
 def resolve(kv, env, cwd):  # a body file path the shell would open, or ("unresolved", path) when the guard cannot know it (#88)
     k, v = kv
-    if k != "file" or v == "-": return kv
+    if k not in ("file", "catfile") or k == "file" and v == "-": return kv  # `cat -` reads stdin: unresolved below
     p = expand(v, env)
     if p is not None and not os.path.isabs(p): p = os.path.join(cwd, p) if cwd is not None else None
-    return ("file", p) if p is not None else ("unresolved", v)
-def findings(segs, seps):
-    env = {}
-    try: cwd = os.getcwd()
-    except OSError: cwd = None  # the session cwd is gone: a relative body-file path is unresolvable
+    return (k, p) if p is not None and v != "-" else ("unresolved", v)
+def findings(segs, seps, env=None, cwd="", depth=0):
+    env = {} if env is None else env
+    if cwd == "":
+        try: cwd = os.getcwd()
+        except OSError: cwd = None  # the session cwd is gone: a relative body-file path is unresolvable
 
     for raw, sep in zip(segs, seps):
         s = strip_env(raw)
@@ -326,6 +351,11 @@ def findings(segs, seps):
             yield "check-wait\tnone\t-\t"
         elif exe == "orca" and s[1:2] == ["orchestration"] and sep == "&" and s[2:3] == ["ask"]:
             yield "trailing-amp\tnone\t-\t"
+        elif exe in SHELLS and depth < 2 and script(a) is not None:  # bash -c '…': the wrapped calls are checked as if written here (#96)
+            try: inner = clean_split(script(a))
+            except ValueError: yield "unparsable\tnone\t-\t"
+            else:
+                for f in findings(*inner, env=dict(env), cwd=cwd, depth=depth + 1): yield f  # a copy: the script sees the outer assignments and cwd
         cwd = track(s, env, cwd)
 # One view: prep() (comments, heredoc bodies and line continuations gone, quotes normalised) lexed by shlex. A command it
 # still cannot lex is reported as `unparsable` (the shell part warns; D2 on #36), never dropped silently.
@@ -398,7 +428,12 @@ project_check() { # project_check <body file> <target repo>: the session repo's 
 
 while IFS=$'\t' read -r kind bkind repo value; do
   # A body file the guard cannot locate would skip every check below (an empty $S/body.md once wiped a spec, #88): fail closed.
-  [ "$bkind" = unresolved ] && block "cannot tell which file '--body-file $value' names (a variable or substitution built at run time, or a relative path after a cd it cannot follow), so the body checks would be skipped. Use a literal path, or set the variable in the same command (S=/dir; gh … --body-file \$S/body.md)."
+  [ "$bkind" = unresolved ] && block "cannot tell which file '$value' names (in --body-file or --body \"\$(cat …)\") (a variable or substitution built at run time, or a relative path after a cd it cannot follow), so the body checks would be skipped. Use a literal path, or set the variable in the same command (S=/dir; gh … --body-file \$S/body.md)."
+  # `--body "$(cat f)"` (#97): cat on a missing or unreadable file yields an empty body, so the file must be there now.
+  if [ "$bkind" = catfile ]; then
+    { [ -f "$value" ] && [ -r "$value" ]; } || block "the body reads '$value' with \$(cat …), but that file does not exist or cannot be read yet: the body would be empty. Write the file in an earlier call, then pass it with --body-file."
+    bkind=file
+  fi
   case "$kind" in
     unparsable)
       # Valid bash this lexer cannot read, or a command the shell rejects too: fail open, but say so (D2 on #36).
