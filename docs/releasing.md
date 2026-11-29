@@ -42,39 +42,67 @@ numbers (`.claude/test-docs.sh` checks them), also in `CHANGELOG.md`: log a rais
 the new version against this workflow and asks before it changes anything. Users get the result through
 `install.sh --update`.
 
+## When a release is due
+
+When `## [Unreleased]` has entries and the merges of a run are done, at the run's end (the profile's
+"Orchestration" says who asks). A **Breaking** entry is released in the same run, so `install.sh --update` can print it;
+otherwise a release can wait for more entries, but not across runs without a reason.
+
 ## Cutting a release
 
-Run from a clean checkout of `main`. `X.Y.Z` is the new version, without the `v`.
+`bin/release.sh` does it, from a clean, up-to-date checkout of `main` (the main checkout). Dry run first:
 
-1. Be up to date and green: `git switch main && git pull --ff-only && git status --short` prints nothing; the last
-   `test` run on `main` is green (`gh run list --branch main --workflow test --limit 1`); `bash test.sh` passes.
-2. Check the supported versions: `bash -c '. bin/lib.sh; echo "ORCA_MIN=$ORCA_MIN ORCA_TESTED=$ORCA_TESTED GH_MIN=$GH_MIN"'`.
-   `ORCA_TESTED` should be the Orca version in use (`orca --version`); if Orca is newer, run `/aw-orca-review` first.
-   A minimum that went up since the last release needs its Breaking entry.
-3. Pick the version from the Unreleased section with the table above (any `Breaking` entry: major). The first
-   release is `1.0.0`.
-4. Edit `CHANGELOG.md`: rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` (today) and put a new, empty
-   `## [Unreleased]` above it. Keep `### Breaking` first in the section. Remove empty subsections, merge a subsection
-   heading that appears twice (left by the `union` merge) and drop a line that appears twice.
+```sh
+bash bin/release.sh --dry-run             # checks, the proposed version and why, the notes; changes nothing
+bash bin/release.sh                       # the release
+bash bin/release.sh --bump major          # or --version X.Y.Z: overrides the proposal
+```
+
+It refuses (every reason listed) on another branch, a dirty tree, a branch behind or ahead of `origin`, CI on HEAD
+red, running or absent, an empty Unreleased section, an existing tag, and what this repo's `wf_release_check` in
+`.claude/issue-workflow.sh` refuses (here: an Orca newer than `ORCA_TESTED`, run `/aw-orca-review` first). Then:
+
+1. It proposes the version from the Unreleased section with the table above (any `Breaking` entry: major; `Added`,
+   `Changed`, `Deprecated`, `Removed`: minor; `Fixed`, `Security` only: patch). The first release is `1.0.0`. The
+   proposal reads headings, not content: a removal without a `Breaking` entry stays minor, so check the table and
+   override when an entry is filed under the wrong heading (better: fix the entry first).
+2. It renames `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` (today) under a new, empty `## [Unreleased]`, with
+   `### Breaking` first, a subsection heading that appears twice (left by the `union` merge) merged, a line that
+   appears twice dropped and empty subsections removed (`bin/changelog.py cut`).
    An open pull request that added a line under the old `## [Unreleased]` gets it moved under `## [X.Y.Z]` when it
    merges `main` (cleanly, without a conflict): `merge-pr.sh prep` refuses it then, and its fix moves the line back
    under `## [Unreleased]`.
-5. Commit and push: `git commit -am "chore(release): vX.Y.Z"` and `git push origin main` (a docs-only commit goes
-   straight to `main`), then wait for its `test` run to turn green.
-6. Tag that commit and push the tag: `git tag -a vX.Y.Z -m "vX.Y.Z"` and `git push origin vX.Y.Z`.
-7. Write the release notes from the section and create the GitHub release:
+3. It commits `chore(release): vX.Y.Z`, pushes it to `main` and waits for its CI to turn green.
+4. It tags that commit `vX.Y.Z` (annotated), pushes the tag and creates the GitHub release with the section as notes.
+   It prints the release URL.
 
-   ```sh
-   awk '/^## \[/{p = ($2 == "[X.Y.Z]")} p' CHANGELOG.md | tail -n +2 >/tmp/notes.md
-   gh release create vX.Y.Z --title "vX.Y.Z" --notes-file /tmp/notes.md
-   ```
+A run that stopped half-way (CI red or cancelled on the release commit, a failed push) resumes when rerun while HEAD is
+still the release commit: it tags it once its CI is green, pushes a tag that is only local and creates a missing
+GitHub release. A workflow that skips CHANGELOG-only commits shows no run: rerun with `--no-ci`. A minimum that went
+up since the last release (`ORCA_MIN`, `GH_MIN`) needs its Breaking entry before the release: the script does not
+check that.
 
-8. Check it the way a user gets it, in a throwaway clone and config dir (never against the real `~/.claude`):
+### Finishing by hand
 
-   ```sh
-   d=$(mktemp -d) && git clone -q https://github.com/jaylouiz/agent-workflow.git "$d/aw"
-   git -C "$d/aw" describe --tags --match 'v[0-9]*'     # prints vX.Y.Z
-   CLAUDE_CONFIG_DIR="$d/claude" bash "$d/aw/install.sh" --check
-   ```
+When commits landed after an untagged release commit (a fix for its red CI, a merged PR), the script refuses: which
+commit gets the tag is a choice. `R` is the release commit (`git log --grep 'chore(release): vX.Y.Z'`):
+
+- Tag `R` when its CI is green or the failure was a flake (re-run it first). Later commits go into the next release.
+- Tag a later green commit `C` instead when `R` is broken: the commits in `git log R..C` then ship as vX.Y.Z, so each
+  user-visible one needs its line under `## [X.Y.Z]`, not under Unreleased (`Changelog: released-edit` on its PR).
+
+```sh
+git tag -a vX.Y.Z -m "vX.Y.Z" <R or C> && git push origin vX.Y.Z
+python3 bin/changelog.py notes CHANGELOG.md X.Y.Z >/tmp/notes.md
+gh release create vX.Y.Z --verify-tag --title "vX.Y.Z" --notes-file /tmp/notes.md
+```
+
+Afterwards, check it the way a user gets it, in a throwaway clone and config dir (never against the real `~/.claude`):
+
+```sh
+d=$(mktemp -d) && git clone -q https://github.com/jaylouiz/agent-workflow.git "$d/aw"
+git -C "$d/aw" describe --tags --match 'v[0-9]*'     # prints vX.Y.Z
+CLAUDE_CONFIG_DIR="$d/claude" bash "$d/aw/install.sh" --check
+```
 
 A wrong tag that was already pushed is not moved: fix forward with a patch release.

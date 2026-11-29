@@ -49,6 +49,10 @@
 - runner: Orca; max workers: the default 3 (`WF_MAX_WORKERS`)
 - executable facts: `.claude/issue-workflow.sh` (risk globs, verify via `test.sh`, after-merge); no build, deploy check or PR-body check
 - merge gate: no pre-merge hook; CI as under "Verification". `merge-pr.sh prep` runs `wf_verify`; `merge-pr.sh after` fast-forwards the main checkout and reruns `install.sh` when `skills/*` dirs or `install.sh` changed.
+- release: at a run's end, after its last merge, when `## [Unreleased]` in `CHANGELOG.md` has entries (when it is due:
+  `docs/releasing.md`). The coordinator runs `bin/release.sh --dry-run` in the main checkout and puts its plan (version,
+  reason, notes) in the final report as a question; on the user's go it runs `bin/release.sh` there (a tag and a GitHub
+  release are outward-facing: never without that go, unless the user's hand-off asked for the release).
 
 ## Retro
 

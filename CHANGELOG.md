@@ -9,6 +9,10 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ### Added
 
+- `bin/release.sh` cuts a release (#119): it proposes the version from `## [Unreleased]`, moves the entries under the
+  new version, commits, pushes, waits for CI, tags and creates the GitHub release; `--dry-run` shows the plan first. It
+  refuses a dirty tree, another branch, a branch behind `origin`, red CI on HEAD or an empty Unreleased section. A repo
+  can add its own check with `wf_release_check` in `.claude/issue-workflow.sh`. Steps: docs/releasing.md.
 - `merge-pr.sh defer <pr> <n> <m> D<k> [<text>]` marks a review finding the user deferred (#103): it rewrites the one
   `-> open` line of the PR body's `## Review` to `-> deferred #<n> (user, #<m> D<k>)` after checking that decision D<k>
   on #<m> was answered, and changes nothing else in the body. `review-check` and `prep` accept a deferral only in that
