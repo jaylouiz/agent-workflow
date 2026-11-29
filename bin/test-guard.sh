@@ -155,7 +155,8 @@ $ATTR
 EOF
 )\""
 expect 0 "heredoc body with inner quotes" "$HEREDOC_CMD"
-expect 0 "body from command substitution" 'gh pr create --title x --body "$(cat body.md)"'
+expect 2 "body from \$(cat missing file) blocks (#97)" 'gh pr create --title x --body "$(cat body.md)"'
+expect 0 "body from \$(cat good file)" 'gh pr create --title x --body "$(cat good.md)"'
 expect 0 "body from variable" 'gh pr create --title x --body "$BODY"'
 expect 2 "check --wait with 2>&1 (V3)" "orca orchestration check --wait --timeout-ms 5 2>&1"
 expect 0 "ask with 2>&1 piped" "orca orchestration ask --to x --body y 2>&1 | tail -3"
@@ -577,6 +578,71 @@ GUARD_TEST_DIR=/nonexistent expect 0 "a prefix assignment of the gh call does no
 expect 2 "a prefix assignment, nothing in the environment: unresolvable" "GUARD_UNSET_VAR_X=$T gh issue edit 1 --body-file \$GUARD_UNSET_VAR_X/empty.md"
 expect 0 "resolved but missing at hook time" "S=$T; gh issue edit 1 --body-file \$S/later.md"
 expect 0 "--body-file - is stdin" "gh issue edit 1 --body-file - <$T/plain.md"
+
+# #96: a guarded call wrapped in bash|sh|zsh -c is checked like a direct one
+expect 2 "zsh -c pr create without body" "zsh -c \"gh pr create --title x\""
+expect 0 "bash -c pr create good body" "bash -c 'gh pr create --title x --body-file $T/good.md'"
+expect 2 "bash -c pr create no Closes" "bash -c 'gh pr create --title x --body-file $T/no-closes.md'"
+expect 2 "bash -c issue edit empty body-file" "bash -c 'gh issue edit 1 --body-file $T/empty.md'"
+expect 2 "sh -c issue edit empty" "sh -c 'gh issue edit 1 --body-file $T/empty.md'"
+expect 2 "bash -lc issue edit empty" "bash -lc 'gh issue edit 1 --body-file $T/empty.md'"
+expect 2 "/bin/zsh -c issue edit empty" "/bin/zsh -c 'gh issue edit 1 --body-file $T/empty.md'"
+expect 2 "bash -c after cd &&" "cd /tmp && bash -c 'gh issue edit 1 --body-file $T/empty.md'"
+expect 0 "bash -c issue edit good" "bash -c 'gh issue edit 1 --body-file $T/plain.md'"
+expect 2 "bash -c unmarked comment" "bash -c 'gh issue comment 5 --body plain'"
+expect 0 "bash -c marked comment" "bash -c 'gh issue comment 5 --body-file $T/marked.md'"
+expect 2 "bash -c pr edit fragment" "bash -c 'gh pr edit 5 --body-file $T/no-closes.md'"
+expect 2 "bash -c check --wait" "bash -c 'orca orchestration check --wait'"
+expect 2 "bash -c unresolvable body-file" "bash -c 'gh issue edit 1 --body-file \$(mktemp)'"
+expect 2 "outer S= inherited by a double-quoted script" "S=$T; bash -c \"gh issue edit 1 --body-file \$S/empty.md\""
+expect 0 "outer S= inherited, good file" "S=$T; bash -c \"gh issue edit 1 --body-file \$S/plain.md\""
+expect 2 "inner cd followed" "bash -c 'cd $T && gh issue edit 1 --body-file empty.md'" /
+expect 2 "inner assignment followed" "bash -c 'S=$T; gh issue edit 1 --body-file \$S/empty.md'"
+expect 0 "bash -c help call" "bash -c 'gh pr create --help'"
+expect 2 "nested twice" "bash -c \"zsh -c 'gh issue edit 1 --body-file $T/empty.md'\""
+expect 0 "nested three times is not followed" "bash -c \"zsh -c \\\"sh -c 'gh issue edit 1 --body-file $T/empty.md'\\\"\""
+expect 0 "bash -c echo mentions pr create" "bash -c 'echo gh pr create'"
+expect 0 "bash script file" "bash script.sh gh pr create"
+expect 0 "bash -c with no script" "bash -c"
+expect 2 "bash -c then a direct bad call" "bash -c 'echo hi'; gh issue edit 1 --body-file $T/empty.md"
+
+# #97: an inline body that is one $(cat file) / $(<file) is checked like --body-file, failing closed
+expect 2 "issue edit \$(cat empty)" "gh issue edit 1 --body \"\$(cat $T/empty.md)\""
+expect 2 "issue edit \$(cat blank)" "gh issue edit 1 --body \"\$(cat $T/blank.md)\""
+expect 0 "issue edit \$(cat good)" "gh issue edit 1 --body \"\$(cat $T/plain.md)\""
+expect 2 "issue create -b \$(cat empty)" "gh issue create --title t -b \"\$(cat $T/empty.md)\""
+expect 2 "--body=\$(cat empty)" "gh issue edit 1 --body=\"\$(cat $T/empty.md)\""
+expect 2 "unquoted \$(cat empty)" "gh issue edit 1 --body \$(cat $T/empty.md)"
+expect 2 "\$(<empty)" "gh issue edit 1 --body \"\$(<$T/empty.md)\""
+expect 2 "\$(< empty) with spaces" "gh issue edit 1 --body \"\$( < $T/empty.md )\""
+expect 2 "cat with a quoted path" "gh issue edit 1 --body \"\$(cat '$T/empty.md')\""
+expect 2 "cat -- path" "gh issue edit 1 --body \"\$(cat -- $T/empty.md)\""
+expect 2 "missing file blocks" "gh issue edit 1 --body \"\$(cat $T/later.md)\""
+expect 2 "a directory blocks" "gh issue edit 1 --body \"\$(cat $T)\""
+expect 2 "cat - (stdin) blocks" "gh issue edit 1 --body \"\$(cat -)\" <$T/plain.md"
+expect 2 "pr create \$(cat no-closes)" "gh pr create --title x --body \"\$(cat $T/no-closes.md)\""
+expect 2 "pr create \$(cat no-attr)" "gh pr create --title x --body \"\$(cat $T/no-attr.md)\""
+expect 0 "pr create \$(cat good)" "gh pr create --title x --body \"\$(cat $T/good.md)\""
+expect 2 "pr edit \$(cat fragment)" "gh pr edit 5 --body \"\$(cat $T/no-closes.md)\""
+expect 2 "issue comment \$(cat unmarked)" "gh issue comment 5 --body \"\$(cat $T/plain.md)\""
+expect 0 "issue comment \$(cat marked)" "gh issue comment 5 --body \"\$(cat $T/marked.md)\""
+expect 2 "issue comment \$(cat long marked) fails decide.sh check" "gh issue comment 5 --body \"\$(cat $T/marked-long.md)\""
+expect 2 "S=dir; \$(cat \$S/empty)" "S=$T; gh issue edit 1 --body \"\$(cat \$S/empty.md)\""
+expect 2 "cd dir && \$(cat relative empty)" "cd $T && gh issue edit 1 --body \"\$(cat empty.md)\"" /
+expect 0 "cd dir && \$(cat relative good)" "cd $T && gh issue edit 1 --body \"\$(cat plain.md)\"" /
+HOME=$T expect 2 "\$(cat ~/empty)" "gh issue edit 1 --body \"\$(cat ~/empty.md)\""
+expect 2 "unresolvable \$(cat \$(mktemp))" "gh issue edit 1 --body \"\$(cat \$(mktemp))\""
+expect 2 "unresolvable \$(cat \$1)" "gh issue edit 1 --body \"\$(cat \$1)\""
+expect 2 "unresolvable \$(cat unset var)" "gh issue edit 1 --body \"\$(cat \$GUARD_UNSET_VAR_X/a.md)\""
+expect 0 "two files: not the one-file shape, unverifiable" "gh issue edit 1 --body \"\$(cat $T/empty.md $T/plain.md)\""
+expect 0 "mixed text: unverifiable" "gh issue edit 1 --body \"intro \$(cat $T/empty.md)\""
+expect 0 "another command: unverifiable" "gh issue edit 1 --body \"\$(head -5 $T/empty.md)\""
+expect 0 "cat piped: unverifiable" "gh issue edit 1 --body \"\$(cat $T/empty.md | tr a b)\""
+expect 0 "\$BODY: unverifiable" "gh issue edit 1 --body \"\$BODY\""
+expect 2 "bash -c with \$(cat empty) (#96 + #97)" "bash -c 'gh issue edit 1 --body \"\$(cat $T/empty.md)\"'"
+expect 2 "double-quoted bash -c with \$(cat empty)" "bash -c \"gh issue edit 1 --body \\\"\$(cat $T/empty.md)\\\"\""
+expect 0 "bash -c with \$(cat good)" "bash -c 'gh issue edit 1 --body \"\$(cat $T/plain.md)\"'"
+expect 0 "--title \$(cat empty) is no body" "gh issue edit 1 --title \"\$(cat $T/empty.md)\" --body-file $T/plain.md"
 
 # mentions only
 expect 0 "commit message mentions pr create" "git commit -m \"gh pr create later\""
