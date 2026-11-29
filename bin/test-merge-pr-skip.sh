@@ -85,6 +85,20 @@ eq "skip candidate, verify fails: exit 64, nothing pushed, worktree reset" "$rc:
 eq "... no record for this base" "$(cut -d' ' -f2 "$gd/prep-skip")" "$(git -C "$R/origin.git" rev-parse main~1)"
 prep; eq "... the rerun verifies and skips" "$rc:$(has '^verify-ok'):$(has '^skip CI round')" "0:1:1"
 
+# 3b. the other NOT READY exits of a skip candidate reset too: a verify that changes a tracked file, an install that does
+main_commit eval 'echo d2 >d2'
+cp "$R/main/.claude/issue-workflow.sh" "$T/cfg"
+echo 'wf_verify() { echo x >>b; echo verify-rewrote; }' >>"$R/main/.claude/issue-workflow.sh"
+prep
+eq "skip candidate, verify changes a tracked file: NOT READY, worktree back on the pushed head, nothing pushed" "$rc:$(has '^verify or build changed tracked files'):$(git -C "$R/wt" rev-parse HEAD):$(remote)" "1:1:$head0:$head0"
+git -C "$R/wt" checkout -q -- b; cp "$T/cfg" "$R/main/.claude/issue-workflow.sh"
+echo 'wf_install() { echo x >>b; }' >>"$R/main/.claude/issue-workflow.sh"
+main_commit eval 'echo "{}" >package.json'
+prep
+eq "skip candidate, install changes a tracked file: NOT READY, worktree back on the pushed head, nothing pushed" "$rc:$(has '^wf_install changed tracked files'):$(git -C "$R/wt" rev-parse HEAD):$(remote)" "1:1:$head0:$head0"
+git -C "$R/wt" checkout -q -- b; cp "$T/cfg" "$R/main/.claude/issue-workflow.sh"
+prep; eq "... the rerun skips" "$rc:$(has '^skip CI round')" "0:1"
+
 # 4. overlap: the base changes a file the PR changes too: today's full round (push), with the reason
 pr_commit eval 'echo pr >>shared'; head1=$(remote)
 main_commit eval 'echo base >shared.new; mv shared.new shared; echo s >>shared'

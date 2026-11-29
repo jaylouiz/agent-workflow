@@ -539,17 +539,20 @@ case "$cmd" in
       [ -z "$noskip" ] || echo "no CI skip: $noskip"
     fi
     skip_reset() { git -C "$wt" reset -q --keep "$premerge" 2>/dev/null; } # back to the pushed head, allowed local changes kept
+    # a skip candidate's stop (NOT READY, die) leaves the worktree on the pushed head, so the rerun can still skip
+    skip_undo() { [ -z "$skipci" ] || skip_reset || echo "note: $wt could not go back to $(git -C "$wt" rev-parse --short "$premerge") (local changes in files the base changed): the local merge stays, the next prep pushes it"; }
     # a worktree with its own node_modules misses dependencies the merge brought in (verify: command not found)
     # (regen_conflict installed already: not again, but its install's tracked changes are checked the same way)
     # captured first: `git diff | grep -q` under pipefail reads as no match once grep exits before git is done (a diff
     # longer than the pipe buffer: SIGPIPE, 141), and the install was skipped (#93)
     merged_files=""; [ $behind = 0 ] || merged_files=$(git -C "$wt" diff --name-only "$premerge" HEAD)
     if [ $behind = 1 ] && wf_has wf_install && grep -qxE 'package(-lock)?\.json' <<<"$merged_files"; then
-      [ -n "${regen_installed:-}" ] || (cd "$wt" && wf_run wf_install) || { [ -z "$skipci" ] || skip_reset; die "dependency install failed in $wt (nothing pushed)"; }
+      [ -n "${regen_installed:-}" ] || (cd "$wt" && wf_run wf_install) || { skip_undo; die "dependency install failed in $wt (nothing pushed)"; }
       # an install that rewrites a committed file (a lockfile out of sync with package.json): verify would run on a tree
       # the push does not carry. A setup-made path the project allows (WF_DIRTY_OK_GLOBS) stays allowed.
       inst=$(dirty_paths "$wt" --tracked)
       if [ -n "$inst" ]; then
+        skip_undo
         printf 'NOT READY #%s:\nwf_install changed tracked files in %s: %s: commit them, or name a setup-made path in WF_DIRTY_OK_GLOBS, then rerun prep (base merged locally, nothing pushed)\n' "$pr" "$wt" "$(short_list <<<"$inst")"
         exit 1
       fi
@@ -591,14 +594,15 @@ case "$cmd" in
         { untracked "$wt" | LC_ALL=C comm -13 <(printf '%s\n' "$ut_pre") -; [ -z "$own_pre" ] || printf '%s\n' "$own_pre"; } >"$gitdir/prep-output.new"
         own_output_write "$wt" "$gitdir/prep-output" "$gitdir/prep-output.new"; rm -f "$gitdir/prep-output.new"
       }
-      (cd "$wt" && wf_run wf_verify) || { rm -f "$idxcopy"; record_own; [ -z "$skipci" ] || skip_reset; die "verify failed on the head in $wt (nothing pushed)"; }
+      (cd "$wt" && wf_run wf_verify) || { rm -f "$idxcopy"; record_own; skip_undo; die "verify failed on the head in $wt (nothing pushed)"; }
       if wf_has wf_build_needed && (cd "$wt" && wf_build_needed "origin/$base"); then
-        (cd "$wt" && wf_run wf_build) || { rm -f "$idxcopy"; record_own; [ -z "$skipci" ] || skip_reset; die "build failed on the head in $wt (nothing pushed)"; }
+        (cd "$wt" && wf_run wf_build) || { rm -f "$idxcopy"; record_own; skip_undo; die "build failed on the head in $wt (nothing pushed)"; }
       fi
       touched_after=$(touched); rm -f "$idxcopy"
       record_own
       dirt=$(dirty_paths "$wt" --tracked)
       if [ -n "$dirt" ]; then
+        skip_undo
         printf 'NOT READY #%s:\nverify or build changed tracked files in %s: %s: the head is not the tree that passed; commit or discard them, then rerun prep (nothing pushed)\n' "$pr" "$wt" "$(short_list <<<"$dirt")"
         exit 1
       fi
@@ -611,7 +615,7 @@ case "$cmd" in
     rm -f "$idxcopy"
     # optional profile check on every prep, also when nothing is pushed (a lead's or fixer's own run can be scoped, e.g.
     # vitest --changed); on the merged tree, before the push or the skip's reset
-    if wf_has wf_prep_check; then (cd "$wt" && wf_run wf_prep_check "origin/$base") || { [ -z "$skipci" ] || skip_reset; die "wf_prep_check failed in $wt (nothing merged): route to a fix worker"; }; fi
+    if wf_has wf_prep_check; then (cd "$wt" && wf_run wf_prep_check "origin/$base") || { skip_undo; die "wf_prep_check failed in $wt (nothing merged): route to a fix worker"; }; fi
     if [ -n "$skipci" ]; then
       if skip_reset; then
         echo "skip CI round: origin/$base touched none of the PR's files ($skipci): merged tree verified locally, not pushed; GitHub merges head $(git -C "$wt" rev-parse --short=7 HEAD), whose CI decides"
