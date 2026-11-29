@@ -35,13 +35,17 @@ def section(lines, name):
 
 def parse(body):
     """[(subsection or None, [item, ...])] in first-seen order, subsections merged, items deduplicated.
-    An item is a `- `/`* ` line with the indented lines below it, or a paragraph of other lines."""
+    An item is a `- `/`* ` line with the lines below it up to the next such line, heading or unindented paragraph (blank
+    lines and indented paragraphs inside it kept), or a paragraph of other lines. A ``` fence belongs to its item whole."""
     groups, cur, item = {}, None, None
     order = []
+    fence, blank = False, False
 
     def flush():
         nonlocal item
         if item is not None:
+            while item and not item[-1].strip():
+                item.pop()
             text = "\n".join(item)
             if text not in groups[cur]:
                 groups[cur].append(text)
@@ -54,31 +58,50 @@ def parse(body):
 
     enter(None)
     for line in body:
+        line = line.rstrip()
+        if fence:
+            item.append(line)
+            fence = not line.lstrip().startswith("```")
+            continue
         if line.startswith("### "):
             flush()
             cur = line[4:].strip()
             enter(cur)
-        elif not line.strip():
+        elif not line:
+            if item is not None:
+                item.append(line)
+            blank = True
+            continue
+        elif re.match(r"^[-*] ", line) or item is None or (blank and not line[0].isspace()):
             flush()
-        elif re.match(r"^[-*] ", line) or item is None:
-            flush()
-            item = [line.rstrip()]
+            item = [line]
         else:
-            item.append(line.rstrip())
+            item.append(line)
+        if item is not None and line.lstrip().startswith("```"):
+            fence = True
+        blank = False
     flush()
     first = ["Breaking"] if "Breaking" in groups else []
     rest = [n for n in order if n is not None and n != "Breaking"]
     return [(n, groups[n]) for n in [None] + first + rest if groups[n]]
 
 
+def bullet(item):
+    return re.match(r"^[-*] ", item) is not None and "\n\n" not in item
+
+
 def render(groups):
+    """Tight bullets one per line; a blank line around a paragraph or an item with blank lines inside."""
     out = []
     for name, items in groups:
         if out:
             out.append("")
         if name is not None:
             out += ["### " + name, ""]
-        out += items
+        for i, it in enumerate(items):
+            if i and not (bullet(items[i - 1]) and bullet(it)):
+                out.append("")
+            out += it.split("\n")
     return out
 
 

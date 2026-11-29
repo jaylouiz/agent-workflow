@@ -31,7 +31,7 @@ new_repo() { # new_repo <changelog text>: a fresh bare origin and a clone at $R/
   git init -q --bare "$R/origin.git"
   (cd "$R/seed" && git init -q && printf '%s' "$1" >CHANGELOG.md && git add -A && git commit -qm init &&
     git remote add origin "$R/origin.git" && git push -q origin main) || exit 1
-  [ -z "${2:-}" ] || git -C "$R/seed" tag -a "$2" -m "$2" && git -C "$R/seed" push -q origin --tags
+  if [ -n "${2:-}" ]; then git -C "$R/seed" tag -a "$2" -m "$2" && git -C "$R/seed" push -q origin --tags || exit 1; fi
   git clone -q "$R/origin.git" "$R/main" 2>/dev/null
   rm -f "$T/ci" "$T"/ci-* "$T/released"/* "$T/notes.md" "$T/gh.log"
 }
@@ -127,7 +127,7 @@ eq "dry run: exit 0, nothing changed" "$(rel --dry-run >/dev/null; echo $?):$(gi
 eq "dry run: no release created" "$(grep -c 'release create' "$T/gh.log")" 0
 eq "dry run: the notes are the cleaned section" "$(rel --dry-run | sed -n '/^  notes:/,$p' | sed -n 2,4p)" "$(printf '    ### Breaking\n    \n    - gone: do this')"
 eq "--bump overrides" "$(rel --dry-run --bump patch | first)" "release.sh: v1.2.3 -> v1.2.4 (cut: a Breaking entry; overridden to patch) on main at $(git -C "$R/main" rev-parse --short HEAD)"
-eq "--version overrides" "$(rel --dry-run --version v3.0.0 | first | cut -d' ' -f2-4)" "v1.2.3 -> v3.0.0"
+eq "--version overrides" "$(rel --dry-run --version v3.0.0 | first | cut -d' ' -f2-11)" "v1.2.3 -> v3.0.0 (cut: a Breaking entry; overridden to v3.0.0)"
 eq "--version not above the latest" "$(refused --dry-run --version 1.2.3)" "$(printf 'v1.2.3 is not above the latest version v1.2.3\ntag v1.2.3 exists already')"
 eq "--bump and --version together: usage" "$(rel --bump major --version 1.0.0 >/dev/null; echo $?)" 64
 git -C "$R/main" switch -q -c feat/x
@@ -147,11 +147,13 @@ echo failure >"$T/ci"; eq "refuses red CI on HEAD" "$(refused)" "CI is red on HE
 echo running >"$T/ci"; eq "refuses running CI" "$(refused)" "CI is still running on HEAD ${h:0:7}: rerun when it is done"
 echo none >"$T/ci"; eq "refuses no CI run" "$(refused)" "no CI run on HEAD ${h:0:7} (wait for it, or --no-ci for a repo without CI)"
 eq "--no-ci skips it" "$(rel --dry-run --no-ci | tail -1)" "release.sh: dry run, nothing changed"
+echo cancelled >"$T/ci"; eq "refuses cancelled CI" "$(refused)" "CI was cancelled on HEAD ${h:0:7} (test: cancelled): rerun the workflow, then release.sh"
 echo fail >"$T/ci"; eq "refuses unreadable CI" "$(refused)" "cannot read the CI runs of HEAD ${h:0:7} (gh auth status?)"
 rm "$T/ci"
 mkdir -p "$R/main/.claude" && echo 'wf_release_check() { echo "no v$1 today"; return 1; }' >"$R/main/.claude/issue-workflow.sh"
 (cd "$R/main" && git add -A && git commit -qm hook && git push -q origin main)
 eq "refuses what wf_release_check refuses" "$(refused)" "wf_release_check: no v2.0.0 today"
+eq "a refusing hook's text once" "$(rel | grep -c 'no v2.0.0 today')" 1
 (cd "$R/main" && git rm -q .claude/issue-workflow.sh && git commit -qm unhook && git push -q origin main)
 git -C "$R/main" tag v2.0.0
 eq "refuses an existing tag" "$(refused)" "tag v2.0.0 exists already"
@@ -178,7 +180,24 @@ new_repo '# Changelog
 
 - first
 '
-eq "first release is 1.0.0" "$(rel --dry-run | first | cut -d' ' -f2-3)" "v1.0.0 (cut:"
+eq "first release is 1.0.0" "$(rel --dry-run | first | cut -d' ' -f2-5)" "v1.0.0 (cut: first release)"
+eq "first release: --bump does not apply" "$(rel --dry-run --bump major | first | cut -d' ' -f2-5)" "v1.0.0 (cut: first release)"
+
+git -C "$R/main" remote add fork https://github.com/acme/fork.git
+rm -f "$T/gh.log"; RELEASE_REMOTE=fork rel --dry-run >/dev/null
+eq "gh runs against the remote's repo" "$(grep -c '^GH_REPO=acme/fork api repos' "$T/gh.log")" 1
+eq "default remote: a local path names no repo" "$(rm -f "$T/gh.log"; rel --dry-run >/dev/null; grep -c '^GH_REPO= api repos' "$T/gh.log")" 1
+
+# --- changelog.py: paragraphs, blank lines inside an entry, code fences
+printf '%s\n' '## [Unreleased]' '' '### Breaking' '' '- removed X' '' '  Run this after:' '' '  ```sh' '  a' '' '  ### not a heading' '  ```' '- tight one' '- tight two' '' 'A paragraph.' '' '### Fixed' '' '- f' >"$T/p.md"
+pwant=$(printf '%s\n' '### Breaking' '' '- removed X' '' '  Run this after:' '' '  ```sh' '  a' '' '  ### not a heading' '  ```' '' '- tight one' '- tight two' '' 'A paragraph.' '' '### Fixed' '' '- f')
+eq "notes keep paragraphs, blank lines and fences" "$(python3 "$DIR/changelog.py" notes "$T/p.md")" "$pwant"
+
+# --- a commit that fails leaves nothing behind
+new_repo "$CL" v1.2.3
+printf '#!/bin/sh\nexit 1\n' >"$R/main/.git/hooks/pre-commit"; chmod +x "$R/main/.git/hooks/pre-commit"
+eq "commit fails: CHANGELOG restored" "$(rel | tail -1):$(git -C "$R/main" status --short)" "release.sh: commit failed: CHANGELOG.md restored, nothing changed:"
+rm "$R/main/.git/hooks/pre-commit"
 
 # --- a release
 new_repo "$CL" v1.2.3
@@ -208,8 +227,17 @@ eq "resume: tags and releases" "$rc:$(git -C "$R/origin.git" rev-parse 'v2.0.0^{
 eq "resume: one release commit only" "$(git -C "$R/origin.git" log --format=%s main | grep -c '^chore(release)')" 1
 eq "after a release: nothing to do" "$(refused)" "## [Unreleased] in CHANGELOG.md has no entries: nothing to release"
 
+# --- resume: --bump/--version do not apply
+eq "resume refuses --version" "$(refused --version 3.0.0)" "## [Unreleased] in CHANGELOG.md has no entries: nothing to release"
+
 # --- the tag exists, the GitHub release does not
 rm "$T/released/v2.0.0"
 eq "resume: release only" "$(rel | tail -1):$(ls "$T/released")" "release.sh: released v2.0.0 https://github.com/acme/widgets/releases/tag/v2.0.0:v2.0.0"
+
+# --- the tag is local only (its push failed), no GitHub release
+new_repo "$CL" v1.2.3
+(cd "$R/main" && python3 "$DIR/changelog.py" cut CHANGELOG.md 2.0.0 2026-01-02 && git commit -qam "chore(release): v2.0.0" && git push -q origin main && git tag -a v2.0.0 -m v2.0.0)
+eq "resume: --version does not apply" "$(refused --version 3.0.0)" "resuming v2.0.0: --bump and --version do not apply (the version is in CHANGELOG.md already)"
+eq "resume: pushes the tag, then releases" "$(rel | tail -1):$(git -C "$R/origin.git" cat-file -t v2.0.0)" "release.sh: released v2.0.0 https://github.com/acme/widgets/releases/tag/v2.0.0:tag"
 
 fx_done release

@@ -46,5 +46,6 @@ wf_after_merge() {
 # release.sh runs it before a release ($1 = the version; docs/releasing.md): the Orca in use must be the reviewed one.
 wf_release_check() {
   local v; v=$(wf_tool_version orca)
+  [ -n "$ORCA_TESTED" ] || { echo "ORCA_TESTED unknown (skills/aw-orca-review/snapshot/version unreadable)"; return 1; }
   [ -z "$v" ] || ! wf_version_lt "$ORCA_TESTED" "$v" || { echo "Orca $v is newer than ORCA_TESTED $ORCA_TESTED: run /aw-orca-review first"; return 1; }
 }

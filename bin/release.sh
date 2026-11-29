@@ -10,11 +10,11 @@
 # section as notes. The version lives in the tag and CHANGELOG.md alone: no version file.
 #
 # It refuses (exit 1, every reason listed) on: a branch other than the default, a dirty tree (untracked files too), a
-# branch behind, ahead of or diverged from origin, CI on HEAD red, still running or absent, an empty Unreleased section,
+# branch behind, ahead of or diverged from origin, CI on HEAD red, cancelled, still running or absent, an empty Unreleased section,
 # a tag that exists already, and whatever the repo's `wf_release_check` hook (.claude/issue-workflow.sh) refuses.
-# A release that stopped half-way (CI red on the release commit, a failed push) resumes on the next run: when the
-# newest CHANGELOG version came from a `chore(release): vX.Y.Z` commit and has no tag, it tags HEAD and releases;
-# when the tag has no GitHub release, it creates that.
+# A release that stopped half-way (CI red or cancelled on the release commit, a failed push) resumes on the next run:
+# when the newest CHANGELOG version came from a `chore(release): vX.Y.Z` commit and has no tag, it tags HEAD and
+# releases; when the tag is not on the remote or has no GitHub release, it pushes it and creates that.
 #
 #   --dry-run   print the checks, the version and the notes; change nothing (exit 1 when a check refuses)
 #   --bump/--version  override the proposed version
@@ -59,18 +59,22 @@ refusals=""
 refuse() { refusals="$refusals$1"$'\n'; }
 cl() { python3 -I "$DIR/changelog.py" "$@"; }
 
-ci_state() { # ci_state <sha>: green | red <runs> | running | none | unreadable
+ci_state() { # ci_state <sha>: green | red <runs> | cancelled <runs> | running | none | unreadable
   local out
   out=$(gh api "repos/{owner}/{repo}/actions/runs?head_sha=$1&per_page=100" 2>/dev/null) &&
     jq -e '.workflow_runs | type == "array"' >/dev/null 2>&1 <<<"$out" || { echo unreadable; return; }
   jq -r '.workflow_runs as $r
     | if ($r | length) == 0 then "none"
       elif any($r[]; .status != "completed") then "running"
-      elif any($r[]; (.conclusion // "") as $c | ["success", "skipped", "neutral"] | index($c) | not)
-        then "red " + ([$r[] | select((.conclusion // "") as $c | ["success", "skipped", "neutral"] | index($c) | not)
-          | "\(.name): \(.conclusion)"] | join(", "))
-      else "green" end' <<<"$out"
+      else [$r[] | select((.conclusion // "") as $c | ["success", "skipped", "neutral"] | index($c) | not)] as $bad
+        | if ($bad | length) == 0 then "green"
+          else (if all($bad[]; .conclusion == "cancelled") then "cancelled " else "red " end)
+            + ([$bad[] | "\(.name): \(.conclusion)"] | join(", ")) end end' <<<"$out"
 }
+
+# gh picks its own repo (an `upstream` remote wins): point it at the remote this script pushes to
+slug=$(wf_url_slug "$(git remote get-url "$remote" 2>/dev/null)")
+[ -z "$slug" ] || export GH_REPO=$slug
 
 # --- where we are
 branch=$(git branch --show-current)
@@ -98,25 +102,28 @@ mode=cut reason=""
 bump_line=$(cl bump "$CL"); rc=$?
 [ "$rc" = 0 ] || [ "$rc" = 3 ] || exit 1
 if [ -n "$latest" ] && ! has_tag "$latest" && git log --format=%s | grep -qxF "chore(release): v$latest"; then
-  if [ "$rc" = 3 ]; then mode=tag; version=$latest
+  if [ "$rc" = 3 ]; then mode=tag
   else refuse "v$latest is in $CL (its release commit exists) but not tagged, and Unreleased has new entries: tag v$latest first (rerun after moving them aside) or see docs/releasing.md"; fi
 elif [ "$rc" = 3 ] && [ -n "$latest" ] && has_tag "$latest" && ! gh release view "v$latest" >/dev/null 2>&1; then
-  mode=release version=$latest
+  mode=release
 elif [ "$rc" = 3 ]; then
   refuse "## [Unreleased] in $CL has no entries: nothing to release"
 fi
 
-if [ "$mode" = cut ] && [ "$rc" = 0 ]; then
+if [ "$mode" != cut ]; then
+  [ -z "$bump$version" ] || [ "$version" = "$latest" ] ||
+    refuse "resuming v$latest: --bump and --version do not apply (the version is in $CL already)"
+  version=$latest
+elif [ "$rc" = 0 ]; then
   proposed=${bump_line%% *} reason=${bump_line#* }
-  [ -n "$bump" ] || bump=$proposed
-  if [ -z "$version" ]; then
-    if [ -z "$latest" ]; then version=1.0.0; reason="first release"
-    else
-      IFS=. read -r ma mi pa <<<"$latest"
-      case "$bump" in major) version="$((ma + 1)).0.0" ;; minor) version="$ma.$((mi + 1)).0" ;; patch) version="$ma.$mi.$((pa + 1))" ;; esac
-    fi
+  if [ -n "$version" ]; then reason="$reason; overridden to v$version"
+  elif [ -z "$latest" ]; then version=1.0.0 reason="first release"
+  else
+    [ -z "$bump" ] || [ "$bump" = "$proposed" ] || reason="$reason; overridden to $bump"
+    [ -n "$bump" ] || bump=$proposed
+    IFS=. read -r ma mi pa <<<"$latest"
+    case "$bump" in major) version="$((ma + 1)).0.0" ;; minor) version="$ma.$((mi + 1)).0" ;; patch) version="$ma.$mi.$((pa + 1))" ;; esac
   fi
-  [ "$bump" = "$proposed" ] || reason="$reason; overridden to $bump"
   if [ -n "$latest" ] && { [ "$version" = "$latest" ] || wf_version_lt "$version" "$latest"; }; then
     refuse "v$version is not above the latest version v$latest"
   fi
@@ -128,14 +135,15 @@ if [ "$ci" = 1 ] && [ "$mode" = cut ]; then
   case "$s" in
     green) ;;
     none) refuse "no CI run on HEAD ${head:0:7} (wait for it, or --no-ci for a repo without CI)" ;;
+    cancelled*) refuse "CI was cancelled on HEAD ${head:0:7} (${s#cancelled }): rerun the workflow, then release.sh" ;;
     running) refuse "CI is still running on HEAD ${head:0:7}: rerun when it is done" ;;
     unreadable) refuse "cannot read the CI runs of HEAD ${head:0:7} (gh auth status?)" ;;
     *) refuse "CI is red on HEAD ${head:0:7}: ${s#red }" ;;
   esac
 fi
 if [ -n "$version" ] && wf_has wf_release_check; then
-  out=$(wf_release_check "$version" 2>&1) || refuse "wf_release_check: ${out:-refused}"
-  [ -z "$out" ] || echo "wf_release_check: $out"
+  if out=$(wf_release_check "$version" 2>&1); then [ -z "$out" ] || echo "wf_release_check: $out"
+  else refuse "wf_release_check: ${out:-refused}"; fi
 fi
 
 # --- the plan
@@ -160,7 +168,7 @@ fi
 fail() { echo "release.sh: $1" >&2; exit 1; }
 if [ "$mode" = cut ]; then
   cl cut "$CL" "$version" "$date" || fail "could not rewrite $CL"
-  git commit -q -m "chore(release): v$version" -- "$CL" || fail "commit failed"
+  git commit -q -m "chore(release): v$version" -- "$CL" || { git checkout -q -- "$CL"; fail "commit failed: $CL restored, nothing changed"; }
   git push -q "$remote" "HEAD:$default" || fail "push failed: the release commit is local; fix, push it, rerun release.sh (it resumes)"
   head=$(git rev-parse HEAD)
   echo "release.sh: pushed ${head:0:7}"
@@ -170,7 +178,11 @@ if [ "$mode" != release ]; then
     waited=0
     while :; do
       s=$(ci_state "$head")
-      case "$s" in green) break ;; red*) fail "CI is red on ${head:0:7} (${s#red }): no tag created. Fix it on $default, then rerun release.sh: it tags HEAD as v$version" ;; esac
+      case "$s" in
+        green) break ;;
+        cancelled*) fail "CI was cancelled on ${head:0:7} (${s#cancelled }; a newer push to $default cancels it): no tag created. Rerun the workflow on ${head:0:7}, then release.sh: it resumes" ;;
+        red*) fail "CI is red on ${head:0:7} (${s#red }): no tag created. Fix it on $default, then rerun release.sh: it tags HEAD as v$version" ;;
+      esac
       [ "$waited" -lt "$ci_timeout" ] || fail "CI on ${head:0:7} not green after ${ci_timeout}s ($s): rerun release.sh to resume"
       sleep "$poll"; waited=$((waited + poll))
       [ "$poll" -gt 0 ] || waited=$((waited + 1))
@@ -178,8 +190,11 @@ if [ "$mode" != release ]; then
     echo "release.sh: CI green on ${head:0:7}"
   fi
   git tag -a "v$version" -m "v$version" "$head" || fail "tag failed"
-  git push -q "$remote" "refs/tags/v$version" || fail "pushing the tag failed: git push $remote v$version, then rerun release.sh"
   echo "release.sh: tagged v$version"
+fi
+# a tag that is local only (its push failed before) goes up first
+if ! git ls-remote --exit-code --tags "$remote" "refs/tags/v$version" >/dev/null 2>&1; then
+  git push -q "$remote" "refs/tags/v$version" || fail "pushing the tag failed: rerun release.sh (it pushes the tag and creates the release)"
 fi
 gh release create "v$version" --verify-tag --title "v$version" --notes-file "$notes" >/dev/null ||
   fail "gh release create failed: rerun release.sh (it creates the missing release)"
