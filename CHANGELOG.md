@@ -7,6 +7,8 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-11-29
+
 ### Added
 
 - `bin/release.sh` cuts a release (#119): it proposes the version from `## [Unreleased]`, moves the entries under the
