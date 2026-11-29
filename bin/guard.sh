@@ -234,16 +234,17 @@ def pr_merge(s):  # gh [-R repo] pr [-R repo] merge …, not a help call
     return gh_cmd(argv(s)) == ("pr", "merge") and not gh_help(s, ("pr", "merge"))
 END = ("fi", "done", "esac", "}", "end")
 SHELLS = ("bash", "sh", "zsh")
-def script(a):  # the script of a `bash -c` / `bash -lc` call (any flag bundle ending in c), else None
-    c = [j for j, t in enumerate(a[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", t)]
-    if not c: return None
-    j = c[0] + 1  # the script is the first word after the options that may still follow -c (`-c -- '…'`, `-c -e -o pipefail '…'`)
+def script(a):  # the script of a `bash|sh|zsh -c` call, else None. Mirrors bash 3.2 / /bin/sh option parsing (#96, #114)
+    j, c = 1, False  # c: a -c / +c was seen among the options
     while j < len(a):
         t = a[j]
-        if t in ("--", "-"): j += 1; break
-        if not re.fullmatch(r"[-+][A-Za-z]+", t): break
-        j += 2 if t[-1] in "oO" else 1  # -o / -O / +O (also ending a bundle: -eo) take the next word as their value
-    return a[j] if j < len(a) else None
+        if t in ("--", "-"): j += 1; break  # end of options: the next word is the script (with -c), else a script file
+        if re.fullmatch(r"[-+][A-Za-z]+", t):  # a short bundle: every o / O in it takes its own next word (-oe, -eo, -ooe x y, -Oe, +Oo), c may sit anywhere in it (-co, -oc)
+            c = c or "c" in t[1:]
+            j += 1 + sum(k in "oO" for k in t[1:])
+        elif t.startswith("--"): j += 2 if t in ("--rcfile", "--init-file") else 1  # bash long options before -c (--norc, --login, --rcfile FILE)
+        else: break
+    return a[j] if c and j < len(a) else None  # a missing value or script: the shell errors out, nothing runs
 def merge_scan(text, depth=0):  # (has a real `gh pr merge`, another command follows one in the same call)
     try:
         ms, _ = clean_split(text)
