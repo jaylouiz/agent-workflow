@@ -2,7 +2,7 @@
 # Friction ledger for agent sessions: one line per thing that cost time, written the moment it happens,
 # so the end-of-session retro does not depend on memory (or on context that compaction dropped).
 #
-#   ledger.sh [-f FILE] add <kind> <minutes> <target> "<what | suspected cause | fix idea>"
+#   ledger.sh [-f FILE] add [-f FILE] <kind> <minutes> <target> "<what | suspected cause | fix idea>" [-f FILE]
 #   ledger.sh [-f FILE] check [-l LABEL] -- <command...>   run it, pass output and exit code through, log duration
 #   ledger.sh [-f FILE] path          print the ledger file
 #   ledger.sh dir [NAME]              print (and create) the shared ledger dir, e.g. one per orchestration run
@@ -34,8 +34,8 @@ base_dir() {
   printf '%s/agent-ledgers' "$common"
 }
 
-file=""
-if [ "${1:-}" = "-f" ]; then file=${2:?-f needs a path}; shift 2; fi
+file=""; gaveF=0
+if [ "${1:-}" = "-f" ]; then [ $# -ge 2 ] || die '-f needs a path'; file=$2; gaveF=1; shift 2; fi
 if [ -z "$file" ]; then
   branch=$(git branch --show-current 2>/dev/null | tr '/' '-')
   sid=${CLAUDE_CODE_SESSION_ID:-$PPID}
@@ -49,6 +49,15 @@ append() {
 }
 
 cmd=${1:-}; shift || true
+case "$cmd" in due|close) { [ "$gaveF" = 0 ] && [ "${1:-}" != "-f" ]; } || die "-f is not supported for $cmd (it takes PATHs): $cmd [PATH...]" ;; esac
+# -f is also accepted right after the command, and for add also as the last two args (specs wrote
+# `add -f <file> ...` and `add ... -f <file>`). Not for due/close: there the arguments are PATHs, so -f
+# must never turn into "the whole repo" or "every ledger".
+case "$cmd" in
+  add|check|path)
+    if [ "${1:-}" = "-f" ]; then [ $# -ge 2 ] || die '-f needs a path'; file=$2; shift 2; fi ;;
+esac
+if [ "$cmd" = add ] && [ $# -ge 2 ] && [ "${*: -2:1}" = "-f" ]; then file=${*: -1}; set -- "${@:1:$#-2}"; fi
 case "$cmd" in
   add)
     [ $# -eq 4 ] || die 'usage: add <kind> <minutes> <target> "<what | cause | fix idea>"'
