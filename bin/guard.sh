@@ -238,9 +238,11 @@ def script(a):  # the script of a `bash -c` / `bash -lc` call (any flag bundle e
     c = [j for j, t in enumerate(a[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", t)]
     if not c: return None
     j = c[0] + 1  # the script is the first word after the options that may still follow -c (`-c -- '…'`, `-c -e -o pipefail '…'`)
-    while j < len(a) and re.fullmatch(r"[-+][A-Za-z]+|--?", a[j]):
-        j += 2 if a[j] in ("-o", "+o") else 1
-        if a[j - 1] in ("--", "-"): break
+    while j < len(a):
+        t = a[j]
+        if t in ("--", "-"): j += 1; break
+        if not re.fullmatch(r"[-+][A-Za-z]+", t): break
+        j += 2 if t[-1] in "oO" else 1  # -o / -O / +O (also ending a bundle: -eo) take the next word as their value
     return a[j] if j < len(a) else None
 def merge_scan(text, depth=0):  # (has a real `gh pr merge`, another command follows one in the same call)
     try:
