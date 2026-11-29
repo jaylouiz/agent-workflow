@@ -120,7 +120,7 @@ bash "$DIR/spec.sh" lead 21 --runner cloud --branch b --no-port --ledger "$T/led
 check "unknown runner: exit 64" '[ $rc = 64 ]'
 # the default runner is Orca, and its spec keeps every Orca phrase (the template only moved them into phrase lines)
 od=$(bash "$DIR/spec.sh" lead 21 --no-port --ledger "$T/ledger" 2>&1)
-check "--runner orca is the default" '[ "$od" = "$(bash "$DIR/spec.sh" lead 21 --runner orca --no-port --ledger "$T/ledger" 2>&1)" ]'
+check "the orca runner (--runner orca) is the default" '[ "$od" = "$(bash "$DIR/spec.sh" lead 21 --runner orca --no-port --ledger "$T/ledger" 2>&1)" ]'
 for want in "then park: worker_done --outcome succeeded, body starting \`PARKED #21 D<k>\`, worktree left as is. Never merge. Never end your turn while" "A Stop hook blocks ending your turn once without \`worker_done\`" "continue; no \`ask\` to the coordinator. A route to \`needs-design\`: stop with worker_done body \`ROUTED #21 needs-design\`." "in this worktree: first \`git branch -m the profile" "A rebase after the first push needs a force-push: \`ask\` the coordinator, workers cannot. Pass longer findings or context as a file path (--report-path), not pasted into messages. The guard hook" "5. worker_done --outcome succeeded with a body starting \`READY #21 PR <url> route=<lead|reviewer>\`" "name them in \`worker_done\`; the coordinator files them" "Constraints: follow CLAUDE.md"; do
   check "orca lead keeps: $(printf '%s' "$want" | cut -c1-50)" 'printf "%s" "$od" | grep -qF -- "$want"'
 done
