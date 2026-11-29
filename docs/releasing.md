@@ -85,13 +85,15 @@ check that.
 ### Finishing by hand
 
 When commits landed after an untagged release commit (a fix for its red CI, a merged PR), the script refuses: which
-commit gets the tag is a choice. Tag the release commit (`R`, from `git log --grep 'chore(release): vX.Y.Z'`) when
-its CI is green or the failure was a flake; tag a later green commit `C` only when nothing user-visible came between
-(`git log R..C`), and add a line for a fix that did under `## [X.Y.Z]` (`Changelog: released-edit` on its PR). Then:
+commit gets the tag is a choice. `R` is the release commit (`git log --grep 'chore(release): vX.Y.Z'`):
+
+- Tag `R` when its CI is green or the failure was a flake (re-run it first). Later commits go into the next release.
+- Tag a later green commit `C` instead when `R` is broken: the commits in `git log R..C` then ship as vX.Y.Z, so each
+  user-visible one needs its line under `## [X.Y.Z]`, not under Unreleased (`Changelog: released-edit` on its PR).
 
 ```sh
 git tag -a vX.Y.Z -m "vX.Y.Z" <R or C> && git push origin vX.Y.Z
-awk '/^## \[/{p = ($2 == "[X.Y.Z]")} p' CHANGELOG.md | tail -n +2 >/tmp/notes.md
+python3 bin/changelog.py notes CHANGELOG.md X.Y.Z >/tmp/notes.md
 gh release create vX.Y.Z --verify-tag --title "vX.Y.Z" --notes-file /tmp/notes.md
 ```
 

@@ -59,10 +59,12 @@ def parse(body):
 
     enter(None)
     for line in body:
-        line = line.rstrip().expandtabs(4)
+        line = line.rstrip()
         if fence:
-            ind = len(line) - len(line.lstrip(" "))
-            closer = re.match(r"^ *" + re.escape(fence[0][0]) + "{%d,} *$" % len(fence[0]), line)
+            wide = line.expandtabs(4)  # measured only: the line is kept as written
+            ind = len(wide) - len(wide.lstrip(" "))
+            # lenient: a closer at any indent closes (CommonMark would end the list item and open a new fence)
+            closer = re.match(r"^ *" + re.escape(fence[0][0]) + "{%d,} *$" % len(fence[0]), wide)
             if closer or not line or ind >= fence[1] or not fence[1]:
                 item.append(line)
                 if closer:
@@ -85,7 +87,7 @@ def parse(body):
             item.append(line)
         m = OPEN_FENCE.match(line)
         if item is not None and m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
-            fence = (m.group(1), len(line) - len(line.lstrip(" ")))
+            fence = (m.group(1), len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip(" ")))
         blank = False
     flush()
     first = ["Breaking"] if "Breaking" in groups else []

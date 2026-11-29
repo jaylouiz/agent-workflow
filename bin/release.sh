@@ -66,9 +66,9 @@ ci_state() { # ci_state <sha>: green | red <runs> | cancelled <runs> | running |
   out=$(gh api "repos/{owner}/{repo}/actions/runs?head_sha=$1&per_page=100" 2>/dev/null) &&
     jq -e '.workflow_runs | type == "array"' >/dev/null 2>&1 <<<"$out" || { echo unreadable; return; }
   # runs on the default branch only (a pull request run on the same sha does not count); the newest per workflow
-  # counts: a new run that passed after a cancelled or failed one wins
+  # and event counts: a new run that passed after a cancelled or failed one wins, a schedule run hides no push run
   jq -r --arg b "$default" '[.workflow_runs | map(select((.head_branch // $b) == $b))
-      | group_by(.workflow_id // .name)[] | max_by(.created_at // "")] as $r
+      | group_by([.workflow_id // .name, .event // ""])[] | max_by(.created_at // "")] as $r
     | if ($r | length) == 0 then "none"
       elif any($r[]; .status != "completed") then "running"
       else [$r[] | select((.conclusion // "") as $c | ["success", "skipped", "neutral"] | index($c) | not)] as $bad
@@ -109,25 +109,28 @@ bump_line=$(cl bump "$CL"); rc=$?
 rel_sha=""
 [ -z "$latest" ] || has_tag "$latest" ||
   rel_sha=$(git log --format='%H%x09%s' | awk -F'\t' -v s="chore(release): v$latest" '$2 == s { print $1; exit }')
-release_state() { # release_state <tag>: present | missing | unreadable (a gh error is not a missing release)
+release_state() { # release_state <tag>: present (a draft too) | missing | unreadable (a gh error is not a missing release)
   local out
-  if out=$(gh api "repos/{owner}/{repo}/releases/tags/$1" 2>&1); then echo present
-  elif grep -q 'HTTP 404' <<<"$out"; then echo missing
+  gh api "repos/{owner}/{repo}" --jq .id >/dev/null 2>&1 || { echo unreadable; return; }
+  if out=$(gh release view "$1" --json tagName 2>&1); then echo present
+  elif grep -qi 'release not found' <<<"$out"; then echo missing
   else echo unreadable; fi
 }
 if [ -n "$rel_sha" ] && [ "$rel_sha" = "$head" ]; then
   mode=tag # the release commit is HEAD, untagged: finish that release first
 elif [ -n "$rel_sha" ]; then
+  mode=blocked
   refuse "v$latest's release commit ${rel_sha:0:7} has no tag and commits came after it: finish it by hand (docs/releasing.md, \"Finishing by hand\")"
 elif [ -n "$latest" ] && has_tag "$latest" &&
   [ "$(git log -1 --format=%s "v$latest^{commit}" 2>/dev/null)" = "chore(release): v$latest" ]; then
   # a tag of ours (on its release commit): its GitHub release must exist before a new cut
   case "$(release_state "v$latest")" in
     missing) mode=release ;;
-    unreadable) refuse "cannot read the GitHub release of v$latest (gh auth status?)" ;;
+    unreadable) mode=blocked; refuse "cannot read the GitHub release of v$latest (gh auth status?)" ;;
   esac
 fi
 [ "$mode" != cut ] || [ "$rc" != 3 ] || refuse "## [Unreleased] in $CL has no entries: nothing to release"
+if [ "$mode" = blocked ]; then printf '%s' "$refusals" | sed 's/^/release.sh: refused: /' >&2; exit 1; fi
 
 remote_tag=1
 if [ "$mode" != cut ]; then
@@ -205,7 +208,7 @@ if [ "$mode" != release ]; then
       s=$(ci_state "$rel_sha")
       case "$s" in
         green) break ;;
-        cancelled*) fail "CI was cancelled on ${rel_sha:0:7} (${s#cancelled }; a newer push to $default cancels it): no tag created. Re-run it (gh run rerun <run>), then release.sh: it resumes" ;;
+        cancelled*) fail "CI was cancelled on ${rel_sha:0:7} (${s#cancelled }; a newer push to $default cancels it): no tag created. Re-run it (gh run rerun <run>), then release.sh: it resumes while HEAD is still ${rel_sha:0:7} (after a newer push: docs/releasing.md, \"Finishing by hand\")" ;;
         red*) fail "CI is red on ${rel_sha:0:7} (${s#red }): no tag created. A flake: re-run it (gh run rerun <run>), then release.sh. A real failure: fix it on $default and finish by hand (docs/releasing.md, \"Finishing by hand\")" ;;
         unreadable) fail "cannot read the CI runs of ${rel_sha:0:7} (gh auth status?): no tag created. Rerun release.sh: it resumes" ;;
         none) [ "$waited" -lt "$ci_grace" ] ||

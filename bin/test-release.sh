@@ -20,10 +20,8 @@ fx_gh_stub <<'EOF'
       fail) echo "HTTP 502" >&2; exit 1 ;;
       *) printf '{"workflow_runs":[{"name":"test","status":"completed","conclusion":"%s"}]}\n' "$c" ;;
     esac ;;
-  "api repos/{owner}/{repo}/releases/tags/"*) # $T/relfail: unreadable
-    t=${2##*/}; [ ! -f "$T/relfail" ] || { echo "HTTP 502" >&2; exit 1; }
-    [ -f "$T/released/$t" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }; echo '{}' ;;
-  "release view "*) [ -f "$T/released/$3" ] || exit 1; echo "https://github.com/acme/widgets/releases/tag/$3" ;;
+  "api repos/{owner}/{repo} --jq .id") [ ! -f "$T/relfail" ] || { echo "HTTP 404" >&2; exit 1; }; echo 1 ;; # $T/relfail: unreadable
+  "release view "*) [ -f "$T/released/$3" ] || { echo "release not found" >&2; exit 1; }; echo "https://github.com/acme/widgets/releases/tag/$3" ;;
   "release create "*)
     while [ $# -gt 0 ]; do [ "$1" != --notes-file ] || cp "$2" "$T/notes.md"; shift; done
     touch "$T/released/$(sed -n '$s/.* release create \([^ ]*\).*/\1/p' "$T/gh.log")" ;;
@@ -157,6 +155,9 @@ eq "the newest run per workflow counts" "$(refused --dry-run)" ""
 printf '%s' '{"workflow_runs":[{"workflow_id":1,"head_branch":"feat/x","name":"test","status":"completed","conclusion":"failure","created_at":"2026-01-01T12:00:00Z"},{"workflow_id":1,"head_branch":"main","name":"test","status":"completed","conclusion":"success","created_at":"2026-01-01T11:00:00Z"}]}' >"$T/runs-$h"
 eq "a pull request run on the same sha does not count" "$(refused --dry-run)" ""
 printf '%s' '{"workflow_runs":[{"id":7,"workflow_id":1,"event":"push","name":"test","status":"completed","conclusion":"failure","created_at":"2026-01-01T12:00:00Z"},{"workflow_id":1,"event":"push","name":"test","status":"completed","conclusion":"success","created_at":"2026-01-01T11:00:00Z"}]}' >"$T/runs-$h"
+printf '%s' '{"workflow_runs":[{"id":7,"workflow_id":1,"event":"push","name":"test","status":"completed","conclusion":"failure","created_at":"2026-01-01T10:00:00Z"},{"workflow_id":1,"event":"schedule","name":"test","status":"completed","conclusion":"success","created_at":"2026-01-01T11:00:00Z"}]}' >"$T/runs-$h"
+eq "a newer schedule run hides no red push run" "$(refused --dry-run)" "CI is red on HEAD ${h:0:7}: test: failure (run 7)"
+printf '%s' '{"workflow_runs":[{"id":7,"workflow_id":1,"event":"push","name":"test","status":"completed","conclusion":"failure","created_at":"2026-01-01T12:00:00Z"},{"workflow_id":1,"event":"push","name":"test","status":"completed","conclusion":"success","created_at":"2026-01-01T11:00:00Z"}]}' >"$T/runs-$h"
 eq "the newest run names its id" "$(refused --dry-run)" "CI is red on HEAD ${h:0:7}: test: failure (run 7)"
 rm "$T/runs-$h"
 echo fail >"$T/ci"; eq "refuses unreadable CI" "$(refused)" "cannot read the CI runs of HEAD ${h:0:7} (gh auth status?)"
@@ -213,6 +214,7 @@ printf '%s\n' '## [Unreleased]' '' '### Fixed' '' '- foo' '  ```sh' '  x' '```' 
 eq "a column-0 closer closes an indented fence" "$(python3 "$DIR/changelog.py" bump "$T/p.md")" "major a Breaking entry"
 printf '## [Unreleased]\n\n### Fixed\n\n- make\n  ```make\n\tcc -o x\n  ### not a heading\n  ```\n' >"$T/p.md"
 eq "a tab-indented code line stays in its fence" "$(python3 "$DIR/changelog.py" bump "$T/p.md")" "patch Fixed entries only"
+eq "a tab stays a tab" "$(python3 "$DIR/changelog.py" notes "$T/p.md" | grep -c "$(printf '^\tcc -o x$')")" 1
 printf '%s\n' '## [Unreleased]' '' '### Fixed' '' '- foo' '  ```sh' '  x' '- bar' '' '### Breaking' '' '- removed' >"$T/p.md"
 eq "an unclosed fence ends with its list item" "$(python3 "$DIR/changelog.py" bump "$T/p.md")" "major a Breaking entry"
 
@@ -255,7 +257,7 @@ eq "after a release: --version prints no plan" "$(rel --version 3.0.0 | grep -c 
 # --- the tag exists, the GitHub release does not
 rm "$T/released/v2.0.0"
 touch "$T/relfail"
-eq "an unreadable release state refuses" "$(refused --dry-run)" "$(printf "cannot read the GitHub release of v2.0.0 (gh auth status?)\n## [Unreleased] in CHANGELOG.md has no entries: nothing to release")"
+eq "an unreadable release state refuses" "$(refused --dry-run)" "$(printf "cannot read the GitHub release of v2.0.0 (gh auth status?)")"
 rm "$T/relfail"
 eq "resume: release only" "$(rel | tail -1):$(ls "$T/released")" "release.sh: released v2.0.0 https://github.com/acme/widgets/releases/tag/v2.0.0:v2.0.0"
 
@@ -272,7 +274,7 @@ eq "cancelled release commit: exit 1, no tag" "$(rel >/dev/null; echo $?):$(git 
 relc=$(git -C "$R/main" rev-parse HEAD)
 (cd "$R/main" && echo fix >fix && git add fix && git commit -qm fix && git push -q origin main)
 rm "$T/ci"
-eq "commits after the release commit: refused" "$(refused --dry-run)" "$(printf "v2.0.0's release commit ${relc:0:7} has no tag and commits came after it: finish it by hand (docs/releasing.md, \"Finishing by hand\")\n## [Unreleased] in CHANGELOG.md has no entries: nothing to release")"
+eq "commits after the release commit: refused" "$(refused --dry-run)" "$(printf "v2.0.0's release commit ${relc:0:7} has no tag and commits came after it: finish it by hand (docs/releasing.md, \"Finishing by hand\")")"
 
 # --- no CI run ever shows up on the release commit: fail after the grace period, --no-ci resumes
 new_repo "$CL" v1.2.3
