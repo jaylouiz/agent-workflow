@@ -2,7 +2,7 @@
 # Keep prototype dev servers running for as long as a design decision waits on the user. A worker's dev server dies
 # with the worker, the coordinator's background server with its session or the 2 h limit on background commands; the
 # preview link the user opens later must still work. Servers started here are fully detached (their own session) and
-# registered, so `ensure` can bring back what died (a reboot, a crash).
+# registered; after a reboot or a crash `list` shows them `down` and `start` with the same arguments brings one back.
 #
 #   proto-serve.sh start <n[,m…]> <worktree> <port>   serve <worktree> (`npm run dev`, PORT=<port>) for issue(s) <n>
 #        (one prototype can serve several issues). The port must be outside the workers' range (WF_PORTS). Already
@@ -11,7 +11,6 @@
 #   proto-serve.sh port <n>                     the preview port for issue <n>: the one it already has, else the first
 #                                               free one of WF_PROTO_PORTS (3111-3119), reserved at once (exit 3: none free)
 #   proto-serve.sh stop <n>                     drop issue <n> from its server; the last issue stops and unregisters it
-#   proto-serve.sh ensure                       restart every registered server that no longer listens; idempotent
 #   proto-serve.sh list                         issue(s), port, state, pid, worktree
 #   proto-serve.sh prune [--dry-run]            stop the servers of issues that are closed or no longer carry
 #                                               `needs-decision` (merge-pr.sh sweep runs it); a gh failure keeps them
@@ -20,13 +19,12 @@
 #   proto-serve.sh unhost <branch>              remove that hosted preview (`wf_proto_preview_delete`; sweep.sh runs it
 #                                               with the branch); a project without one has nothing to remove
 #
-# A port from `port` is only reserved (worktree `-`): `start` fills it in, `ensure` skips it, `prune` frees it once the issue is closed or leaves design.
+# A port from `port` is only reserved (worktree `-`): `start` fills it in, `prune` frees it once the issue is closed or leaves design.
 # State: $WF_PROTO_DIR (default ~/.claude/proto-serve): servers.tsv (issues, repo, port, worktree, pid) and a log per
-# server (<first issue>.log). $WF_PROTO_CMD replaces `npm run dev` (tests use a dummy server). After a reboot run
-# `proto-serve.sh ensure` (install.sh can add a login LaunchAgent for it).
+# server (<first issue>.log). $WF_PROTO_CMD replaces `npm run dev` (tests use a dummy server).
 # Exit: 0 ok, 1 a server did not start or could not be stopped, 64 usage.
 set -uo pipefail
-PATH=$PATH:/usr/sbin:/usr/bin:/bin # lsof lives in /usr/sbin; a minimal PATH (launchd, tests) lacks it
+PATH=$PATH:/usr/sbin:/usr/bin:/bin # lsof lives in /usr/sbin; a minimal PATH (tests) lacks it
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib.sh
 . "$DIR/lib.sh"
@@ -164,26 +162,6 @@ cmd_stop() {
   return $rc
 }
 
-cmd_ensure() {
-  [ -s "$REG" ] || { echo "ensure: nothing registered"; return 0; }
-  local rc=0 issues repo port wt pid
-  while IFS="$TAB" read -r issues repo port wt pid; do
-    [ -n "$port" ] || continue
-    [ "$wt" != - ] || continue # a reserved port, nothing served yet
-    if [ -n "$(listener "$port")" ]; then echo "up   #$issues port $port"; continue; fi
-    if [ ! -d "$wt" ]; then reg_drop "$port"; echo "gone #$issues port $port: worktree $wt is missing, unregistered"; continue; fi
-    pid=$(launch "$issues" "$wt" "$port") || { echo "FAIL #$issues port $port: could not launch" >&2; rc=1; continue; }
-    reg_put "$issues" "$repo" "$port" "$wt" "$pid"
-    await_up "$pid" "$port"
-    case $? in
-      0) echo "restarted #$issues port $port (pid $pid)" ;;
-      1) echo "FAIL #$issues port $port: died at once, see $STATE/${issues%%,*}.log" >&2; rc=1 ;;
-      *) echo "restarted #$issues port $port (pid $pid, still starting)" ;;
-    esac
-  done <"$REG"
-  return $rc
-}
-
 cmd_list() {
   [ -s "$REG" ] || { echo "no prototype servers registered"; return 0; }
   local issues repo port wt pid st
@@ -244,11 +222,10 @@ c=${1:-}; [ $# -eq 0 ] || shift
 case "$c" in
   start) cmd_start "$@" ;;
   stop) cmd_stop "$@" ;;
-  ensure) cmd_ensure ;;
   list) cmd_list ;;
   prune) cmd_prune "$@" ;;
   port) cmd_port "$@" ;;
   hosted) cmd_hosted "$@" ;;
   unhost) cmd_unhost "$@" ;;
-  *) die "usage: proto-serve.sh start <n[,m…]> <worktree> <port> | port <n> | stop <n> | ensure | list | prune [--dry-run] | hosted <branch> | unhost <branch>" ;;
+  *) die "usage: proto-serve.sh start <n[,m…]> <worktree> <port> | port <n> | stop <n> | list | prune [--dry-run] | hosted <branch> | unhost <branch>" ;;
 esac
