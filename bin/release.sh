@@ -13,8 +13,8 @@
 # branch behind, ahead of or diverged from origin, CI on HEAD red, cancelled, still running or absent, an empty Unreleased section,
 # a tag that exists already, and whatever the repo's `wf_release_check` hook (.claude/issue-workflow.sh) refuses.
 # A release that stopped half-way (CI red or cancelled on the release commit, a failed push) resumes on the next run:
-# when the newest CHANGELOG version came from a `chore(release): vX.Y.Z` commit and has no tag, it tags HEAD and
-# releases; when the tag is not on the remote or has no GitHub release, it pushes it and creates that.
+# when the newest CHANGELOG version came from a `chore(release): vX.Y.Z` commit and has no tag, it tags that commit
+# (also with commits after it) and releases; when the tag is not on the remote or has no GitHub release, it pushes it and creates that.
 #
 #   --dry-run   print the checks, the version and the notes; change nothing (exit 1 when a check refuses)
 #   --bump/--version  override the proposed version
@@ -63,7 +63,8 @@ ci_state() { # ci_state <sha>: green | red <runs> | cancelled <runs> | running |
   local out
   out=$(gh api "repos/{owner}/{repo}/actions/runs?head_sha=$1&per_page=100" 2>/dev/null) &&
     jq -e '.workflow_runs | type == "array"' >/dev/null 2>&1 <<<"$out" || { echo unreadable; return; }
-  jq -r '.workflow_runs as $r
+  # the newest run per workflow counts: a rerun that passed after a cancelled or failed one wins
+  jq -r '[.workflow_runs | group_by(.workflow_id // .name)[] | max_by(.created_at // "")] as $r
     | if ($r | length) == 0 then "none"
       elif any($r[]; .status != "completed") then "running"
       else [$r[] | select((.conclusion // "") as $c | ["success", "skipped", "neutral"] | index($c) | not)] as $bad
@@ -101,23 +102,27 @@ has_tag() { git rev-parse -q --verify "refs/tags/v$1" >/dev/null; }
 mode=cut reason=""
 bump_line=$(cl bump "$CL"); rc=$?
 [ "$rc" = 0 ] || [ "$rc" = 3 ] || exit 1
-if [ -n "$latest" ] && ! has_tag "$latest" && git log --format=%s | grep -qxF "chore(release): v$latest"; then
-  if [ "$rc" = 3 ]; then mode=tag
-  else refuse "v$latest is in $CL (its release commit exists) but not tagged, and Unreleased has new entries: tag v$latest first (rerun after moving them aside) or see docs/releasing.md"; fi
+rel_sha=""
+[ -z "$latest" ] || has_tag "$latest" ||
+  rel_sha=$(git log --format='%H %s' | awk -v s="chore(release): v$latest" 'substr($0, 42) == s { print $1; exit }')
+if [ -n "$rel_sha" ]; then
+  mode=tag # tag the release commit itself, also when commits (new entries too) came after it
 elif [ "$rc" = 3 ] && [ -n "$latest" ] && has_tag "$latest" && ! gh release view "v$latest" >/dev/null 2>&1; then
   mode=release
 elif [ "$rc" = 3 ]; then
   refuse "## [Unreleased] in $CL has no entries: nothing to release"
 fi
 
+remote_tag=1
 if [ "$mode" != cut ]; then
+  git ls-remote --exit-code --tags "$remote" "refs/tags/v$latest" >/dev/null 2>&1 || remote_tag=0
   [ -z "$bump$version" ] || [ "$version" = "$latest" ] ||
     refuse "resuming v$latest: --bump and --version do not apply (the version is in $CL already)"
   version=$latest
 elif [ "$rc" = 0 ]; then
   proposed=${bump_line%% *} reason=${bump_line#* }
   if [ -n "$version" ]; then reason="$reason; overridden to v$version"
-  elif [ -z "$latest" ]; then version=1.0.0 reason="first release"
+  elif [ -z "$latest" ]; then version=1.0.0 reason="first release${bump:+; --bump ignored}"
   else
     [ -z "$bump" ] || [ "$bump" = "$proposed" ] || reason="$reason; overridden to $bump"
     [ -n "$bump" ] || bump=$proposed
@@ -147,15 +152,15 @@ if [ -n "$version" ] && wf_has wf_release_check; then
 fi
 
 # --- the plan
-if [ -z "$version" ]; then printf '%s' "$refusals" | sed 's/^/release.sh: refused: /' >&2; exit 1; fi
+if [ -z "$version" ] || { [ "$mode" = cut ] && [ "$rc" = 3 ]; }; then printf '%s' "$refusals" | sed 's/^/release.sh: refused: /' >&2; exit 1; fi
 notes=$(mktemp); trap 'rm -f "$notes"' EXIT
 if [ "$mode" = cut ]; then cl notes "$CL" >"$notes"; else cl notes "$CL" "$version" >"$notes"; fi
 from=""; [ "$mode" != cut ] || from=${latest:+v$latest -> }
 echo "release.sh: ${from}v$version ($mode${reason:+: $reason}) on $default at ${head:0:7}"
 case "$mode" in
   cut) echo "  steps: $CL Unreleased -> [$version] - $date; commit 'chore(release): v$version'; push; wait for CI; tag v$version; push the tag; gh release create" ;;
-  tag) echo "  steps (resume): wait for CI on HEAD; tag v$version; push the tag; gh release create" ;;
-  release) echo "  steps (resume): gh release create v$version" ;;
+  tag) echo "  steps (resume): wait for CI on the release commit ${rel_sha:0:7}; tag it v$version; push the tag; gh release create" ;;
+  release) echo "  steps (resume): $([ "$remote_tag" = 1 ] || echo "push the tag v$version; ")gh release create v$version" ;;
 esac
 echo "  notes:"; sed 's/^/    /' "$notes"
 if [ -n "$refusals" ]; then
@@ -168,28 +173,32 @@ fi
 fail() { echo "release.sh: $1" >&2; exit 1; }
 if [ "$mode" = cut ]; then
   cl cut "$CL" "$version" "$date" || fail "could not rewrite $CL"
-  git commit -q -m "chore(release): v$version" -- "$CL" || { git checkout -q -- "$CL"; fail "commit failed: $CL restored, nothing changed"; }
+  if ! git commit -q -m "chore(release): v$version" -- "$CL"; then
+    git checkout -q -- "$CL" || fail "commit failed, and restoring $CL failed: git checkout -- $CL"
+    left=$(git status --porcelain)
+    fail "commit failed: $CL restored${left:+; still changed (by a commit hook?): $(printf '%s' "$left" | tr '\n' ' ')}"
+  fi
   git push -q "$remote" "HEAD:$default" || fail "push failed: the release commit is local; fix, push it, rerun release.sh (it resumes)"
-  head=$(git rev-parse HEAD)
-  echo "release.sh: pushed ${head:0:7}"
+  rel_sha=$(git rev-parse HEAD)
+  echo "release.sh: pushed ${rel_sha:0:7}"
 fi
 if [ "$mode" != release ]; then
   if [ "$ci" = 1 ]; then
     waited=0
     while :; do
-      s=$(ci_state "$head")
+      s=$(ci_state "$rel_sha")
       case "$s" in
         green) break ;;
-        cancelled*) fail "CI was cancelled on ${head:0:7} (${s#cancelled }; a newer push to $default cancels it): no tag created. Rerun the workflow on ${head:0:7}, then release.sh: it resumes" ;;
-        red*) fail "CI is red on ${head:0:7} (${s#red }): no tag created. Fix it on $default, then rerun release.sh: it tags HEAD as v$version" ;;
+        cancelled*) fail "CI was cancelled on the release commit ${rel_sha:0:7} (${s#cancelled }; a newer push to $default cancels it): no tag created. Re-run it (gh run rerun <id>), then release.sh: it tags ${rel_sha:0:7}" ;;
+        red*) fail "CI is red on the release commit ${rel_sha:0:7} (${s#red }): no tag created. A flake: re-run it (gh run rerun <id>), then release.sh. A real failure: fix it on $default first, then release.sh --no-ci tags ${rel_sha:0:7}" ;;
       esac
-      [ "$waited" -lt "$ci_timeout" ] || fail "CI on ${head:0:7} not green after ${ci_timeout}s ($s): rerun release.sh to resume"
+      [ "$waited" -lt "$ci_timeout" ] || fail "CI on ${rel_sha:0:7} not green after ${ci_timeout}s ($s): rerun release.sh to resume"
       sleep "$poll"; waited=$((waited + poll))
       [ "$poll" -gt 0 ] || waited=$((waited + 1))
     done
-    echo "release.sh: CI green on ${head:0:7}"
+    echo "release.sh: CI green on ${rel_sha:0:7}"
   fi
-  git tag -a "v$version" -m "v$version" "$head" || fail "tag failed"
+  git tag -a "v$version" -m "v$version" "$rel_sha" || fail "tag failed"
   echo "release.sh: tagged v$version"
 fi
 # a tag that is local only (its push failed before) goes up first

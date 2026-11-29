@@ -12,6 +12,7 @@ mkdir -p "$T/released"
 fx_gh_stub <<'EOF'
   "api repos/{owner}/{repo}/actions/runs?head_sha="*)
     sha=${2#*head_sha=}; sha=${sha%%&*}
+    if [ -f "$T/runs-$sha" ]; then cat "$T/runs-$sha"; exit 0; fi # raw JSON
     c=$(cat "$T/ci-$sha" 2>/dev/null || cat "$T/ci" 2>/dev/null || echo success)
     case "$c" in
       none) echo '{"workflow_runs":[]}' ;;
@@ -148,6 +149,9 @@ echo running >"$T/ci"; eq "refuses running CI" "$(refused)" "CI is still running
 echo none >"$T/ci"; eq "refuses no CI run" "$(refused)" "no CI run on HEAD ${h:0:7} (wait for it, or --no-ci for a repo without CI)"
 eq "--no-ci skips it" "$(rel --dry-run --no-ci | tail -1)" "release.sh: dry run, nothing changed"
 echo cancelled >"$T/ci"; eq "refuses cancelled CI" "$(refused)" "CI was cancelled on HEAD ${h:0:7} (test: cancelled): rerun the workflow, then release.sh"
+printf '%s' '{"workflow_runs":[{"workflow_id":1,"name":"test","status":"completed","conclusion":"cancelled","created_at":"2026-01-01T10:00:00Z"},{"workflow_id":1,"name":"test","status":"completed","conclusion":"success","created_at":"2026-01-01T11:00:00Z"},{"workflow_id":2,"name":"lint","status":"completed","conclusion":"success","created_at":"2026-01-01T09:00:00Z"}]}' >"$T/runs-$h"
+eq "the newest run per workflow counts" "$(refused --dry-run)" ""
+rm "$T/runs-$h"
 echo fail >"$T/ci"; eq "refuses unreadable CI" "$(refused)" "cannot read the CI runs of HEAD ${h:0:7} (gh auth status?)"
 rm "$T/ci"
 mkdir -p "$R/main/.claude" && echo 'wf_release_check() { echo "no v$1 today"; return 1; }' >"$R/main/.claude/issue-workflow.sh"
@@ -181,9 +185,10 @@ new_repo '# Changelog
 - first
 '
 eq "first release is 1.0.0" "$(rel --dry-run | first | cut -d' ' -f2-5)" "v1.0.0 (cut: first release)"
-eq "first release: --bump does not apply" "$(rel --dry-run --bump major | first | cut -d' ' -f2-5)" "v1.0.0 (cut: first release)"
+eq "first release: --bump does not apply" "$(rel --dry-run --bump major | first | cut -d' ' -f2-7)" "v1.0.0 (cut: first release; --bump ignored)"
 
-git -C "$R/main" remote add fork https://github.com/acme/fork.git
+echo "gh-fork github.com" >"$T/ssh-hosts" # scp-style with an SSH alias: the ssh stub resolves it, a fetch fails at once
+git -C "$R/main" remote add fork gh-fork:acme/fork.git
 rm -f "$T/gh.log"; RELEASE_REMOTE=fork rel --dry-run >/dev/null
 eq "gh runs against the remote's repo" "$(grep -c '^GH_REPO=acme/fork api repos' "$T/gh.log")" 1
 eq "default remote: a local path names no repo" "$(rm -f "$T/gh.log"; rel --dry-run >/dev/null; grep -c '^GH_REPO= api repos' "$T/gh.log")" 1
@@ -192,11 +197,15 @@ eq "default remote: a local path names no repo" "$(rm -f "$T/gh.log"; rel --dry-
 printf '%s\n' '## [Unreleased]' '' '### Breaking' '' '- removed X' '' '  Run this after:' '' '  ```sh' '  a' '' '  ### not a heading' '  ```' '- tight one' '- tight two' '' 'A paragraph.' '' '### Fixed' '' '- f' >"$T/p.md"
 pwant=$(printf '%s\n' '### Breaking' '' '- removed X' '' '  Run this after:' '' '  ```sh' '  a' '' '  ### not a heading' '  ```' '' '- tight one' '- tight two' '' 'A paragraph.' '' '### Fixed' '' '- f')
 eq "notes keep paragraphs, blank lines and fences" "$(python3 "$DIR/changelog.py" notes "$T/p.md")" "$pwant"
+printf '%s\n' '## [Unreleased]' '' '### Fixed' '' '- the flag' '  ```--x``` now works' '' '### Breaking' '' '- gone' >"$T/p.md"
+eq "inline code that starts a line opens no fence" "$(python3 "$DIR/changelog.py" bump "$T/p.md")" "major a Breaking entry"
+printf '%s\n' '## [Unreleased]' '' '### Fixed' '' '- f' '  ~~~' '  ### in a tilde fence' '  ~~~' >"$T/p.md"
+eq "a ~~~ fence hides a heading" "$(python3 "$DIR/changelog.py" bump "$T/p.md")" "patch Fixed entries only"
 
 # --- a commit that fails leaves nothing behind
 new_repo "$CL" v1.2.3
 printf '#!/bin/sh\nexit 1\n' >"$R/main/.git/hooks/pre-commit"; chmod +x "$R/main/.git/hooks/pre-commit"
-eq "commit fails: CHANGELOG restored" "$(rel | tail -1):$(git -C "$R/main" status --short)" "release.sh: commit failed: CHANGELOG.md restored, nothing changed:"
+eq "commit fails: CHANGELOG restored" "$(rel | tail -1):$(git -C "$R/main" status --short)" "release.sh: commit failed: CHANGELOG.md restored:"
 rm "$R/main/.git/hooks/pre-commit"
 
 # --- a release
@@ -219,7 +228,7 @@ new_repo "$CL" v1.2.3
 echo failure >"$T/ci"; echo success >"$T/ci-$(git -C "$R/main" rev-parse HEAD)"
 out=$(rel); rc=$?
 eq "red release commit: exit 1, no tag" "$rc:$(git -C "$R/origin.git" tag -l v2.0.0)" "1:"
-eq "red release commit: says so" "$(printf '%s\n' "$out" | tail -1 | cut -c1-32)" "release.sh: CI is red on $(git -C "$R/main" rev-parse --short HEAD)"
+eq "red release commit: says so" "$(printf '%s\n' "$out" | tail -1 | cut -c1-51)" "release.sh: CI is red on the release commit $(git -C "$R/main" rev-parse --short HEAD)"
 rm "$T/ci"
 eq "resume: the plan" "$(rel --dry-run | first | cut -d' ' -f2-5)" "v2.0.0 (tag) on main"
 out=$(rel); rc=$?
@@ -227,8 +236,7 @@ eq "resume: tags and releases" "$rc:$(git -C "$R/origin.git" rev-parse 'v2.0.0^{
 eq "resume: one release commit only" "$(git -C "$R/origin.git" log --format=%s main | grep -c '^chore(release)')" 1
 eq "after a release: nothing to do" "$(refused)" "## [Unreleased] in CHANGELOG.md has no entries: nothing to release"
 
-# --- resume: --bump/--version do not apply
-eq "resume refuses --version" "$(refused --version 3.0.0)" "## [Unreleased] in CHANGELOG.md has no entries: nothing to release"
+eq "after a release: --version prints no plan" "$(rel --version 3.0.0 | grep -c '^release.sh: v')" 0
 
 # --- the tag exists, the GitHub release does not
 rm "$T/released/v2.0.0"
@@ -239,5 +247,18 @@ new_repo "$CL" v1.2.3
 (cd "$R/main" && python3 "$DIR/changelog.py" cut CHANGELOG.md 2.0.0 2026-01-02 && git commit -qam "chore(release): v2.0.0" && git push -q origin main && git tag -a v2.0.0 -m v2.0.0)
 eq "resume: --version does not apply" "$(refused --version 3.0.0)" "resuming v2.0.0: --bump and --version do not apply (the version is in CHANGELOG.md already)"
 eq "resume: pushes the tag, then releases" "$(rel | tail -1):$(git -C "$R/origin.git" cat-file -t v2.0.0)" "release.sh: released v2.0.0 https://github.com/acme/widgets/releases/tag/v2.0.0:tag"
+
+# --- CI cancelled on the release commit by a later push with a new entry: the rerun tags the release commit
+new_repo "$CL" v1.2.3
+echo cancelled >"$T/ci"; echo success >"$T/ci-$(git -C "$R/main" rev-parse HEAD)"
+rel >/dev/null
+relc=$(git -C "$R/main" rev-parse HEAD)
+(cd "$R/seed" && git pull -q --ff-only origin main && printf '## [Unreleased]\n\n### Fixed\n\n- later\n\n%s' "$(sed 1,4d CHANGELOG.md)" >CHANGELOG.md && git commit -qam later && git push -q origin main)
+git -C "$R/main" pull -q --ff-only
+rm "$T/ci"
+eq "cancelled: the plan names the release commit" "$(rel --dry-run | sed -n 2p | cut -d' ' -f4-13)" "(resume): wait for CI on the release commit ${relc:0:7}; tag"
+out=$(rel); rc=$?
+eq "cancelled: tags the release commit, not HEAD" "$rc:$(git -C "$R/origin.git" rev-parse 'v2.0.0^{commit}')" "0:$relc"
+eq "cancelled: then the new entry is the next release" "$(rel --dry-run | first | cut -d' ' -f2-4)" "v2.0.0 -> v2.0.1"
 
 fx_done release

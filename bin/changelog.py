@@ -12,6 +12,7 @@ import re
 import sys
 
 HEAD = re.compile(r"^## \[([^\]]+)\]")
+OPEN_FENCE = re.compile(r"^ *(`{3,}|~{3,})(.*)$")  # a backtick fence's info string has no backtick
 MINOR = {"Added", "Changed", "Deprecated", "Removed"}
 PATCH = {"Fixed", "Security"}
 
@@ -36,10 +37,10 @@ def section(lines, name):
 def parse(body):
     """[(subsection or None, [item, ...])] in first-seen order, subsections merged, items deduplicated.
     An item is a `- `/`* ` line with the lines below it up to the next such line, heading or unindented paragraph (blank
-    lines and indented paragraphs inside it kept), or a paragraph of other lines. A ``` fence belongs to its item whole."""
+    lines and indented paragraphs inside it kept), or a paragraph of other lines. A code fence (``` or ~~~, CommonMark) belongs to its item whole."""
     groups, cur, item = {}, None, None
     order = []
-    fence, blank = False, False
+    fence, blank = None, False
 
     def flush():
         nonlocal item
@@ -61,7 +62,8 @@ def parse(body):
         line = line.rstrip()
         if fence:
             item.append(line)
-            fence = not line.lstrip().startswith("```")
+            if re.match(r"^ *" + re.escape(fence[0]) + "{%d,} *$" % len(fence), line):
+                fence = None
             continue
         if line.startswith("### "):
             flush()
@@ -77,8 +79,9 @@ def parse(body):
             item = [line]
         else:
             item.append(line)
-        if item is not None and line.lstrip().startswith("```"):
-            fence = True
+        m = OPEN_FENCE.match(line)
+        if item is not None and m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+            fence = m.group(1)
         blank = False
     flush()
     first = ["Breaking"] if "Breaking" in groups else []
