@@ -151,6 +151,8 @@ eq "--no-ci skips it" "$(rel --dry-run --no-ci | tail -1)" "release.sh: dry run,
 echo cancelled >"$T/ci"; eq "refuses cancelled CI" "$(refused)" "CI was cancelled on HEAD ${h:0:7} (test: cancelled): rerun the workflow, then release.sh"
 printf '%s' '{"workflow_runs":[{"workflow_id":1,"name":"test","status":"completed","conclusion":"cancelled","created_at":"2026-01-01T10:00:00Z"},{"workflow_id":1,"name":"test","status":"completed","conclusion":"success","created_at":"2026-01-01T11:00:00Z"},{"workflow_id":2,"name":"lint","status":"completed","conclusion":"success","created_at":"2026-01-01T09:00:00Z"}]}' >"$T/runs-$h"
 eq "the newest run per workflow counts" "$(refused --dry-run)" ""
+printf '%s' '{"workflow_runs":[{"id":7,"workflow_id":1,"event":"push","name":"test","status":"completed","conclusion":"failure","created_at":"2026-01-01T10:00:00Z"},{"workflow_id":1,"event":"schedule","name":"test","status":"completed","conclusion":"success","created_at":"2026-01-01T11:00:00Z"}]}' >"$T/runs-$h"
+eq "a newer run of another event hides no red push run" "$(refused --dry-run)" "CI is red on HEAD ${h:0:7}: test: failure (run 7)"
 rm "$T/runs-$h"
 echo fail >"$T/ci"; eq "refuses unreadable CI" "$(refused)" "cannot read the CI runs of HEAD ${h:0:7} (gh auth status?)"
 rm "$T/ci"
@@ -201,6 +203,8 @@ printf '%s\n' '## [Unreleased]' '' '### Fixed' '' '- the flag' '  ```--x``` now 
 eq "inline code that starts a line opens no fence" "$(python3 "$DIR/changelog.py" bump "$T/p.md")" "major a Breaking entry"
 printf '%s\n' '## [Unreleased]' '' '### Fixed' '' '- f' '  ~~~' '  ### in a tilde fence' '  ~~~' >"$T/p.md"
 eq "a ~~~ fence hides a heading" "$(python3 "$DIR/changelog.py" bump "$T/p.md")" "patch Fixed entries only"
+printf '%s\n' '## [Unreleased]' '' '### Fixed' '' '- foo' '  ```sh' '  x' '- bar' '' '### Breaking' '' '- removed' >"$T/p.md"
+eq "an unclosed fence ends with its list item" "$(python3 "$DIR/changelog.py" bump "$T/p.md")" "major a Breaking entry"
 
 # --- a commit that fails leaves nothing behind
 new_repo "$CL" v1.2.3
@@ -228,7 +232,7 @@ new_repo "$CL" v1.2.3
 echo failure >"$T/ci"; echo success >"$T/ci-$(git -C "$R/main" rev-parse HEAD)"
 out=$(rel); rc=$?
 eq "red release commit: exit 1, no tag" "$rc:$(git -C "$R/origin.git" tag -l v2.0.0)" "1:"
-eq "red release commit: says so" "$(printf '%s\n' "$out" | tail -1 | cut -c1-51)" "release.sh: CI is red on the release commit $(git -C "$R/main" rev-parse --short HEAD)"
+eq "red release commit: says so" "$(printf '%s\n' "$out" | tail -1 | cut -c1-38)" "release.sh: CI is red on $(git -C "$R/main" rev-parse --short HEAD) (test"
 rm "$T/ci"
 eq "resume: the plan" "$(rel --dry-run | first | cut -d' ' -f2-5)" "v2.0.0 (tag) on main"
 out=$(rel); rc=$?
@@ -256,9 +260,31 @@ relc=$(git -C "$R/main" rev-parse HEAD)
 (cd "$R/seed" && git pull -q --ff-only origin main && printf '## [Unreleased]\n\n### Fixed\n\n- later\n\n%s' "$(sed 1,4d CHANGELOG.md)" >CHANGELOG.md && git commit -qam later && git push -q origin main)
 git -C "$R/main" pull -q --ff-only
 rm "$T/ci"
-eq "cancelled: the plan names the release commit" "$(rel --dry-run | sed -n 2p | cut -d' ' -f4-13)" "(resume): wait for CI on the release commit ${relc:0:7}; tag"
+eq "cancelled: the plan names the release commit" "$(rel --dry-run | sed -n 2p | cut -d' ' -f4-12)" "(resume): wait for CI on ${relc:0:7}; tag ${relc:0:7} v2.0.0;"
 out=$(rel); rc=$?
 eq "cancelled: tags the release commit, not HEAD" "$rc:$(git -C "$R/origin.git" rev-parse 'v2.0.0^{commit}')" "0:$relc"
 eq "cancelled: then the new entry is the next release" "$(rel --dry-run | first | cut -d' ' -f2-4)" "v2.0.0 -> v2.0.1"
+
+# --- a real failure on the release commit, fixed with no new entry: the rerun tags the green HEAD (the fix)
+new_repo "$CL" v1.2.3
+echo failure >"$T/ci"; echo success >"$T/ci-$(git -C "$R/main" rev-parse HEAD)"
+rel >/dev/null
+(cd "$R/main" && echo fix >fix && git add fix && git commit -qm fix && git push -q origin main)
+rm "$T/ci"
+out=$(rel); rc=$?
+eq "red, fixed: tags the fix commit" "$rc:$(git -C "$R/origin.git" rev-parse 'v2.0.0^{commit}')" "0:$(git -C "$R/main" rev-parse HEAD)"
+
+# --- no CI run ever shows up on the release commit: fail after the grace period, --no-ci resumes
+new_repo "$CL" v1.2.3
+echo none >"$T/ci"; echo success >"$T/ci-$(git -C "$R/main" rev-parse HEAD)"
+eq "no run on the release commit: --no-ci advice" "$(RELEASE_CI_GRACE=2 rel | tail -1 | sed 's/.*: rerun/rerun/')" "rerun release.sh --no-ci"
+eq "--no-ci resumes, the plan has no CI wait" "$(rel --dry-run --no-ci | sed -n 2p | cut -d' ' -f4-5)" "(resume): tag"
+eq "--no-ci resumes" "$(rel --no-ci | tail -1 | cut -d' ' -f1-3)" "release.sh: released v2.0.0"
+
+# --- the GitHub release failed, then a PR added an entry: the old release is finished first
+rm "$T/released/v2.0.0"
+(cd "$R/main" && printf '## [Unreleased]\n\n### Fixed\n\n- later\n\n%s' "$(sed 1,4d CHANGELOG.md)" >CHANGELOG.md && git commit -qam later && git push -q origin main)
+rm "$T/ci"
+eq "release first, then the cut" "$(rel | tail -1 | cut -d' ' -f1-3):$(rel --dry-run | first | cut -d' ' -f2-4)" "release.sh: released v2.0.0:v2.0.0 -> v2.0.1"
 
 fx_done release

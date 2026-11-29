@@ -76,9 +76,11 @@ red, running or absent, an empty Unreleased section, an existing tag, and what t
 4. It tags that commit `vX.Y.Z` (annotated), pushes the tag and creates the GitHub release with the section as notes.
    It prints the release URL.
 
-A run that stopped half-way (CI red or cancelled on the release commit, a failed push) resumes when rerun: it tags the
-release commit once its CI is green (also when commits came after it), pushes a tag that is only local, or creates a
-missing GitHub release. A minimum that went up since the last release (`ORCA_MIN`, `GH_MIN`) needs its Breaking entry
+A run that stopped half-way (CI red or cancelled on the release commit, a failed push) resumes when rerun, before it
+cuts anything new: it tags HEAD once its CI is green, or the release commit itself when new Unreleased entries came after
+it (they are not part of that release); it pushes a tag that is only local and creates a missing GitHub release. CI red
+for real on the release commit: fix it on `main` with no line under Unreleased (the fix belongs to that release), then
+rerun. A workflow that skips CHANGELOG-only commits shows no run: rerun with `--no-ci`. A minimum that went up since the last release (`ORCA_MIN`, `GH_MIN`) needs its Breaking entry
 before the release: the script does not check that.
 
 Afterwards, check it the way a user gets it, in a throwaway clone and config dir (never against the real `~/.claude`):

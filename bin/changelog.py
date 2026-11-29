@@ -61,10 +61,13 @@ def parse(body):
     for line in body:
         line = line.rstrip()
         if fence:
-            item.append(line)
-            if re.match(r"^ *" + re.escape(fence[0]) + "{%d,} *$" % len(fence), line):
-                fence = None
-            continue
+            ind = len(line) - len(line.lstrip(" "))
+            if not line or ind >= fence[1] or not fence[1]:
+                item.append(line)
+                if re.match(r"^ *" + re.escape(fence[0][0]) + "{%d,} *$" % len(fence[0]), line):
+                    fence = None
+                continue
+            fence = None  # a line indented less than an indented fence ends its list item, and the fence with it
         if line.startswith("### "):
             flush()
             cur = line[4:].strip()
@@ -81,7 +84,7 @@ def parse(body):
             item.append(line)
         m = OPEN_FENCE.match(line)
         if item is not None and m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
-            fence = m.group(1)
+            fence = (m.group(1), len(line) - len(line.lstrip(" ")))
         blank = False
     flush()
     first = ["Breaking"] if "Breaking" in groups else []
