@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for proto-serve.sh (start, adopt, ensure after a kill, stop, prune, registry cleanup) with a dummy
+# Tests for proto-serve.sh (start, adopt, start again after a kill, stop, prune, registry cleanup) with a dummy
 # server (dummy-server.py) instead of npm and a stubbed `gh`. Run: bash bin/test-proto-serve.sh
 set -u
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -45,19 +45,16 @@ bash "$P" start 101 "$T/wt-a" "$A" >"$T/out" 2>&1; eq "restart start exits 0" $?
 eq "start twice: same pid" "$(cut -f5 "$REG")" "$pid"
 eq "start twice: one registry line" "$(count)" 1
 
-# ensure: up = nothing to do; killed = restarted; idempotent
-bash "$P" ensure >"$T/out" 2>&1; eq "ensure with a live server" "$(grep -c '^up' "$T/out")" 1
-eq "ensure with a live server keeps the pid" "$(cut -f5 "$REG")" "$pid"
+# after a kill (a reboot, a crash): list says down, start with the same arguments relaunches it; ensure is gone
 kill -KILL -- "-$pid" 2>/dev/null; sleep 0.5
 eq "kill: port is down" "$(up "$A")" ""
 eq "kill: list says down" "$(bash "$P" list | grep -c "port $A.*down")" 1
-bash "$P" ensure >"$T/out" 2>&1; eq "ensure after a kill exits 0" $? 0
-[ -n "$(up "$A")" ]; eq "ensure after a kill: listening again" $? 0
-eq "ensure after a kill: reports a restart" "$(grep -c '^restarted' "$T/out")" 1
-pid2=$(cut -f5 "$REG"); [ "$pid2" != "$pid" ]; eq "ensure after a kill: new pid registered" $? 0
-bash "$P" ensure >"$T/out" 2>&1
-eq "ensure twice: second run restarts nothing" "$(grep -c '^restarted' "$T/out")" 0
-eq "ensure twice: pid unchanged" "$(cut -f5 "$REG")" "$pid2"
+bash "$P" start 101 "$T/wt-a" "$A" >"$T/out" 2>&1; eq "start after a kill exits 0" $? 0
+[ -n "$(up "$A")" ]; eq "start after a kill: listening again" $? 0
+pid2=$(cut -f5 "$REG"); [ "$pid2" != "$pid" ]; eq "start after a kill: new pid registered" $? 0
+eq "start after a kill: still one registry line" "$(count)" 1
+bash "$P" ensure >"$T/out" 2>&1; eq "ensure is removed: usage exit" $? 64
+eq "usage no longer names ensure" "$(grep -c ensure "$T/out")" 0
 
 # a port in the workers' range is refused; a bad issue or worktree too
 bash "$P" start 5 "$T/wt-a" 3102 >/dev/null 2>&1; eq "worker-range port refused" $? 64
@@ -83,7 +80,6 @@ bash "$P" stop 101 >/dev/null 2>&1
 eq "stop: first server closed" "$(up "$A")" ""
 eq "stop: registry empty" "$(count)" 0
 bash "$P" stop 999 >/dev/null 2>&1; eq "stop of an unregistered issue exits 0" $? 0
-bash "$P" ensure >"$T/out" 2>&1; eq "ensure with an empty registry" $? 0
 
 # several issues on one server: the last one to stop ends it
 bash "$P" start 301,302 "$T/wt-a" "$C" >/dev/null 2>&1
@@ -93,14 +89,6 @@ eq "shared server keeps the other issue" "$(cut -f1 "$REG")" 302
 bash "$P" stop 302 >/dev/null 2>&1
 eq "shared server ends with its last issue" "$(up "$C")" ""
 eq "shared server: registry empty" "$(count)" 0
-
-# ensure drops a server whose worktree is gone
-mkdir "$T/wt-gone"; bash "$P" start 401 "$T/wt-gone" "$A" >/dev/null 2>&1
-bash "$P" stop 401 >/dev/null 2>&1; bash "$P" start 401 "$T/wt-gone" "$A" >/dev/null 2>&1
-kill -KILL -- "-$(cut -f5 "$REG")" 2>/dev/null; sleep 0.5; rmdir "$T/wt-gone" 2>/dev/null || rm -rf "$T/wt-gone"
-bash "$P" ensure >"$T/out" 2>&1
-eq "ensure: missing worktree unregistered" "$(count)" 0
-eq "ensure: says so" "$(grep -c '^gone' "$T/out")" 1
 
 # a server that dies at once: exit 1, nothing registered
 WF_PROTO_CMD=false bash "$P" start 501 "$T/wt-a" "$A" >"$T/out" 2>&1; eq "dead on start exits 1" $? 1
@@ -130,7 +118,6 @@ eq "port: the same issue gets the same port" "$(bash "$P" port 901)" "$X"
 eq "port: another issue gets the next one" "$(bash "$P" port 902)" "$((X + 1))"
 eq "port: reservations are registered" "$(count)" 2
 eq "port: list says reserved" "$(bash "$P" list | grep -c reserved)" 2
-bash "$P" ensure >"$T/out" 2>&1; eq "ensure skips a reservation" "$?:$(grep -c . "$T/out")" "0:0"
 bash "$P" start 901 "$T/wt-a" "$X" >/dev/null 2>&1; eq "start fills in a reserved port" "$?" 0
 [ -n "$(up "$X")" ]; eq "start on a reserved port serves it" $? 0
 eq "start on a reserved port keeps one line for it" "$(grep -c "	$X	" "$REG")" 1

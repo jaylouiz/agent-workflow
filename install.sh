@@ -12,9 +12,6 @@
 #                            value shown); a tier set before is never changed unless asked or flagged.
 #   --global-rules           use the author's global rules (global/CLAUDE.md): a link when there is no ~/.claude/CLAUDE.md,
 #                            else one import line appended to it. --no-global-rules removes either.
-#   --proto-agent            at login, run `proto-serve.sh ensure`, so the prototype previews that wait on a decision come
-#                            back after a reboot: a LaunchAgent on macOS, a `systemd --user` unit on Linux.
-#                            --no-proto-agent removes it. Off unless asked for or recorded.
 #   --dev / --no-dev         maintainer only: link /aw-orca-review (run by hand after an Orca update)
 #   --check                  only check the requirements; exit 1 when a required tool is missing. Warnings (an Orca older
 #                            than ORCA_MIN or a gh older than GH_MIN of bin/lib.sh, external skills not found) never fail it.
@@ -24,6 +21,9 @@
 #                            "Breaking" entries of CHANGELOG.md and the reminder to restart open sessions.
 #   --uninstall              remove the links and the global rules; keeps the settings file
 #
+# The login job older versions installed for prototype previews (--proto-agent: a LaunchAgent on macOS, a
+# `systemd --user` unit on Linux) is gone: every install and --uninstall removes this config dir's one, and the old
+# flags are ignored with a warning. After a reboot, restart a preview with `proto-serve.sh start` (`list` shows them).
 # A real file or directory where a link belongs is left alone and reported: the script never overwrites.
 # CLAUDE_CONFIG_DIR is not supported: the links follow it, but the hooks, permission patterns and skill paths name
 # ~/.claude, so the script warns (also with --check) when it points elsewhere.
@@ -55,7 +55,7 @@ changed() { CHANGES="$CHANGES
   - $*"; }
 
 MODEL_RE='^[][A-Za-z0-9._:@/-]+$' # a model alias or ID, e.g. opus, opus[1m], claude-fable-5-2
-YES=0 MODELS="" RULES="" DEV="" PROTO_AGENT="" MODE=install M_DEFAULT="" M_STRONG="" M_FAST="" M_HEAVY=""
+YES=0 MODELS="" RULES="" DEV="" MODE=install M_DEFAULT="" M_STRONG="" M_FAST="" M_HEAVY=""
 while [ $# -gt 0 ]; do
   case $1 in
     --yes) YES=1 ;;
@@ -67,8 +67,7 @@ while [ $# -gt 0 ]; do
       eval "M_$t=\$v" ;;
     --global-rules) RULES=on ;;
     --no-global-rules) RULES=off ;;
-    --proto-agent) PROTO_AGENT=1 ;;
-    --no-proto-agent) PROTO_AGENT=0 ;;
+    --proto-agent | --no-proto-agent) warn "$1 was removed (prototype previews no longer restart at login); ignored" ;;
     --dev) DEV=1 ;;
     --no-dev) DEV=0 ;;
     --check) MODE=check ;;
@@ -259,66 +258,24 @@ rules_off() {
   esac
 }
 
-# Login LaunchAgent for `proto-serve.sh ensure` (macOS). launchctl is skipped when AW_LAUNCHAGENTS_DIR redirects the plist.
+# Legacy: the login job older versions installed to run `proto-serve.sh ensure` (removed). Every run removes this
+# config dir's one, so no login job calls the removed subcommand. macOS: a LaunchAgent; launchctl is skipped when
+# AW_LAUNCHAGENTS_DIR redirects the plist (tests).
 AGENT_LABEL=com.agent-workflow.proto-serve
 AGENT_DIR=${AW_LAUNCHAGENTS_DIR:-$HOME/Library/LaunchAgents}
 AGENT_PLIST=$AGENT_DIR/$AGENT_LABEL.plist
 agent_launchctl() { [ -n "${AW_LAUNCHAGENTS_DIR:-}" ] || launchctl "$@" 2>/dev/null || :; }
-agent_on() {
-  local want
-  want="<?xml version=\"1.0\" encoding=\"UTF-8\"?>
-<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
-<plist version=\"1.0\"><dict>
-<key>Label</key><string>$AGENT_LABEL</string>
-<key>ProgramArguments</key><array><string>/bin/zsh</string><string>-lc</string><string>bash \"$CLAUDE_DIR/agent-workflow/bin/proto-serve.sh\" ensure</string></array>
-<key>RunAtLoad</key><true/>
-<key>AbandonProcessGroup</key><true/>
-<key>StandardOutPath</key><string>$CLAUDE_DIR/proto-serve-agent.log</string>
-<key>StandardErrorPath</key><string>$CLAUDE_DIR/proto-serve-agent.log</string>
-</dict></plist>"
-  [ "$(cat "$AGENT_PLIST" 2>/dev/null)" = "$want" ] && return 0
-  mkdir -p "$AGENT_DIR"; printf '%s\n' "$want" >"$AGENT_PLIST"
-  agent_launchctl bootout "gui/$(id -u)/$AGENT_LABEL"; agent_launchctl bootstrap "gui/$(id -u)" "$AGENT_PLIST"
-  changed "login LaunchAgent $AGENT_PLIST (proto-serve.sh ensure)"
-}
 agent_off() {
   [ -e "$AGENT_PLIST" ] || return 0
   agent_launchctl bootout "gui/$(id -u)/$AGENT_LABEL"; rm -f "$AGENT_PLIST"; changed "removed the login LaunchAgent $AGENT_PLIST"
 }
 
 
-# The Linux counterpart: a `systemd --user` unit, enabled for default.target (the user's login). The servers `ensure`
-# starts must outlive the command: RemainAfterExit keeps the unit active, KillMode=process leaves them alone on stop.
-# AW_SYSTEMD_USER_DIR redirects the unit file (tests); systemctl is always the one on PATH.
+# Linux: a `systemd --user` unit. AW_SYSTEMD_USER_DIR redirects the unit file (tests); systemctl is always the one on PATH.
 UNIT_NAME=agent-workflow-proto-serve.service
 UNIT_DIR=${AW_SYSTEMD_USER_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user}
 UNIT_FILE=$UNIT_DIR/$UNIT_NAME
-unit_systemctl() { systemctl --user "$@" >/dev/null 2>&1 || { warn "systemctl --user $* failed (no user session?); the next install.sh or --update retries it"; return 1; }; }
-unit_on() {
-  local want dir=${CLAUDE_DIR//%/%%} # % starts a specifier in a unit file
-  want="[Unit]
-Description=agent-workflow: restart the prototype preview servers that wait on a decision (proto-serve.sh ensure)
-
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-KillMode=process
-ExecStart=/bin/bash -lc 'bash \"$dir/agent-workflow/bin/proto-serve.sh\" ensure'
-StandardOutput=append:$dir/proto-serve-agent.log
-StandardError=append:$dir/proto-serve-agent.log
-
-[Install]
-WantedBy=default.target"
-  if [ "$(cat "$UNIT_FILE" 2>/dev/null)" = "$want" ]; then
-    # unchanged file: retry the enable a failed earlier run left undone (no user bus over ssh, WSL, containers)
-    command -v systemctl >/dev/null 2>&1 && ! systemctl --user is-enabled "$UNIT_NAME" >/dev/null 2>&1 &&
-      { unit_systemctl enable --now "$UNIT_NAME" && changed "enabled the systemd user unit $UNIT_FILE"; }
-    return 0
-  fi
-  mkdir -p "$UNIT_DIR"; printf '%s\n' "$want" >"$UNIT_FILE"
-  unit_systemctl daemon-reload; unit_systemctl enable --now "$UNIT_NAME"
-  changed "systemd user unit $UNIT_FILE (proto-serve.sh ensure at login)"
-}
+unit_systemctl() { systemctl --user "$@" >/dev/null 2>&1 || { warn "systemctl --user $* failed (no user session?)"; return 1; }; }
 unit_off() {
   [ -e "$UNIT_FILE" ] || return 0
   if command -v systemctl >/dev/null 2>&1; then unit_systemctl disable --now "$UNIT_NAME"; fi
@@ -326,14 +283,14 @@ unit_off() {
   if command -v systemctl >/dev/null 2>&1; then unit_systemctl daemon-reload; fi
   changed "removed the systemd user unit $UNIT_FILE"
 }
-# Which of the two this machine uses: launchd (macOS), systemd (Linux), none.
+# Which of the two this machine used: launchd (macOS), systemd (Linux), none.
 case "$(uname)" in
-  Darwin) PROTO_KIND=launchd PROTO_FILE=$AGENT_PLIST PROTO_WHAT="a LaunchAgent" ;;
-  Linux) PROTO_KIND=systemd PROTO_FILE=$UNIT_FILE PROTO_WHAT="a systemd user unit" ;;
-  *) PROTO_KIND=none PROTO_FILE="" PROTO_WHAT="" ;;
+  Darwin) PROTO_KIND=launchd PROTO_FILE=$AGENT_PLIST ;;
+  Linux) PROTO_KIND=systemd PROTO_FILE=$UNIT_FILE ;;
+  *) PROTO_KIND=none PROTO_FILE="" ;;
 esac
-# The login agent belongs to the config dir whose log path it names: a run with another config dir (a scratch
-# CLAUDE_CONFIG_DIR or HOME, or a real XDG_CONFIG_HOME on Linux) never rewrites, infers or removes it.
+# The login job belongs to the config dir whose log path it names: a run with another config dir (a scratch
+# CLAUDE_CONFIG_DIR or HOME, or a real XDG_CONFIG_HOME on Linux) never removes it.
 proto_log_line() { # the line of the agent file that names this config dir
   case $PROTO_KIND in
     launchd) echo "<key>StandardOutPath</key><string>$CLAUDE_DIR/proto-serve-agent.log</string>" ;;
@@ -345,7 +302,6 @@ proto_ours() { # absent, or written for this config dir (repeated slashes do not
   [ -e "$PROTO_FILE" ] || return 0
   sed 's#//*#/#g' "$PROTO_FILE" | grep -qxF -- "$(proto_log_line | sed 's#//*#/#g')"
 }
-proto_on() { case $PROTO_KIND in launchd) agent_on ;; systemd) unit_on ;; esac; }
 proto_off() { proto_ours || return 0; case $PROTO_KIND in launchd) agent_off ;; systemd) unit_off ;; esac; }
 
 # --- the installed revision and --update ---
@@ -457,9 +413,6 @@ if [ -z "$RULES" ]; then
   [ "$r" = off ] && RULES=off || RULES=on
 fi
 
-[ -n "$PROTO_AGENT" ] || PROTO_AGENT=$(recorded WF_INSTALL_PROTO_AGENT)
-[ -n "$PROTO_AGENT" ] || { [ -n "$PROTO_FILE" ] && [ -e "$PROTO_FILE" ] && proto_ours && PROTO_AGENT=1 || PROTO_AGENT=0; }
-
 # Model tiers in the order of the presets and the questions; shipped defaults come from lib.sh.
 TIERS="DEFAULT STRONG FAST HEAVY"
 tier_default() { (wf_defaults; eval "echo \$WF_MODEL_$1"); }
@@ -498,12 +451,6 @@ if [ "$INTERACTIVE" = 1 ]; then
   d=n; [ "$RULES" = on ] && d=y
   case "$(ask "Use them? (y/n)" "$d")" in y* | Y*) RULES=on ;; *) RULES=off ;; esac
   say ""
-  if [ "$PROTO_KIND" = launchd ] || { [ "$PROTO_KIND" = systemd ] && command -v systemctl >/dev/null 2>&1; }; then
-    say "Prototype previews: design rounds keep their preview server running while a decision waits (proto-serve.sh)."
-    d=n; [ "$PROTO_AGENT" = 1 ] && d=y
-    case "$(ask "Restart them at login with $PROTO_WHAT? (y/n)" "$d")" in y* | Y*) PROTO_AGENT=1 ;; *) PROTO_AGENT=0 ;; esac
-    say ""
-  fi
 fi
 
 for t in $TIERS; do # a flag, preset or answer; else the recorded value stays; else the shipped default
@@ -542,18 +489,7 @@ link "$ROOT" "$CLAUDE_DIR/agent-workflow"
 
 remove_hook
 if [ "$RULES" = on ]; then rules_on; else rules_off; fi
-if [ "$PROTO_AGENT" = 1 ]; then
-  case $PROTO_KIND in
-    none) warn "--proto-agent: macOS (LaunchAgent) and Linux (systemd --user) only"; PROTO_AGENT=0 ;;
-    systemd) command -v systemctl >/dev/null 2>&1 || { warn "--proto-agent needs systemd (no systemctl on PATH); after a reboot run proto-serve.sh ensure yourself"; PROTO_AGENT=0; } ;;
-  esac
-fi
-if [ "$PROTO_AGENT" = 1 ] && ! proto_ours; then
-  warn "--proto-agent: $PROTO_FILE belongs to another config dir (it does not log to $CLAUDE_DIR/proto-serve-agent.log); left as is. To move it here, run install.sh --no-proto-agent with that config dir first."
-  PROTO_AGENT=0
-fi
-if [ "$PROTO_AGENT" = 1 ]; then proto_on; else proto_off; fi
-set_setting WF_INSTALL_PROTO_AGENT "$PROTO_AGENT"
+proto_off
 set_setting WF_INSTALL_DEV "$DEV"
 set_setting WF_INSTALL_GLOBAL_RULES "$(rules_state)"
 record_rev

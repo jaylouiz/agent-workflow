@@ -16,6 +16,14 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
   `upstream`, or the remote `gh repo set-default` chose, wins over the fork's `origin`), and `gh repo view` when no
   remote names GitHub.
 
+### Removed
+
+- Prototype previews no longer restart at login (#108): `install.sh --proto-agent` (the LaunchAgent on macOS, the
+  `systemd --user` unit on Linux), its install prompt, the `WF_INSTALL_PROTO_AGENT` setting and `proto-serve.sh
+  ensure` are gone. Nothing to do: the next `install.sh` or `install.sh --update` removes the login job it installed
+  (only the one of its own config dir), and the old flags are ignored with a warning. After a reboot,
+  `proto-serve.sh list` shows a preview `down` and `proto-serve.sh start <n> <worktree> <port>` brings it back.
+
 ## [2.1.0] - 2026-11-29
 
 ### Changed
