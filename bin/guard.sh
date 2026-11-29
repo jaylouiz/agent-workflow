@@ -233,6 +233,15 @@ def gh_help(s, g):  # gh prints help and runs nothing: a real -h/--help, not a f
 def pr_merge(s):  # gh [-R repo] pr [-R repo] merge …, not a help call
     return gh_cmd(argv(s)) == ("pr", "merge") and not gh_help(s, ("pr", "merge"))
 END = ("fi", "done", "esac", "}", "end")
+SHELLS = ("bash", "sh", "zsh")
+def script(a):  # the script of a `bash -c` / `bash -lc` call (any flag bundle ending in c), else None
+    c = [j for j, t in enumerate(a[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", t)]
+    if not c: return None
+    j = c[0] + 1  # the script is the first word after the options that may still follow -c (`-c -- '…'`, `-c -e -o pipefail '…'`)
+    while j < len(a) and re.fullmatch(r"[-+][A-Za-z]+|--?", a[j]):
+        j += 2 if a[j] in ("-o", "+o") else 1
+        if a[j - 1] in ("--", "-"): break
+    return a[j] if j < len(a) else None
 def merge_scan(text, depth=0):  # (has a real `gh pr merge`, another command follows one in the same call)
     try:
         ms, _ = clean_split(text)
@@ -246,12 +255,10 @@ def merge_scan(text, depth=0):  # (has a real `gh pr merge`, another command fol
         found = False
         if exe == "gh" and pr_merge(s):
             found = True
-        elif exe in ("bash", "sh", "zsh") and depth < 2:  # bash -c '…', bash -lc '…'
-            c = [j for j, t in enumerate(s[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", t)]
-            if c:
-                h, chained = merge_scan(s[c[0] + 1], depth + 1)
-                if chained: return True, True
-                found = h
+        elif exe in SHELLS and depth < 2 and script(argv(s)) is not None:  # bash -c '…', bash -lc '…', bash -c -- '…'
+            h, chained = merge_scan(script(argv(s)), depth + 1)
+            if chained: return True, True
+            found = h
         if found:
             has = True
             for later in ms[i + 1:]:
@@ -314,10 +321,6 @@ def resolve(kv, env, cwd):  # a body file path the shell would open, or ("unreso
     p = expand(v, env)
     if p is not None and not os.path.isabs(p): p = os.path.join(cwd, p) if cwd is not None else None
     return (k, p) if p is not None and v != "-" else ("unresolved", v)
-SHELLS = ("bash", "sh", "zsh")
-def script(a):  # the script of a `bash -c` / `bash -lc` call (any flag bundle ending in c), else None
-    c = [j for j, t in enumerate(a[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c", t)]
-    return a[c[0] + 1] if c else None
 def findings(segs, seps, env=None, cwd="", depth=0):
     env = {} if env is None else env
     if cwd == "":
