@@ -2,19 +2,16 @@
 # Tests for merge-pr.sh route and review-check (offline). Run: bash bin/test-merge-pr.sh
 set -u
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-export WF_GLOBAL_SETTINGS="$T/no-global-settings.sh" # never the real ~/.claude settings
-export WF_PROTO_DIR="$T/proto-serve" # never the real prototype-server registry
+# shellcheck source=testkit.sh
+. "$DIR/testkit.sh" # $T, isolation, pinned git, eq
 mkdir -p "$T/repo/.claude"; git -C "$T/repo" init -q; cd "$T/repo" || exit 1
 cat >.claude/issue-workflow.sh <<'EOF'
 WF_RISK_GLOBS=(store/** composables/useTaskSync.ts)
 WF_IGNORE_GLOBS=(package-lock.json tests/e2e/snapshots/**)
 EOF
 
-fail=0; n=0
 first() { awk '{print $1; exit}'; }
 route() { printf '%s\n' "$@" >"$T/files"; bash "$DIR/merge-pr.sh" route --files "$T/files" ${LINES_ARG:-} | first; }
-eq() { n=$((n + 1)); [ "$2" = "$3" ] || { fail=$((fail + 1)); echo "FAIL [$1] want '$3' got '$2'"; }; }
 
 eq "docs only" "$(route README.md)" "lead:"
 eq "risk file" "$(route README.md store/tasks.ts)" "reviewer:"
@@ -48,5 +45,4 @@ eq "reviewer route not yet reviewed" "$(rc "$T/b4" --route reviewer)" 1
 printf '## Review\nroute: reviewer · effort: high · by: opus\nlows: 0\n' >"$T/b5"
 eq "reviewer reviewed clean" "$(rc "$T/b5" --route reviewer)" 0
 
-echo "merge-pr: $((n - fail))/$n passed"
-[ $fail = 0 ]
+fx_done merge-pr

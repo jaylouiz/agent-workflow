@@ -3,12 +3,8 @@
 # Run: bash bin/test-merge-pr-git.sh
 set -u
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-export WF_GLOBAL_SETTINGS="$T/no-global-settings.sh" # never the real ~/.claude settings
-export WF_PROTO_DIR="$T/proto-serve" # never the real prototype-server registry
-export WF_ISSUE_LOG_DIR="$T/issue-logs" # never the real coordination logs
-fail=0; n=0
-eq() { n=$((n + 1)); [ "$2" = "$3" ] || { fail=$((fail + 1)); echo "FAIL [$1] want '$3' got '$2'"; }; }
+# shellcheck source=testkit.sh
+. "$DIR/testkit.sh" # $T, isolation, pinned git (main, no background gc), gh/ssh stubs, eq
 first() { awk '{print $1; exit}'; }
 q() { git -c user.email=t@t -c user.name=t "$@"; }
 
@@ -40,10 +36,7 @@ q worktree add -q -b feat/7-x "$R/wt" 2>/dev/null
 (cd "$R/wt" && echo b >b && q add b && q commit -qm b && q push -q -u origin feat/7-x 2>/dev/null)
 echo c >c; q add c; q commit -qm c; q push -q origin main 2>/dev/null
 
-mkdir -p "$T/bin"
-cat >"$T/bin/gh" <<'EOF'
-#!/usr/bin/env bash
-case "$*" in
+fx_gh_stub <<'EOF' # PR-specific arms; repo view, actions/runs and the unhandled-call failure are testkit's
   "pr view 7 --json state,headRefName,baseRefName,labels,body")
     # $T/prlabels (a JSON array of {name}) and $T/prbody (the text above `## Review`) override the defaults
     jq -nc --argjson l "$(cat "$T/prlabels" 2>/dev/null || echo '[]')" --arg b "$(cat "$T/prbody" 2>/dev/null || echo 'Closes #70')" \
@@ -68,14 +61,9 @@ case "$*" in
   "pr view 7 --json body"*) printf 'Closes #70\n' ;;
   "issue view 70 --json labels"*) cat "$T/ilabels" 2>/dev/null || : ;;
   "issue view 71 --json labels"*) : ;;
-  "repo view --json nameWithOwner"*) echo acme/widgets ;; # the origin here is a local path: gh names the repo (decide.sh, rounds.sh)
-  *) echo "gh stub: $*" >&2; exit 1 ;;
-esac
 EOF
-chmod +x "$T/bin/gh"
-export OIDFILE="$T/oid" T R MERGE_PR_HEAD_POLLS=2 MERGE_PR_POLL_SECS=0
+export OIDFILE="$T/oid" R MERGE_PR_HEAD_POLLS=2 MERGE_PR_POLL_SECS=0
 git -C "$R/wt" rev-parse HEAD >"$OIDFILE"
-export PATH="$T/bin:$PATH" GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 
 # I3: verify fails after the local merge; a rerun must still verify and push.
 touch "$T/FAILVERIFY"
@@ -622,5 +610,4 @@ eq "Part of without an issue number is refused" "$(noclose 'Part of the epic\nPa
 eq "No-issue: <reason> is accepted" "$(noclose 'No-issue: an own PR of the user\n')" 0
 eq "No-issue: without a reason is refused" "$(noclose 'No-issue: \n')" 1
 
-echo "merge-pr-git: $((n - fail))/$n passed"
-[ $fail = 0 ]
+fx_done merge-pr-git
