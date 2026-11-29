@@ -21,6 +21,7 @@ WF_HOLD_LABELS="on-hold on-hold-after-spec do-not-merge"   # PR or issue labels 
 # WF_PR_ATTRIBUTION=on                             # off = guard.sh no longer requires the "Generated with [Claude Code]" line in a PR body; usually set globally
 WF_REQUIRED_CHECKS=""                 # GitHub checks prep waits for, comma-separated names as GitHub shows them (e.g. "CI / quality, build"); empty = every reported check must not fail and every workflow run of the head must be completed
 WF_NO_WAIT_CI=0                      # 1 = prep does not WAIT for pending checks (a failed check still blocks)
+WF_PREP_SKIP_DISJOINT=1              # 1 = prep skips the CI round when the base change touched none of the PR's files (merged tree verified locally, nothing pushed, the pushed head's CI decides); 0 for a repo whose branch protection requires an up-to-date branch
 WF_CHECKS_TSV=""                      # gate log with the PR head SHA per row, printed by merge-pr.sh after
 
 # cwd: the PR's worktree, after the base branch was merged in.

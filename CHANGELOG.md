@@ -7,6 +7,12 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ## [Unreleased]
 
+### Changed
+
+- `merge-pr.sh prep` skips the CI round when the base change touched none of the PR's files (#94): it still merges the
+  base and verifies the merged tree locally, then pushes nothing and lets the pushed head's CI decide; it prints the skip
+  or the reason there is none. `WF_PREP_SKIP_DISJOINT=0` turns it off.
+
 ## [2.0.0] - 2026-11-28
 
 ### Breaking

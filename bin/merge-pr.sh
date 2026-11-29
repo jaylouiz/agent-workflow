@@ -19,7 +19,11 @@
 #        fast-forward to a remote head that moved ahead (gh pr update-branch; diverged = exit 64, nothing pushed),
 #        merge the base branch in when behind (no rebase, no force-push; a conflict only in WF_REGEN_GLOBS: regen_conflict), wf_verify (+ wf_build when
 #        wf_build_needed) on every head prep has not verified itself (also an up-to-date pushed one; a rerun on the same
-#        SHA and the same tracked changes skips it; a verify that changed a tracked file = NOT READY), push when it merged or the head was unpushed, wait until GitHub reports the commit as the PR head
+#        SHA and the same tracked changes skips it; a verify that changed a tracked file = NOT READY), push when it merged or the head was unpushed,
+#        except for the CI skip (#94, WF_PREP_SKIP_DISJOINT=1 by default): behind, nothing unpushed, a clean merge, the base
+#        change (merge base..base, --no-renames, `merge=union` paths not counted) disjoint from the PR's files and none under
+#        .github/, verify (+ build, wf_prep_check) passed on the merged tree: reset to the pushed head, push nothing
+#        ("skip CI round: ..."; else "no CI skip: <reason>"), and that head's CI decides below; wait until GitHub reports the commit as the PR head
 #        and, for 10 min after prep first saw that head, every check of other apps than Actions the old head had (by name),
 #        a run of every workflow file that ran on the old head and still exists (GitHub's workflow runs, no YAML read) and
 #        at least one check when a workflow runs on pull_request (HEAD's) or pull_request_target (the base's) (else exit 2
@@ -268,6 +272,25 @@ outside_snap() { # outside_snap <wt>: "<blob hash|deleted> <path>" per tracked f
   done | LC_ALL=C sort
 }
 
+skip_ci_check() { # skip_ci_check <wt> <pre-merge head> <base ref>: whether the base change touched none of the PR's files (#94).
+  # Both sides from their merge base, `--no-renames` (a rename is its old and its new path, a delete its path); a path
+  # git merges with `merge=union` (e.g. CHANGELOG.md) is no overlap. Exit 0 printing "<k> base file(s)[; union-merged:
+  # <paths>]"; exit 1 printing why not (an overlap, a base change under .github/: the old head's CI ran other workflows).
+  local wt=$1 pre=$2 ref=$3 mb bf pf both f union="" hard=""
+  mb=$(git -C "$wt" merge-base "$pre" "$ref") || { echo "no merge base of the head and $ref"; return 1; }
+  bf=$(git -C "$wt" diff --name-only --no-renames -z "$mb" "$ref" | tr '\0' '\n' | LC_ALL=C sort -u | { grep . || :; })
+  pf=$(git -C "$wt" diff --name-only --no-renames -z "$mb" "$pre" | tr '\0' '\n' | LC_ALL=C sort -u | { grep . || :; })
+  f=$(grep '^\.github/' <<<"$bf" | head -1)
+  [ -z "$f" ] || { echo "the base changes $f under .github/"; return 1; }
+  both=$(LC_ALL=C comm -12 <(printf '%s\n' "$bf") <(printf '%s\n' "$pf") | { grep . || :; })
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    if [ "$(git -C "$wt" check-attr merge -- "$f" | sed 's/.*: merge: //')" = union ]; then union="$union$f"$'\n'; else hard="$hard$f"$'\n'; fi
+  done <<<"$both"
+  [ -z "$hard" ] || { echo "base and PR both touch $(printf '%s' "$hard" | short_list)"; return 1; }
+  printf '%s base file(s)%s\n' "$(grep -c . <<<"$bf")" "${union:+; union-merged: $(printf '%s' "$union" | short_list)}"
+}
+
 changelog_misplaced() { # changelog_misplaced <wt> <base ref>: "<heading> | <line>" per non-blank line the PR adds to
   # CHANGELOG.md (its net diff against the base it contains) that sits under another `## ` heading than `## [Unreleased]`
   # in HEAD's file (#92). Nothing when HEAD has no CHANGELOG.md or no `## [Unreleased]`, or when the PR adds or removes a
@@ -486,9 +509,9 @@ case "$cmd" in
       echo "behind origin/$base: merging it in ($wt)"
       # tracked changes here can only be WF_DIRTY_OK_GLOBS files (the dirty-worktree refusal above): regen_conflict then
       # stays out, its reset on a failure would drop them
-      premerge=$(git -C "$wt" rev-parse HEAD); dirty=$(git -C "$wt" status --porcelain --untracked-files=no)
+      premerge=$(git -C "$wt" rev-parse HEAD); dirty=$(git -C "$wt" status --porcelain --untracked-files=no); merged_clean=1
       if ! git -C "$wt" merge -q --no-edit "origin/$base" 2>"$gitdir/prep-merge.err"; then
-        cat "$gitdir/prep-merge.err" >&2
+        merged_clean=0; cat "$gitdir/prep-merge.err" >&2
         if git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null; then
           if ! regen_conflict "$wt" "$base" "$premerge" "$dirty"; then
             git -C "$wt" merge --abort
@@ -503,17 +526,33 @@ case "$cmd" in
       fi
     fi
     rm -f "$gitdir/prep-merge.err"
+    # #94: a base change that touched none of the PR's files skips the CI round: the merged tree is verified here as on
+    # the push path, then the worktree goes back to the pushed head, nothing is pushed, and that head's CI decides
+    # (GitHub merges it with the same base). Any condition missing: the push path, with the reason printed.
+    skipci=""
+    if [ $behind = 1 ]; then
+      if [ "${WF_PREP_SKIP_DISJOINT:-1}" = 0 ]; then noskip="WF_PREP_SKIP_DISJOINT=0"
+      elif [ $unpushed = 1 ]; then noskip="unpushed commits on the head"
+      elif [ "$merged_clean" != 1 ]; then noskip="the merge needed a regen"
+      elif skipci=$(skip_ci_check "$wt" "$premerge" "origin/$base"); then noskip=""
+      else noskip=$skipci; skipci=""; fi
+      [ -z "$noskip" ] || echo "no CI skip: $noskip"
+    fi
+    skip_reset() { git -C "$wt" reset -q --keep "$premerge" 2>/dev/null; } # back to the pushed head, allowed local changes kept
+    # a skip candidate's stop (NOT READY, die) leaves the worktree on the pushed head, so the rerun can still skip
+    skip_undo() { [ -z "$skipci" ] || skip_reset || echo "note: $wt could not go back to $(git -C "$wt" rev-parse --short "$premerge") (local changes in files the base changed): the local merge stays, the next prep pushes it"; }
     # a worktree with its own node_modules misses dependencies the merge brought in (verify: command not found)
     # (regen_conflict installed already: not again, but its install's tracked changes are checked the same way)
     # captured first: `git diff | grep -q` under pipefail reads as no match once grep exits before git is done (a diff
     # longer than the pipe buffer: SIGPIPE, 141), and the install was skipped (#93)
     merged_files=""; [ $behind = 0 ] || merged_files=$(git -C "$wt" diff --name-only "$premerge" HEAD)
     if [ $behind = 1 ] && wf_has wf_install && grep -qxE 'package(-lock)?\.json' <<<"$merged_files"; then
-      [ -n "${regen_installed:-}" ] || (cd "$wt" && wf_run wf_install) || die "dependency install failed in $wt (nothing pushed)"
+      [ -n "${regen_installed:-}" ] || (cd "$wt" && wf_run wf_install) || { skip_undo; die "dependency install failed in $wt (nothing pushed)"; }
       # an install that rewrites a committed file (a lockfile out of sync with package.json): verify would run on a tree
       # the push does not carry. A setup-made path the project allows (WF_DIRTY_OK_GLOBS) stays allowed.
       inst=$(dirty_paths "$wt" --tracked)
       if [ -n "$inst" ]; then
+        skip_undo
         printf 'NOT READY #%s:\nwf_install changed tracked files in %s: %s: commit them, or name a setup-made path in WF_DIRTY_OK_GLOBS, then rerun prep (base merged locally, nothing pushed)\n' "$pr" "$wt" "$(short_list <<<"$inst")"
         exit 1
       fi
@@ -534,6 +573,12 @@ case "$cmd" in
     idxcopy=$(mktemp); idx_ok=1; { cp "$gitdir/index" "$idxcopy" 2>/dev/null && [ -s "$idxcopy" ]; } || idx_ok=0
     touched() { [ $idx_ok = 1 ] || return 0; GIT_INDEX_FILE=$idxcopy git -C "$wt" diff-files --name-only | sort; }
     touched_before=$(touched)
+    # a rerun of a skip (same pushed head, same base, same merged tree and tracked changes) verified this tree before
+    # (prep-skip: "<head> <base> <merged tree> <fingerprint>"; anything else, also no or a broken record: verify)
+    if [ -n "$skipci" ]; then
+      skiprec="$premerge $(git -C "$wt" rev-parse "origin/$base") $(git -C "$wt" rev-parse 'HEAD^{tree}') $fp_before"
+      [ "$(cat "$gitdir/prep-skip" 2>/dev/null)" != "$skiprec" ] || skip=1
+    fi
     if [ $skip = 1 ]; then
       echo "verified before by prep: $(git -C "$wt" rev-parse --short HEAD)"
     else
@@ -549,23 +594,37 @@ case "$cmd" in
         { untracked "$wt" | LC_ALL=C comm -13 <(printf '%s\n' "$ut_pre") -; [ -z "$own_pre" ] || printf '%s\n' "$own_pre"; } >"$gitdir/prep-output.new"
         own_output_write "$wt" "$gitdir/prep-output" "$gitdir/prep-output.new"; rm -f "$gitdir/prep-output.new"
       }
-      (cd "$wt" && wf_run wf_verify) || { rm -f "$idxcopy"; record_own; die "verify failed on the head in $wt (nothing pushed)"; }
+      (cd "$wt" && wf_run wf_verify) || { rm -f "$idxcopy"; record_own; skip_undo; die "verify failed on the head in $wt (nothing pushed)"; }
       if wf_has wf_build_needed && (cd "$wt" && wf_build_needed "origin/$base"); then
-        (cd "$wt" && wf_run wf_build) || { rm -f "$idxcopy"; record_own; die "build failed on the head in $wt (nothing pushed)"; }
+        (cd "$wt" && wf_run wf_build) || { rm -f "$idxcopy"; record_own; skip_undo; die "build failed on the head in $wt (nothing pushed)"; }
       fi
       touched_after=$(touched); rm -f "$idxcopy"
       record_own
       dirt=$(dirty_paths "$wt" --tracked)
       if [ -n "$dirt" ]; then
+        skip_undo
         printf 'NOT READY #%s:\nverify or build changed tracked files in %s: %s: the head is not the tree that passed; commit or discard them, then rerun prep (nothing pushed)\n' "$pr" "$wt" "$(short_list <<<"$dirt")"
         exit 1
       fi
-      if [ $idx_ok = 1 ] && [ "$(tree_fp)" = "$fp_before" ] && [ "$touched_after" = "$touched_before" ]; then echo "$now_sha $fp_before" >"$gitdir/prep-verified"
+      if [ $idx_ok = 1 ] && [ "$(tree_fp)" = "$fp_before" ] && [ "$touched_after" = "$touched_before" ]; then
+        # a skip's merged head is reset away: its record is prep-skip, the pushed head's prep-verified stays
+        if [ -n "$skipci" ]; then echo "$skiprec" >"$gitdir/prep-skip"; else echo "$now_sha $fp_before" >"$gitdir/prep-verified"; fi
       elif [ $idx_ok = 0 ]; then echo "note: the index of $wt could not be copied: this verify is not recorded, the next prep verifies again"
       else echo "note: verify or build touched tracked files in $wt: this verify is not recorded, the next prep verifies again"; fi
     fi
     rm -f "$idxcopy"
-    if [ $behind = 1 ] || [ $unpushed = 1 ]; then
+    # optional profile check on every prep, also when nothing is pushed (a lead's or fixer's own run can be scoped, e.g.
+    # vitest --changed); on the merged tree, before the push or the skip's reset
+    if wf_has wf_prep_check; then (cd "$wt" && wf_run wf_prep_check "origin/$base") || { skip_undo; die "wf_prep_check failed in $wt (nothing merged): route to a fix worker"; }; fi
+    if [ -n "$skipci" ]; then
+      if skip_reset; then
+        echo "skip CI round: origin/$base touched none of the PR's files ($skipci): merged tree verified locally, not pushed; GitHub merges head $(git -C "$wt" rev-parse --short=7 HEAD), whose CI decides"
+      else
+        echo "no CI skip: reset to $(git -C "$wt" rev-parse --short "$premerge") failed (a local change in a file the base changed): pushing the verified merged head"; skipci=""
+      fi
+    fi
+    if [ -n "$skipci" ]; then :
+    elif [ $behind = 1 ] || [ $unpushed = 1 ]; then
       # what the pushed head's CI must show (#89: facts from GitHub, no workflow YAML is read): the checks of other apps
       # than Actions by name (prep-expect), and every workflow file that ran on the old head and still exists in HEAD or
       # the base by its run (prep-expect-wf). A run covers its jobs, also renamed ones and matrix legs.
@@ -587,8 +646,6 @@ case "$cmd" in
     else
       echo "up to date with origin/$base, nothing to push"
     fi
-    # optional profile check on every prep, also when nothing was pushed (a lead's or fixer's own run can be scoped, e.g. vitest --changed)
-    if wf_has wf_prep_check; then (cd "$wt" && wf_run wf_prep_check "origin/$base") || die "wf_prep_check failed in $wt (nothing merged): route to a fix worker"; fi
     # gh pr checks reads the PR's head: until GitHub reports this commit as the head it shows the old head's checks
     # (also on a rerun after a WAIT, hence not only after a push)
     mine=$(git -C "$wt" rev-parse HEAD); i=0

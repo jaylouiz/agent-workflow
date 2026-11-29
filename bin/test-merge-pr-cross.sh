@@ -27,6 +27,7 @@ cat >.claude/issue-workflow.sh <<'EOF'
 wf_verify() { echo "verify-B in $(basename "$PWD")"; }
 wf_install() { echo install-B >>"$T/install.log"; }
 wf_after_merge() { echo "after-B in $(basename "$PWD") on $(git branch --show-current) keep=$WF_KEEP_CWD"; }
+WF_PREP_SKIP_DISJOINT=0 # these cases expect the push path; the CI skip (#94) has its own suite, test-merge-pr-skip.sh
 EOF
 printf '# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- old line\n' >CHANGELOG.md
 echo '{}' >package.json; echo a >a; q add -A; q commit -qm init; q push -q origin main 2>/dev/null
