@@ -20,6 +20,9 @@ fx_gh_stub <<'EOF'
       fail) echo "HTTP 502" >&2; exit 1 ;;
       *) printf '{"workflow_runs":[{"name":"test","status":"completed","conclusion":"%s"}]}\n' "$c" ;;
     esac ;;
+  "api repos/{owner}/{repo}/releases/tags/"*) # $T/relfail: unreadable
+    t=${2##*/}; [ ! -f "$T/relfail" ] || { echo "HTTP 502" >&2; exit 1; }
+    [ -f "$T/released/$t" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }; echo '{}' ;;
   "release view "*) [ -f "$T/released/$3" ] || exit 1; echo "https://github.com/acme/widgets/releases/tag/$3" ;;
   "release create "*)
     while [ $# -gt 0 ]; do [ "$1" != --notes-file ] || cp "$2" "$T/notes.md"; shift; done
@@ -151,8 +154,10 @@ eq "--no-ci skips it" "$(rel --dry-run --no-ci | tail -1)" "release.sh: dry run,
 echo cancelled >"$T/ci"; eq "refuses cancelled CI" "$(refused)" "CI was cancelled on HEAD ${h:0:7} (test: cancelled): rerun the workflow, then release.sh"
 printf '%s' '{"workflow_runs":[{"workflow_id":1,"name":"test","status":"completed","conclusion":"cancelled","created_at":"2026-01-01T10:00:00Z"},{"workflow_id":1,"name":"test","status":"completed","conclusion":"success","created_at":"2026-01-01T11:00:00Z"},{"workflow_id":2,"name":"lint","status":"completed","conclusion":"success","created_at":"2026-01-01T09:00:00Z"}]}' >"$T/runs-$h"
 eq "the newest run per workflow counts" "$(refused --dry-run)" ""
-printf '%s' '{"workflow_runs":[{"id":7,"workflow_id":1,"event":"push","name":"test","status":"completed","conclusion":"failure","created_at":"2026-01-01T10:00:00Z"},{"workflow_id":1,"event":"schedule","name":"test","status":"completed","conclusion":"success","created_at":"2026-01-01T11:00:00Z"}]}' >"$T/runs-$h"
-eq "a newer run of another event hides no red push run" "$(refused --dry-run)" "CI is red on HEAD ${h:0:7}: test: failure (run 7)"
+printf '%s' '{"workflow_runs":[{"workflow_id":1,"head_branch":"feat/x","name":"test","status":"completed","conclusion":"failure","created_at":"2026-01-01T12:00:00Z"},{"workflow_id":1,"head_branch":"main","name":"test","status":"completed","conclusion":"success","created_at":"2026-01-01T11:00:00Z"}]}' >"$T/runs-$h"
+eq "a pull request run on the same sha does not count" "$(refused --dry-run)" ""
+printf '%s' '{"workflow_runs":[{"id":7,"workflow_id":1,"event":"push","name":"test","status":"completed","conclusion":"failure","created_at":"2026-01-01T12:00:00Z"},{"workflow_id":1,"event":"push","name":"test","status":"completed","conclusion":"success","created_at":"2026-01-01T11:00:00Z"}]}' >"$T/runs-$h"
+eq "the newest run names its id" "$(refused --dry-run)" "CI is red on HEAD ${h:0:7}: test: failure (run 7)"
 rm "$T/runs-$h"
 echo fail >"$T/ci"; eq "refuses unreadable CI" "$(refused)" "cannot read the CI runs of HEAD ${h:0:7} (gh auth status?)"
 rm "$T/ci"
@@ -204,6 +209,11 @@ eq "inline code that starts a line opens no fence" "$(python3 "$DIR/changelog.py
 printf '%s\n' '## [Unreleased]' '' '### Fixed' '' '- f' '  ~~~' '  ### in a tilde fence' '  ~~~' >"$T/p.md"
 eq "a ~~~ fence hides a heading" "$(python3 "$DIR/changelog.py" bump "$T/p.md")" "patch Fixed entries only"
 printf '%s\n' '## [Unreleased]' '' '### Fixed' '' '- foo' '  ```sh' '  x' '- bar' '' '### Breaking' '' '- removed' >"$T/p.md"
+printf '%s\n' '## [Unreleased]' '' '### Fixed' '' '- foo' '  ```sh' '  x' '```' '' '### Breaking' '' '- removed' >"$T/p.md"
+eq "a column-0 closer closes an indented fence" "$(python3 "$DIR/changelog.py" bump "$T/p.md")" "major a Breaking entry"
+printf '## [Unreleased]\n\n### Fixed\n\n- make\n  ```make\n\tcc -o x\n  ### not a heading\n  ```\n' >"$T/p.md"
+eq "a tab-indented code line stays in its fence" "$(python3 "$DIR/changelog.py" bump "$T/p.md")" "patch Fixed entries only"
+printf '%s\n' '## [Unreleased]' '' '### Fixed' '' '- foo' '  ```sh' '  x' '- bar' '' '### Breaking' '' '- removed' >"$T/p.md"
 eq "an unclosed fence ends with its list item" "$(python3 "$DIR/changelog.py" bump "$T/p.md")" "major a Breaking entry"
 
 # --- a commit that fails leaves nothing behind
@@ -244,6 +254,9 @@ eq "after a release: --version prints no plan" "$(rel --version 3.0.0 | grep -c 
 
 # --- the tag exists, the GitHub release does not
 rm "$T/released/v2.0.0"
+touch "$T/relfail"
+eq "an unreadable release state refuses" "$(refused --dry-run)" "$(printf "cannot read the GitHub release of v2.0.0 (gh auth status?)\n## [Unreleased] in CHANGELOG.md has no entries: nothing to release")"
+rm "$T/relfail"
 eq "resume: release only" "$(rel | tail -1):$(ls "$T/released")" "release.sh: released v2.0.0 https://github.com/acme/widgets/releases/tag/v2.0.0:v2.0.0"
 
 # --- the tag is local only (its push failed), no GitHub release
@@ -252,27 +265,14 @@ new_repo "$CL" v1.2.3
 eq "resume: --version does not apply" "$(refused --version 3.0.0)" "resuming v2.0.0: --bump and --version do not apply (the version is in CHANGELOG.md already)"
 eq "resume: pushes the tag, then releases" "$(rel | tail -1):$(git -C "$R/origin.git" cat-file -t v2.0.0)" "release.sh: released v2.0.0 https://github.com/acme/widgets/releases/tag/v2.0.0:tag"
 
-# --- CI cancelled on the release commit by a later push with a new entry: the rerun tags the release commit
+# --- commits after an untagged release commit: refused, finished by hand
 new_repo "$CL" v1.2.3
 echo cancelled >"$T/ci"; echo success >"$T/ci-$(git -C "$R/main" rev-parse HEAD)"
-rel >/dev/null
+eq "cancelled release commit: exit 1, no tag" "$(rel >/dev/null; echo $?):$(git -C "$R/origin.git" tag -l v2.0.0)" "1:"
 relc=$(git -C "$R/main" rev-parse HEAD)
-(cd "$R/seed" && git pull -q --ff-only origin main && printf '## [Unreleased]\n\n### Fixed\n\n- later\n\n%s' "$(sed 1,4d CHANGELOG.md)" >CHANGELOG.md && git commit -qam later && git push -q origin main)
-git -C "$R/main" pull -q --ff-only
-rm "$T/ci"
-eq "cancelled: the plan names the release commit" "$(rel --dry-run | sed -n 2p | cut -d' ' -f4-12)" "(resume): wait for CI on ${relc:0:7}; tag ${relc:0:7} v2.0.0;"
-out=$(rel); rc=$?
-eq "cancelled: tags the release commit, not HEAD" "$rc:$(git -C "$R/origin.git" rev-parse 'v2.0.0^{commit}')" "0:$relc"
-eq "cancelled: then the new entry is the next release" "$(rel --dry-run | first | cut -d' ' -f2-4)" "v2.0.0 -> v2.0.1"
-
-# --- a real failure on the release commit, fixed with no new entry: the rerun tags the green HEAD (the fix)
-new_repo "$CL" v1.2.3
-echo failure >"$T/ci"; echo success >"$T/ci-$(git -C "$R/main" rev-parse HEAD)"
-rel >/dev/null
 (cd "$R/main" && echo fix >fix && git add fix && git commit -qm fix && git push -q origin main)
 rm "$T/ci"
-out=$(rel); rc=$?
-eq "red, fixed: tags the fix commit" "$rc:$(git -C "$R/origin.git" rev-parse 'v2.0.0^{commit}')" "0:$(git -C "$R/main" rev-parse HEAD)"
+eq "commits after the release commit: refused" "$(refused --dry-run)" "$(printf "v2.0.0's release commit ${relc:0:7} has no tag and commits came after it: finish it by hand (docs/releasing.md, \"Finishing by hand\")\n## [Unreleased] in CHANGELOG.md has no entries: nothing to release")"
 
 # --- no CI run ever shows up on the release commit: fail after the grace period, --no-ci resumes
 new_repo "$CL" v1.2.3

@@ -13,9 +13,9 @@
 # branch behind, ahead of or diverged from origin, CI on HEAD red, cancelled, still running or absent, an empty
 # Unreleased section, a tag that exists already, and whatever the repo's `wf_release_check` hook (.claude/issue-workflow.sh) refuses.
 # A release that stopped half-way (CI red or cancelled on the release commit, a failed push) resumes on the next run:
-# when the newest CHANGELOG version came from a `chore(release): vX.Y.Z` commit and has no tag, it tags HEAD (the
-# release commit itself when new Unreleased entries came after it) and releases; when the tag is not on the remote
-# or (a tag on its `chore(release)` commit) has no GitHub release, it pushes it and creates that. An unfinished release goes first, a new one on the next run.
+# when HEAD is the untagged `chore(release): vX.Y.Z` commit of the newest CHANGELOG version, it tags it and releases;
+# when that tag is not on the remote or has no GitHub release, it pushes it and creates that. Commits after an untagged
+# release commit: it refuses and points to docs/releasing.md ("Finishing by hand").
 #
 #   --dry-run   print the checks, the version and the notes; change nothing (exit 1 when a check refuses)
 #   --bump/--version  override the proposed version
@@ -65,8 +65,10 @@ ci_state() { # ci_state <sha>: green | red <runs> | cancelled <runs> | running |
   local out
   out=$(gh api "repos/{owner}/{repo}/actions/runs?head_sha=$1&per_page=100" 2>/dev/null) &&
     jq -e '.workflow_runs | type == "array"' >/dev/null 2>&1 <<<"$out" || { echo unreadable; return; }
-  # the newest run per workflow and event counts: a new run that passed after a cancelled or failed one wins
-  jq -r '[.workflow_runs | group_by([.workflow_id // .name, .event // ""])[] | max_by(.created_at // "")] as $r
+  # runs on the default branch only (a pull request run on the same sha does not count); the newest per workflow
+  # counts: a new run that passed after a cancelled or failed one wins
+  jq -r --arg b "$default" '[.workflow_runs | map(select((.head_branch // $b) == $b))
+      | group_by(.workflow_id // .name)[] | max_by(.created_at // "")] as $r
     | if ($r | length) == 0 then "none"
       elif any($r[]; .status != "completed") then "running"
       else [$r[] | select((.conclusion // "") as $c | ["success", "skipped", "neutral"] | index($c) | not)] as $bad
@@ -107,18 +109,25 @@ bump_line=$(cl bump "$CL"); rc=$?
 rel_sha=""
 [ -z "$latest" ] || has_tag "$latest" ||
   rel_sha=$(git log --format='%H%x09%s' | awk -F'\t' -v s="chore(release): v$latest" '$2 == s { print $1; exit }')
-if [ -n "$rel_sha" ]; then
-  # an unfinished release is finished first. Nothing user-visible after the release commit: tag HEAD (it may hold a
-  # fix for the release commit's red CI); new Unreleased entries: tag the release commit itself, they are not in it
-  mode=tag
-  [ "$rc" != 3 ] || rel_sha=$head
+release_state() { # release_state <tag>: present | missing | unreadable (a gh error is not a missing release)
+  local out
+  if out=$(gh api "repos/{owner}/{repo}/releases/tags/$1" 2>&1); then echo present
+  elif grep -q 'HTTP 404' <<<"$out"; then echo missing
+  else echo unreadable; fi
+}
+if [ -n "$rel_sha" ] && [ "$rel_sha" = "$head" ]; then
+  mode=tag # the release commit is HEAD, untagged: finish that release first
+elif [ -n "$rel_sha" ]; then
+  refuse "v$latest's release commit ${rel_sha:0:7} has no tag and commits came after it: finish it by hand (docs/releasing.md, \"Finishing by hand\")"
 elif [ -n "$latest" ] && has_tag "$latest" &&
-  [ "$(git log -1 --format=%s "v$latest^{commit}" 2>/dev/null)" = "chore(release): v$latest" ] &&
-  ! gh release view "v$latest" >/dev/null 2>&1; then # a tag of ours (on its release commit) without its GitHub release
-  mode=release
-elif [ "$rc" = 3 ]; then
-  refuse "## [Unreleased] in $CL has no entries: nothing to release"
+  [ "$(git log -1 --format=%s "v$latest^{commit}" 2>/dev/null)" = "chore(release): v$latest" ]; then
+  # a tag of ours (on its release commit): its GitHub release must exist before a new cut
+  case "$(release_state "v$latest")" in
+    missing) mode=release ;;
+    unreadable) refuse "cannot read the GitHub release of v$latest (gh auth status?)" ;;
+  esac
 fi
+[ "$mode" != cut ] || [ "$rc" != 3 ] || refuse "## [Unreleased] in $CL has no entries: nothing to release"
 
 remote_tag=1
 if [ "$mode" != cut ]; then
@@ -166,7 +175,7 @@ from=""; [ "$mode" != cut ] || from=${latest:+v$latest -> }
 echo "release.sh: ${from}v$version ($mode${reason:+: $reason}) on $default at ${head:0:7}"
 case "$mode" in
   cut) echo "  steps: $CL Unreleased -> [$version] - $date; commit 'chore(release): v$version'; push; wait for CI; tag v$version; push the tag; gh release create" ;;
-  tag) echo "  steps (resume): $([ "$ci" = 0 ] || echo "wait for CI on ${rel_sha:0:7}; ")tag ${rel_sha:0:7} v$version; push the tag; gh release create" ;;
+  tag) echo "  steps (resume): $([ "$ci" = 0 ] || echo "wait for CI on ${rel_sha:0:7}; ")tag v$version; push the tag; gh release create" ;;
   release) echo "  steps (resume): $([ "$remote_tag" = 1 ] || echo "push the tag v$version; ")gh release create v$version" ;;
 esac
 echo "  notes:"; sed 's/^/    /' "$notes"
@@ -197,7 +206,8 @@ if [ "$mode" != release ]; then
       case "$s" in
         green) break ;;
         cancelled*) fail "CI was cancelled on ${rel_sha:0:7} (${s#cancelled }; a newer push to $default cancels it): no tag created. Re-run it (gh run rerun <run>), then release.sh: it resumes" ;;
-        red*) fail "CI is red on ${rel_sha:0:7} (${s#red }): no tag created. A flake: re-run it (gh run rerun <run>), then release.sh. A real failure: fix it on $default with no line under Unreleased (the fix belongs to v$version), then release.sh tags the green HEAD (docs/releasing.md)" ;;
+        red*) fail "CI is red on ${rel_sha:0:7} (${s#red }): no tag created. A flake: re-run it (gh run rerun <run>), then release.sh. A real failure: fix it on $default and finish by hand (docs/releasing.md, \"Finishing by hand\")" ;;
+        unreadable) fail "cannot read the CI runs of ${rel_sha:0:7} (gh auth status?): no tag created. Rerun release.sh: it resumes" ;;
         none) [ "$waited" -lt "$ci_grace" ] ||
           fail "no CI run on ${rel_sha:0:7} after ${ci_grace}s (a workflow that skips CHANGELOG-only commits?): rerun release.sh --no-ci" ;;
       esac

@@ -59,12 +59,13 @@ def parse(body):
 
     enter(None)
     for line in body:
-        line = line.rstrip()
+        line = line.rstrip().expandtabs(4)
         if fence:
             ind = len(line) - len(line.lstrip(" "))
-            if not line or ind >= fence[1] or not fence[1]:
+            closer = re.match(r"^ *" + re.escape(fence[0][0]) + "{%d,} *$" % len(fence[0]), line)
+            if closer or not line or ind >= fence[1] or not fence[1]:
                 item.append(line)
-                if re.match(r"^ *" + re.escape(fence[0][0]) + "{%d,} *$" % len(fence[0]), line):
+                if closer:
                     fence = None
                 continue
             fence = None  # a line indented less than an indented fence ends its list item, and the fence with it
