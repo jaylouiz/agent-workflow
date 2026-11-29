@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# Integration tests for merge-pr.sh prep's CI skip (#94): a base change that touched none of the PR's files is merged and
+# verified locally, nothing is pushed, and the pushed head's CI decides. Local bare origin, gh stubbed.
+# Run: bash bin/test-merge-pr-skip.sh
+set -u
+DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+T=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "$T"' EXIT
+export WF_GLOBAL_SETTINGS="$T/no-global-settings.sh" WF_PROTO_DIR="$T/proto-serve" WF_ISSUE_LOG_DIR="$T/issue-logs"
+unset GH_REPO WF_REPO WF_PREP_SKIP_DISJOINT
+fail=0; n=0
+eq() { n=$((n + 1)); [ "$2" = "$3" ] || { fail=$((fail + 1)); echo "FAIL [$1] want '$3' got '$2'"; }; }
+q() { git -c user.email=t@t -c user.name=t "$@"; }
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+
+# Repo: bare origin, main checkout $R/main, PR worktree $R/wt on feat/7-x (PR 7 closes #70); CHANGELOG.md is union-merged.
+R="$T/r"; mkdir -p "$R"; git init -q --bare "$R/origin.git"; git clone -q "$R/origin.git" "$R/main" 2>/dev/null
+cd "$R/main" || exit 1
+q checkout -q -b main; mkdir .claude
+cat >.claude/issue-workflow.sh <<'EOF'
+wf_verify() { [ ! -f "$T/FAILVERIFY" ] || { echo verify-failed; return 1; }; echo "verify-ok $(git rev-parse HEAD) $(ls | tr '\n' ' ')"; }
+wf_prep_check() { echo "prep-check on $(git rev-parse HEAD)"; }
+EOF
+echo 'CHANGELOG.md merge=union' >.gitattributes
+printf '# Changelog\n\n## [Unreleased]\n\n- old line\n' >CHANGELOG.md
+echo a >a; echo s >shared; q add -A; q commit -qm init; q push -q origin main 2>/dev/null
+q worktree add -q -b feat/7-x "$R/wt" 2>/dev/null
+pr_commit() { (cd "$R/wt" && "$@" && q add -A && q commit -qm pr && q push -q -u origin feat/7-x 2>/dev/null); }
+pr_commit eval 'echo b >b; printf "# Changelog\n\n## [Unreleased]\n\n- pr line\n- old line\n" >CHANGELOG.md'
+main_commit() { (cd "$R/main" && "$@" && q add -A && q commit -qm base && q push -q origin main 2>/dev/null); }
+
+mkdir -p "$T/bin"
+cat >"$T/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  "pr view 7 --json state,headRefName,baseRefName,labels,body")
+    jq -nc '{state: "OPEN", headRefName: "feat/7-x", baseRefName: "main", labels: [], body: "Closes #70\n## Review\nroute: lead · by: opus\nlows: 0\n"}' ;;
+  "api repos/{owner}/{repo}/actions/runs?head_sha="*) echo '{"workflow_runs":[]}' ;;
+  "pr checks 7 --json name,workflow") [ -f "$T/checks" ] || { echo "no checks reported on the 'x' branch" >&2; exit 1; }
+    jq -c '[.[] | {name, workflow: ""}]' "$T/checks" ;;
+  "pr checks 7 --json name,bucket") [ -f "$T/checks" ] || { echo "no checks reported on the 'x' branch" >&2; exit 1; }; cat "$T/checks" ;;
+  "pr view 7 --json files"*) printf 'b\t1\t0\n' ;;
+  "pr diff 7 --name-only") git -C "$R/origin.git" diff --name-only main...feat/7-x ;;
+  "pr view 7 --json headRefOid"*) git -C "$R/origin.git" rev-parse refs/heads/feat/7-x ;;
+  "issue view 70 --json labels"*) : ;;
+  "repo view --json nameWithOwner"*) echo acme/widgets ;;
+  *) echo "gh stub: $*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$T/bin/gh"
+export T R PATH="$T/bin:$PATH" MERGE_PR_HEAD_POLLS=2 MERGE_PR_POLL_SECS=0
+gd=$(git -C "$R/wt" rev-parse --absolute-git-dir)
+prep() { out=$(cd "$R/main" && bash "$DIR/merge-pr.sh" prep 7 2>&1); rc=$?; [ -z "${DBG:-}" ] || printf "%s\n--\n" "$out" >&2; }
+remote() { git -C "$R/origin.git" rev-parse refs/heads/feat/7-x; }
+has() { printf '%s\n' "$out" | grep -c -- "$1"; }
+pass='[{"name":"test","bucket":"pass"}]'
+
+# 1. disjoint base change (a new file plus a union-merged CHANGELOG line): merged and verified locally, nothing pushed
+main_commit eval 'echo c >c; printf "# Changelog\n\n## [Unreleased]\n\n- base line\n- old line\n" >CHANGELOG.md'
+printf '%s' "$pass" >"$T/checks"; head0=$(remote); prep
+eq "skip: ready on the pushed head's passing CI" "$rc:$(has '^ready: gh pr merge 7 --merge$')" "0:1"
+eq "skip: the reason is printed, union file named" "$(has "^skip CI round: origin/main touched none of the PR's files (2 base file(s); union-merged: CHANGELOG.md): merged tree verified locally, not pushed; GitHub merges head ${head0:0:7}, whose CI decides$")" 1
+eq "skip: verify ran on the merged tree (base file c present)" "$(printf '%s\n' "$out" | grep '^verify-ok' | grep -c ' c ')" 1
+eq "skip: wf_prep_check ran on the merged tree, not the reset head" "$(has '^prep-check on ')$(printf '%s\n' "$out" | grep -c "^prep-check on $head0")" "10"
+eq "skip: nothing pushed, worktree back on the pushed head" "$(remote):$(git -C "$R/wt" rev-parse HEAD)" "$head0:$head0"
+eq "skip: worktree clean, no expectation records" "$(git -C "$R/wt" status --porcelain | wc -l | tr -d ' '):$(ls "$gd"/prep-expect* 2>/dev/null | wc -l | tr -d ' ')" "0:0"
+eq "skip: record names head, base, merged tree" "$(cut -d' ' -f1,2 "$gd/prep-skip")" "$head0 $(git -C "$R/origin.git" rev-parse main)"
+eq "skip: the reset-away merged head is not recorded as verified (prep-verified)" "$([ -f "$gd/prep-verified" ] && echo yes || echo no)" no
+
+# 2. a rerun (after a WAIT) on the same head and base: merges again, does not verify again
+prep
+eq "skip rerun: verified before, no verify, ready" "$rc:$(has '^verified before by prep'):$(has '^verify-ok'):$(has '^ready:')" "0:1:0:1"
+# the pushed head's CI decides: failed = NOT READY, pending = WAIT
+printf '[{"name":"test","bucket":"fail"}]' >"$T/checks"; prep
+eq "skip: a failed check of the pushed head is NOT READY" "$rc:$(has '^CI: failed check(s): test')" "1:1"
+printf '[{"name":"test","bucket":"pending"}]' >"$T/checks"; prep
+eq "skip: a pending check of the pushed head is a WAIT" "$rc:$(has '^WAIT #7: CI pending: test')" "2:1"
+printf '%s' "$pass" >"$T/checks"
+# a stale or broken record verifies again
+echo "garbage" >"$gd/prep-skip"; prep
+eq "skip: a broken record verifies again" "$rc:$(has '^verify-ok'):$(has '^skip CI round')" "0:1:1"
+
+# 3. a failed verify on a skip candidate: NOT READY, worktree reset, nothing pushed, no record
+main_commit eval 'echo d >d'; touch "$T/FAILVERIFY"; prep; rm "$T/FAILVERIFY"
+eq "skip candidate, verify fails: exit 64, nothing pushed, worktree reset" "$rc:$(has 'verify failed on the head'):$(remote):$(git -C "$R/wt" rev-parse HEAD)" "64:1:$head0:$head0"
+eq "... no record for this base" "$(cut -d' ' -f2 "$gd/prep-skip")" "$(git -C "$R/origin.git" rev-parse main~1)"
+prep; eq "... the rerun verifies and skips" "$rc:$(has '^verify-ok'):$(has '^skip CI round')" "0:1:1"
+
+# 4. overlap: the base changes a file the PR changes too: today's full round (push), with the reason
+pr_commit eval 'echo pr >>shared'; head1=$(remote)
+main_commit eval 'echo base >shared.new; mv shared.new shared; echo s >>shared'
+prep
+eq "overlap: no skip, reason names the file" "$(has "^no CI skip: base and PR both touch shared$")" 1
+eq "overlap: the merged head is pushed" "$(git -C "$R/origin.git" merge-base --is-ancestor main feat/7-x && echo merged)" "merged"
+printf '%s' "$pass" >"$T/checks"; prep; eq "overlap: rerun is ready" "$rc:$(has '^ready:')" "0:1"
+
+# 5. rename overlap: the PR renames a file the base changes
+pr_commit eval 'git mv a a2'
+main_commit eval 'echo a-base >>a'
+prep
+eq "rename: the old path counts as touched" "$(has '^no CI skip: base and PR both touch a$')" 1
+prep >/dev/null
+
+# 6. a base change under .github/ never skips
+main_commit eval 'mkdir -p .github && echo x >.github/x.yml'
+prep
+eq ".github: no skip" "$(has '^no CI skip: the base changes .github/x.yml under .github/$'):$(git -C "$R/origin.git" merge-base --is-ancestor main feat/7-x && echo pushed)" "1:pushed"
+prep >/dev/null
+
+# 7. unpushed commits on the head: no skip (the push runs CI anyway)
+main_commit eval 'echo e >e'
+(cd "$R/wt" && echo l >l && q add l && q commit -qm local)
+prep
+eq "unpushed: no skip, pushed" "$(has '^no CI skip: unpushed commits on the head$'):$(git -C "$R/origin.git" merge-base --is-ancestor main feat/7-x && echo pushed)" "1:pushed"
+prep >/dev/null
+
+# 8. WF_PREP_SKIP_DISJOINT=0: no skip
+main_commit eval 'echo f >f'
+echo 'WF_PREP_SKIP_DISJOINT=0' >>"$R/main/.claude/issue-workflow.sh"
+prep
+eq "WF_PREP_SKIP_DISJOINT=0: no skip, pushed" "$(has '^no CI skip: WF_PREP_SKIP_DISJOINT=0$'):$(git -C "$R/origin.git" merge-base --is-ancestor main feat/7-x && echo pushed)" "1:pushed"
+sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; rm -f "$R/main/.claude/issue-workflow.sh.bak"
+prep >/dev/null
+
+# 9. a reset that cannot keep a local change (an install rewrote an allowed lockfile the base changed): the push path
+echo 'wf_install() { echo rewritten >>package-lock.json; }' >>"$R/main/.claude/issue-workflow.sh"
+main_commit eval 'echo l1 >package-lock.json; echo g >g'
+prep
+eq "reset fails: falls back to the push" "$(has '^no CI skip: reset to .* failed'):$(git -C "$R/origin.git" merge-base --is-ancestor main feat/7-x && echo pushed)" "1:pushed"
+sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; rm -f "$R/main/.claude/issue-workflow.sh.bak"
+
+echo "merge-pr-skip: $((n - fail))/$n passed"
+[ $fail = 0 ]

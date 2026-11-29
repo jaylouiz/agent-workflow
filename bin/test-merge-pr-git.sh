@@ -33,6 +33,7 @@ cat >.claude/issue-workflow.sh <<'EOF'
 wf_verify() { [ ! -f "$T/mktsfail" ] || { echo "$RANDOM $RANDOM fail" >ts.out; return 1; }; [ ! -f "$T/FAILVERIFY" ] || { echo verify-failed; return 1; }; [ ! -f "$T/mkcov" ] || : >cov.out; [ ! -f "$T/mkuml" ] || echo u >"ü.out"; [ ! -f "$T/mkts" ] || echo "$RANDOM $RANDOM $(date +%s)" >ts.out; [ ! -f "$T/rewrite" ] || echo x >>a
   if [ -f "$T/restore" ]; then c=$(cat a); echo x >>a; git status -s >/dev/null; printf '%s\n' "$c" >a; git status -s >/dev/null; fi; echo verify-ok; }
 wf_after_merge() { echo "after-merge in $(basename "$PWD") on $(git branch --show-current) keep=$WF_KEEP_CWD"; [ -z "${WF_TEST_RM:-}" ] || rm -rf "$WF_TEST_RM"; }
+WF_PREP_SKIP_DISJOINT=0 # these cases expect the push path; the CI skip (#94) has its own suite, test-merge-pr-skip.sh
 EOF
 echo a >a; q add -A; q commit -qm init; q push -q origin main 2>/dev/null
 q worktree add -q -b feat/7-x "$R/wt" 2>/dev/null
