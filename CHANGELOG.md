@@ -7,6 +7,8 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-11-29
+
 ### Changed
 
 - `merge-pr.sh prep` skips the CI round when the base change touched none of the PR's files (#94): it still merges the
