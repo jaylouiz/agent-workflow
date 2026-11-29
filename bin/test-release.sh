@@ -1,0 +1,215 @@
+#!/usr/bin/env bash
+# Tests for release.sh and changelog.py (#119), against a local bare origin (gh stubbed). Run: bash bin/test-release.sh
+set -u
+DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=testkit.sh
+. "$DIR/testkit.sh" # $T, isolation, pinned git (main, no background gc), gh stub, eq
+export RELEASE_POLL=0 RELEASE_CI_TIMEOUT=3
+mkdir -p "$T/released"
+
+# CI runs: $T/ci-<sha> or $T/ci holds the conclusion every run has (default success; "running": in progress; "none":
+# no runs; "fail": unreadable). Releases: $T/released/<tag> exists once created.
+fx_gh_stub <<'EOF'
+  "api repos/{owner}/{repo}/actions/runs?head_sha="*)
+    sha=${2#*head_sha=}; sha=${sha%%&*}
+    c=$(cat "$T/ci-$sha" 2>/dev/null || cat "$T/ci" 2>/dev/null || echo success)
+    case "$c" in
+      none) echo '{"workflow_runs":[]}' ;;
+      running) echo '{"workflow_runs":[{"name":"test","status":"in_progress","conclusion":null}]}' ;;
+      fail) echo "HTTP 502" >&2; exit 1 ;;
+      *) printf '{"workflow_runs":[{"name":"test","status":"completed","conclusion":"%s"}]}\n' "$c" ;;
+    esac ;;
+  "release view "*) [ -f "$T/released/$3" ] || exit 1; echo "https://github.com/acme/widgets/releases/tag/$3" ;;
+  "release create "*)
+    while [ $# -gt 0 ]; do [ "$1" != --notes-file ] || cp "$2" "$T/notes.md"; shift; done
+    touch "$T/released/$(sed -n '$s/.* release create \([^ ]*\).*/\1/p' "$T/gh.log")" ;;
+EOF
+
+R="$T/r"
+new_repo() { # new_repo <changelog text>: a fresh bare origin and a clone at $R/main, on main, pushed
+  rm -rf "$R"; mkdir -p "$R/seed"
+  git init -q --bare "$R/origin.git"
+  (cd "$R/seed" && git init -q && printf '%s' "$1" >CHANGELOG.md && git add -A && git commit -qm init &&
+    git remote add origin "$R/origin.git" && git push -q origin main) || exit 1
+  [ -z "${2:-}" ] || git -C "$R/seed" tag -a "$2" -m "$2" && git -C "$R/seed" push -q origin --tags
+  git clone -q "$R/origin.git" "$R/main" 2>/dev/null
+  rm -f "$T/ci" "$T"/ci-* "$T/released"/* "$T/notes.md" "$T/gh.log"
+}
+rel() { (cd "$R/main" && bash "$DIR/release.sh" --date 2026-01-02 "$@" 2>&1); }
+refused() { rel "$@" | grep '^release.sh: refused: ' | sed 's/^release.sh: refused: //'; }
+first() { awk 'NR == 1'; }
+
+CL='# Changelog
+
+Preamble.
+
+## [Unreleased]
+
+### Fixed
+
+- a fix
+  over two lines
+
+### Added
+
+- a feature
+
+### Fixed
+
+- a second fix
+- a fix
+  over two lines
+
+### Changed
+
+### Breaking
+
+- gone: do this
+
+## [1.2.3] - 2026-01-01
+
+### Fixed
+
+- old
+'
+
+# --- changelog.py
+printf '%s' "$CL" >"$T/cl.md"
+eq "bump: Breaking -> major" "$(python3 "$DIR/changelog.py" bump "$T/cl.md")" "major a Breaking entry"
+eq "latest" "$(python3 "$DIR/changelog.py" latest "$T/cl.md")" "1.2.3"
+printf '## [Unreleased]\n\n### Fixed\n\n- f\n\n### Added\n\n- a\n' >"$T/b.md"
+eq "bump: Added -> minor" "$(python3 "$DIR/changelog.py" bump "$T/b.md")" "minor Added entries, no Breaking"
+printf '## [Unreleased]\n\n### Fixed\n\n- f\n\n### Security\n\n- s\n' >"$T/b.md"
+eq "bump: Fixed and Security -> patch" "$(python3 "$DIR/changelog.py" bump "$T/b.md")" "patch Fixed, Security entries only"
+printf '## [Unreleased]\n\n### Fixed\n\n- f\n\n### Docs\n\n- d\n' >"$T/b.md"
+eq "bump: an unknown subsection -> minor" "$(python3 "$DIR/changelog.py" bump "$T/b.md")" "minor unknown subsection Docs counted as minor"
+printf '## [Unreleased]\n\n### Added\n\n## [1.0.0] - 2026-01-01\n\n- x\n' >"$T/b.md"
+python3 "$DIR/changelog.py" bump "$T/b.md"; eq "bump: only empty subsections -> exit 3" "$?" 3
+python3 "$DIR/changelog.py" cut "$T/cl.md" 2.0.0 2026-01-02
+want='# Changelog
+
+Preamble.
+
+## [Unreleased]
+
+## [2.0.0] - 2026-01-02
+
+### Breaking
+
+- gone: do this
+
+### Fixed
+
+- a fix
+  over two lines
+- a second fix
+
+### Added
+
+- a feature
+
+## [1.2.3] - 2026-01-01
+
+### Fixed
+
+- old
+'
+eq "cut: Breaking first, duplicates merged and dropped, empty subsection gone, rest kept" "$(cat "$T/cl.md")" "$(printf '%s' "$want")"
+eq "cut: the file still ends in one newline" "$(tail -c 5 "$T/cl.md" | od -An -c | tr -d ' ')" 'old\n'
+eq "notes <version>" "$(python3 "$DIR/changelog.py" notes "$T/cl.md" 1.2.3)" "$(printf '### Fixed\n\n- old')"
+printf '## [Unreleased]\n\n### Fixed\n\n- f\n' >"$T/b.md"; python3 "$DIR/changelog.py" cut "$T/b.md" 1.0.0 2026-01-02
+eq "cut: Unreleased as the last section" "$(cat "$T/b.md")" "$(printf '## [Unreleased]\n\n## [1.0.0] - 2026-01-02\n\n### Fixed\n\n- f')"
+
+# --- refusals
+new_repo "$CL" v1.2.3
+eq "dry run: the plan's first line" "$(rel --dry-run | first)" "release.sh: v1.2.3 -> v2.0.0 (cut: a Breaking entry) on main at $(git -C "$R/main" rev-parse --short HEAD)"
+eq "dry run: exit 0, nothing changed" "$(rel --dry-run >/dev/null; echo $?):$(git -C "$R/main" status --short):$(git -C "$R/main" tag -l v2*):$(git -C "$R/origin.git" log --format=%s -1 main)" "0:::init"
+eq "dry run: no release created" "$(grep -c 'release create' "$T/gh.log")" 0
+eq "dry run: the notes are the cleaned section" "$(rel --dry-run | sed -n '/^  notes:/,$p' | sed -n 2,4p)" "$(printf '    ### Breaking\n    \n    - gone: do this')"
+eq "--bump overrides" "$(rel --dry-run --bump patch | first)" "release.sh: v1.2.3 -> v1.2.4 (cut: a Breaking entry; overridden to patch) on main at $(git -C "$R/main" rev-parse --short HEAD)"
+eq "--version overrides" "$(rel --dry-run --version v3.0.0 | first | cut -d' ' -f2-4)" "v1.2.3 -> v3.0.0"
+eq "--version not above the latest" "$(refused --dry-run --version 1.2.3)" "$(printf 'v1.2.3 is not above the latest version v1.2.3\ntag v1.2.3 exists already')"
+eq "--bump and --version together: usage" "$(rel --bump major --version 1.0.0 >/dev/null; echo $?)" 64
+git -C "$R/main" switch -q -c feat/x
+eq "refuses another branch" "$(refused)" "on branch 'feat/x', not the default branch 'main'"
+git -C "$R/main" switch -q main
+: >"$R/main/stray"
+eq "refuses an untracked file" "$(refused)" "the working tree is not clean (git status --short)"
+rm "$R/main/stray"
+(cd "$R/seed" && echo x >x && git add x && git commit -qm x && git push -q origin main)
+eq "refuses a branch behind origin" "$(refused)" "behind origin/main: git pull --ff-only"
+git -C "$R/main" pull -q --ff-only
+(cd "$R/main" && echo y >y && git add y && git commit -qm y)
+eq "refuses unpushed commits" "$(refused)" "ahead of origin/main: unpushed commits"
+git -C "$R/main" push -q origin main
+h=$(git -C "$R/main" rev-parse HEAD)
+echo failure >"$T/ci"; eq "refuses red CI on HEAD" "$(refused)" "CI is red on HEAD ${h:0:7}: test: failure"
+echo running >"$T/ci"; eq "refuses running CI" "$(refused)" "CI is still running on HEAD ${h:0:7}: rerun when it is done"
+echo none >"$T/ci"; eq "refuses no CI run" "$(refused)" "no CI run on HEAD ${h:0:7} (wait for it, or --no-ci for a repo without CI)"
+eq "--no-ci skips it" "$(rel --dry-run --no-ci | tail -1)" "release.sh: dry run, nothing changed"
+echo fail >"$T/ci"; eq "refuses unreadable CI" "$(refused)" "cannot read the CI runs of HEAD ${h:0:7} (gh auth status?)"
+rm "$T/ci"
+mkdir -p "$R/main/.claude" && echo 'wf_release_check() { echo "no v$1 today"; return 1; }' >"$R/main/.claude/issue-workflow.sh"
+(cd "$R/main" && git add -A && git commit -qm hook && git push -q origin main)
+eq "refuses what wf_release_check refuses" "$(refused)" "wf_release_check: no v2.0.0 today"
+(cd "$R/main" && git rm -q .claude/issue-workflow.sh && git commit -qm unhook && git push -q origin main)
+git -C "$R/main" tag v2.0.0
+eq "refuses an existing tag" "$(refused)" "tag v2.0.0 exists already"
+git -C "$R/main" tag -d v2.0.0 >/dev/null
+new_repo '# Changelog
+
+## [Unreleased]
+
+### Added
+
+## [1.0.0] - 2026-01-01
+
+- x
+' v1.0.0
+touch "$T/released/v1.0.0"
+eq "refuses an empty Unreleased" "$(refused)" "## [Unreleased] in CHANGELOG.md has no entries: nothing to release"
+eq "empty Unreleased: exit 1" "$(rel >/dev/null; echo $?)" 1
+
+new_repo '# Changelog
+
+## [Unreleased]
+
+### Fixed
+
+- first
+'
+eq "first release is 1.0.0" "$(rel --dry-run | first | cut -d' ' -f2-3)" "v1.0.0 (cut:"
+
+# --- a release
+new_repo "$CL" v1.2.3
+out=$(rel); rc=$?
+h=$(git -C "$R/origin.git" rev-parse main)
+eq "release: exit 0" "$rc" 0
+eq "release: the last line names the URL" "$(printf '%s\n' "$out" | tail -1)" "release.sh: released v2.0.0 https://github.com/acme/widgets/releases/tag/v2.0.0"
+eq "release: the commit on origin" "$(git -C "$R/origin.git" log --format=%s -1 main)" "chore(release): v2.0.0"
+eq "release: only CHANGELOG.md changed" "$(git -C "$R/origin.git" diff --name-only main~1 main)" CHANGELOG.md
+eq "release: CHANGELOG cut" "$(git -C "$R/origin.git" show main:CHANGELOG.md)" "$(printf '%s' "$want")"
+eq "release: annotated tag on origin at the commit" "$(git -C "$R/origin.git" cat-file -t v2.0.0):$(git -C "$R/origin.git" rev-parse 'v2.0.0^{commit}')" "tag:$h"
+eq "release: gh release create" "$(grep 'release create' "$T/gh.log" | sed 's/ --notes-file .*//')" "GH_REPO= release create v2.0.0 --verify-tag --title v2.0.0"
+eq "release: notes" "$(cat "$T/notes.md")" "$(python3 "$DIR/changelog.py" notes "$R/main/CHANGELOG.md" 2.0.0)"
+eq "release: the tree stays clean" "$(git -C "$R/main" status --short)" ""
+
+# --- CI red on the release commit: no tag; a rerun resumes once it is green
+new_repo "$CL" v1.2.3
+# the release commit's sha is known only after the commit: red for every sha but the current HEAD
+echo failure >"$T/ci"; echo success >"$T/ci-$(git -C "$R/main" rev-parse HEAD)"
+out=$(rel); rc=$?
+eq "red release commit: exit 1, no tag" "$rc:$(git -C "$R/origin.git" tag -l v2.0.0)" "1:"
+eq "red release commit: says so" "$(printf '%s\n' "$out" | tail -1 | cut -c1-32)" "release.sh: CI is red on $(git -C "$R/main" rev-parse --short HEAD)"
+rm "$T/ci"
+eq "resume: the plan" "$(rel --dry-run | first | cut -d' ' -f2-5)" "v2.0.0 (tag) on main"
+out=$(rel); rc=$?
+eq "resume: tags and releases" "$rc:$(git -C "$R/origin.git" rev-parse 'v2.0.0^{commit}'):$(ls "$T/released")" "0:$(git -C "$R/main" rev-parse HEAD):v2.0.0"
+eq "resume: one release commit only" "$(git -C "$R/origin.git" log --format=%s main | grep -c '^chore(release)')" 1
+eq "after a release: nothing to do" "$(refused)" "## [Unreleased] in CHANGELOG.md has no entries: nothing to release"
+
+# --- the tag exists, the GitHub release does not
+rm "$T/released/v2.0.0"
+eq "resume: release only" "$(rel | tail -1):$(ls "$T/released")" "release.sh: released v2.0.0 https://github.com/acme/widgets/releases/tag/v2.0.0:v2.0.0"
+
+fx_done release

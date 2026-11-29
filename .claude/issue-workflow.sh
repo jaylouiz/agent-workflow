@@ -42,3 +42,9 @@ wf_after_merge() {
     echo "after-merge: reran install.sh"
   fi
 }
+
+# release.sh runs it before a release ($1 = the version; docs/releasing.md): the Orca in use must be the reviewed one.
+wf_release_check() {
+  local v; v=$(wf_tool_version orca)
+  [ -z "$v" ] || ! wf_version_lt "$ORCA_TESTED" "$v" || { echo "Orca $v is newer than ORCA_TESTED $ORCA_TESTED: run /aw-orca-review first"; return 1; }
+}

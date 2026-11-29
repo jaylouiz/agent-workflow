@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+# Cut a release from the default branch (#119; the procedure and the version rules: docs/releasing.md).
+#
+#   release.sh [--dry-run] [--bump major|minor|patch | --version X.Y.Z] [--date YYYY-MM-DD] [--no-ci]
+#
+# Run from a checkout of the repo (the main checkout here). It reads `## [Unreleased]` of CHANGELOG.md, proposes the
+# bump (a Breaking entry: major; Added, Changed, Deprecated or Removed: minor; Fixed or Security only: patch),
+# moves the entries under `## [X.Y.Z] - <date>` (bin/changelog.py cut), commits `chore(release): vX.Y.Z`, pushes,
+# waits for CI on that commit, tags it `vX.Y.Z` (annotated), pushes the tag and runs `gh release create` with the
+# section as notes. The version lives in the tag and CHANGELOG.md alone: no version file.
+#
+# It refuses (exit 1, every reason listed) on: a branch other than the default, a dirty tree (untracked files too), a
+# branch behind, ahead of or diverged from origin, CI on HEAD red, still running or absent, an empty Unreleased section,
+# a tag that exists already, and whatever the repo's `wf_release_check` hook (.claude/issue-workflow.sh) refuses.
+# A release that stopped half-way (CI red on the release commit, a failed push) resumes on the next run: when the
+# newest CHANGELOG version came from a `chore(release): vX.Y.Z` commit and has no tag, it tags HEAD and releases;
+# when the tag has no GitHub release, it creates that.
+#
+#   --dry-run   print the checks, the version and the notes; change nothing (exit 1 when a check refuses)
+#   --bump/--version  override the proposed version
+#   --date      the release date (default: today)
+#   --no-ci     skip the CI checks on HEAD and on the release commit (a repo without CI)
+# Env: RELEASE_REMOTE (origin), RELEASE_POLL (seconds between CI polls, 20), RELEASE_CI_TIMEOUT (seconds, 1800).
+# Exit: 0 released (or a dry run that would), 1 refused or a step failed, 64 usage.
+set -u
+DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=lib.sh
+. "$DIR/lib.sh"
+
+dry=0 bump="" version="" date="" ci=1
+usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-64}"; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run) dry=1 ;;
+    --bump) [ $# -ge 2 ] || usage; bump=$2; shift
+      case "$bump" in major | minor | patch) ;; *) echo "release.sh: --bump takes major, minor or patch" >&2; exit 64 ;; esac ;;
+    --version) [ $# -ge 2 ] || usage; version=${2#v}; shift
+      [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "release.sh: --version takes X.Y.Z" >&2; exit 64; } ;;
+    --date) [ $# -ge 2 ] || usage; date=$2; shift
+      [[ "$date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "release.sh: --date takes YYYY-MM-DD" >&2; exit 64; } ;;
+    --no-ci) ci=0 ;;
+    -h | --help) usage 0 ;;
+    *) echo "release.sh: unknown argument: $1" >&2; exit 64 ;;
+  esac
+  shift
+done
+[ -z "$bump" ] || [ -z "$version" ] || { echo "release.sh: --bump and --version exclude each other" >&2; exit 64; }
+[ -n "$date" ] || date=$(date +%Y-%m-%d)
+remote=${RELEASE_REMOTE:-origin} poll=${RELEASE_POLL:-20} ci_timeout=${RELEASE_CI_TIMEOUT:-1800}
+
+for t in git gh jq python3; do command -v "$t" >/dev/null 2>&1 || { echo "release.sh: $t is missing" >&2; exit 1; }; done
+wf_root
+cd "$ROOT" || exit 1
+CL=CHANGELOG.md
+[ -f "$CL" ] || { echo "release.sh: no $CL in $ROOT" >&2; exit 1; }
+wf_load
+
+refusals=""
+refuse() { refusals="$refusals$1"$'\n'; }
+cl() { python3 -I "$DIR/changelog.py" "$@"; }
+
+ci_state() { # ci_state <sha>: green | red <runs> | running | none | unreadable
+  local out
+  out=$(gh api "repos/{owner}/{repo}/actions/runs?head_sha=$1&per_page=100" 2>/dev/null) &&
+    jq -e '.workflow_runs | type == "array"' >/dev/null 2>&1 <<<"$out" || { echo unreadable; return; }
+  jq -r '.workflow_runs as $r
+    | if ($r | length) == 0 then "none"
+      elif any($r[]; .status != "completed") then "running"
+      elif any($r[]; (.conclusion // "") as $c | ["success", "skipped", "neutral"] | index($c) | not)
+        then "red " + ([$r[] | select((.conclusion // "") as $c | ["success", "skipped", "neutral"] | index($c) | not)
+          | "\(.name): \(.conclusion)"] | join(", "))
+      else "green" end' <<<"$out"
+}
+
+# --- where we are
+branch=$(git branch --show-current)
+default=$(git symbolic-ref --short "refs/remotes/$remote/HEAD" 2>/dev/null) && default=${default#"$remote"/}
+[ -n "$default" ] || default=$(gh repo view --json defaultBranchRef -q .defaultBranchRef.name 2>/dev/null)
+[ -n "$default" ] || default=main
+[ "$branch" = "$default" ] || refuse "on branch '${branch:-detached HEAD}', not the default branch '$default'"
+[ -z "$(git status --porcelain)" ] || refuse "the working tree is not clean (git status --short)"
+if git fetch -q --tags "$remote" "$default" 2>/dev/null; then
+  head=$(git rev-parse HEAD) up=$(git rev-parse "$remote/$default" 2>/dev/null)
+  if [ "$head" != "$up" ]; then
+    if git merge-base --is-ancestor HEAD "$remote/$default" 2>/dev/null; then refuse "behind $remote/$default: git pull --ff-only"
+    elif git merge-base --is-ancestor "$remote/$default" HEAD 2>/dev/null; then refuse "ahead of $remote/$default: unpushed commits"
+    else refuse "diverged from $remote/$default"; fi
+  fi
+else
+  refuse "cannot fetch $remote/$default"
+fi
+head=$(git rev-parse HEAD)
+
+# --- what to do: cut a new version, or resume one that stopped half-way
+latest=$(cl latest "$CL") || exit 1
+has_tag() { git rev-parse -q --verify "refs/tags/v$1" >/dev/null; }
+mode=cut reason=""
+bump_line=$(cl bump "$CL"); rc=$?
+[ "$rc" = 0 ] || [ "$rc" = 3 ] || exit 1
+if [ -n "$latest" ] && ! has_tag "$latest" && git log --format=%s | grep -qxF "chore(release): v$latest"; then
+  if [ "$rc" = 3 ]; then mode=tag; version=$latest
+  else refuse "v$latest is in $CL (its release commit exists) but not tagged, and Unreleased has new entries: tag v$latest first (rerun after moving them aside) or see docs/releasing.md"; fi
+elif [ "$rc" = 3 ] && [ -n "$latest" ] && has_tag "$latest" && ! gh release view "v$latest" >/dev/null 2>&1; then
+  mode=release version=$latest
+elif [ "$rc" = 3 ]; then
+  refuse "## [Unreleased] in $CL has no entries: nothing to release"
+fi
+
+if [ "$mode" = cut ] && [ "$rc" = 0 ]; then
+  proposed=${bump_line%% *} reason=${bump_line#* }
+  [ -n "$bump" ] || bump=$proposed
+  if [ -z "$version" ]; then
+    if [ -z "$latest" ]; then version=1.0.0; reason="first release"
+    else
+      IFS=. read -r ma mi pa <<<"$latest"
+      case "$bump" in major) version="$((ma + 1)).0.0" ;; minor) version="$ma.$((mi + 1)).0" ;; patch) version="$ma.$mi.$((pa + 1))" ;; esac
+    fi
+  fi
+  [ "$bump" = "$proposed" ] || reason="$reason; overridden to $bump"
+  if [ -n "$latest" ] && { [ "$version" = "$latest" ] || wf_version_lt "$version" "$latest"; }; then
+    refuse "v$version is not above the latest version v$latest"
+  fi
+  ! has_tag "$version" || refuse "tag v$version exists already"
+fi
+
+if [ "$ci" = 1 ] && [ "$mode" = cut ]; then
+  s=$(ci_state "$head")
+  case "$s" in
+    green) ;;
+    none) refuse "no CI run on HEAD ${head:0:7} (wait for it, or --no-ci for a repo without CI)" ;;
+    running) refuse "CI is still running on HEAD ${head:0:7}: rerun when it is done" ;;
+    unreadable) refuse "cannot read the CI runs of HEAD ${head:0:7} (gh auth status?)" ;;
+    *) refuse "CI is red on HEAD ${head:0:7}: ${s#red }" ;;
+  esac
+fi
+if [ -n "$version" ] && wf_has wf_release_check; then
+  out=$(wf_release_check "$version" 2>&1) || refuse "wf_release_check: ${out:-refused}"
+  [ -z "$out" ] || echo "wf_release_check: $out"
+fi
+
+# --- the plan
+if [ -z "$version" ]; then printf '%s' "$refusals" | sed 's/^/release.sh: refused: /' >&2; exit 1; fi
+notes=$(mktemp); trap 'rm -f "$notes"' EXIT
+if [ "$mode" = cut ]; then cl notes "$CL" >"$notes"; else cl notes "$CL" "$version" >"$notes"; fi
+from=""; [ "$mode" != cut ] || from=${latest:+v$latest -> }
+echo "release.sh: ${from}v$version ($mode${reason:+: $reason}) on $default at ${head:0:7}"
+case "$mode" in
+  cut) echo "  steps: $CL Unreleased -> [$version] - $date; commit 'chore(release): v$version'; push; wait for CI; tag v$version; push the tag; gh release create" ;;
+  tag) echo "  steps (resume): wait for CI on HEAD; tag v$version; push the tag; gh release create" ;;
+  release) echo "  steps (resume): gh release create v$version" ;;
+esac
+echo "  notes:"; sed 's/^/    /' "$notes"
+if [ -n "$refusals" ]; then
+  printf '%s' "$refusals" | sed 's/^/release.sh: refused: /' >&2
+  exit 1
+fi
+[ "$dry" = 0 ] || { echo "release.sh: dry run, nothing changed"; exit 0; }
+
+# --- do it
+fail() { echo "release.sh: $1" >&2; exit 1; }
+if [ "$mode" = cut ]; then
+  cl cut "$CL" "$version" "$date" || fail "could not rewrite $CL"
+  git commit -q -m "chore(release): v$version" -- "$CL" || fail "commit failed"
+  git push -q "$remote" "HEAD:$default" || fail "push failed: the release commit is local; fix, push it, rerun release.sh (it resumes)"
+  head=$(git rev-parse HEAD)
+  echo "release.sh: pushed ${head:0:7}"
+fi
+if [ "$mode" != release ]; then
+  if [ "$ci" = 1 ]; then
+    waited=0
+    while :; do
+      s=$(ci_state "$head")
+      case "$s" in green) break ;; red*) fail "CI is red on ${head:0:7} (${s#red }): no tag created. Fix it on $default, then rerun release.sh: it tags HEAD as v$version" ;; esac
+      [ "$waited" -lt "$ci_timeout" ] || fail "CI on ${head:0:7} not green after ${ci_timeout}s ($s): rerun release.sh to resume"
+      sleep "$poll"; waited=$((waited + poll))
+      [ "$poll" -gt 0 ] || waited=$((waited + 1))
+    done
+    echo "release.sh: CI green on ${head:0:7}"
+  fi
+  git tag -a "v$version" -m "v$version" "$head" || fail "tag failed"
+  git push -q "$remote" "refs/tags/v$version" || fail "pushing the tag failed: git push $remote v$version, then rerun release.sh"
+  echo "release.sh: tagged v$version"
+fi
+gh release create "v$version" --verify-tag --title "v$version" --notes-file "$notes" >/dev/null ||
+  fail "gh release create failed: rerun release.sh (it creates the missing release)"
+url=$(gh release view "v$version" --json url -q .url 2>/dev/null)
+echo "release.sh: released v$version${url:+ $url}"
