@@ -67,13 +67,14 @@ bash "$D" log --rm 12
 eq "rm drops the log" "$(ls "$T/logs/acme/widgets" | wc -l | tr -d ' ')" 0
 
 # digest: a waiting request is listed (rows are \x1f-separated)
-now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-jq -n --arg t "$now" '[{number: 7, url: "https://github.com/acme/widgets/issues/7", comments: [
+# each fixture is stamped when written: one stamp for the whole suite ages past a minute on a slow or loaded run (prep verify), and the "(0m)" ages fail
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+jq -n --arg t "$(now)" '[{number: 7, url: "https://github.com/acme/widgets/issues/7", comments: [
   {body: "<!-- decision-request D1 -->\n### Decision needed (D1): parked\n\nPick a layout?\nPreview: https://p/x", createdAt: $t}]}]' >"$T/needs.json"
 out=$(bash "$D" digest)
 eq "digest lists the waiting request" "$(printf '%s\n' "$out" | head -1)" "1 decision(s) need you:"
 eq "digest shows the preview" "$(printf '%s\n' "$out" | grep -c 'preview: https://p/x')" 1
-jq -n --arg t "$now" '[{number: 7, url: "u", comments: [
+jq -n --arg t "$(now)" '[{number: 7, url: "u", comments: [
   {body: "<!-- decision-request D1 -->\nPick?", createdAt: $t}, {body: "B", createdAt: $t}]}]' >"$T/needs.json"
 eq "answered request is not in the digest" "$(bash "$D" digest)" "no open decision requests"
 
@@ -81,7 +82,7 @@ eq "answered request is not in the digest" "$(bash "$D" digest)" "no open decisi
 # anything else is an unmarked user comment. thread <file> <comments...> writes one issue (#7) with those comments.
 thread() {
   local f=$1; shift
-  printf '%s\n' "$@" | jq -R --arg t "$now" '
+  printf '%s\n' "$@" | jq -R --arg t "$(now)" '
     (if test("^req D") then "<!-- decision-request \(.[4:]) -->\nPick \(.[4:])?"
      elif test("^rec D") then "<!-- decision-record \(.[4:]) -->\nChose \(.[4:])"
      elif test("^ans D") then "<!-- decision-answer \(.[4:]) -->\nAnswer from the user (via the coordinator): B"
@@ -197,7 +198,7 @@ eq "answer block is prefilled with the recommendations" "$(sed -n '/^```$/,/^```
 eq "each option is named once outside the block (legend only)" "$(grep -c 'top stepper' "$T/posted")" 2 # its choices comment + the legend
 eq "Tandem reads a multi-question request: question, preview, one tile 'ok', recommended" "$(tandem "$T/posted" | tr '\n' ';')" \
   "question=Setup shell: 2 choices;preview=https://p/x?variant=1A;keys=ok;options=ok: take every ★ option;recommended=ok;"
-eq "digest shows the question and the preview of a new request" "$(jq -n --arg t "$now" --rawfile b "$T/posted" '[{number: 7, url: "u", comments: [{body: $b, createdAt: $t}]}]' >"$T/needs.json"; bash "$D" digest | sed -n '2,3p' | tr '\n' ';')" \
+eq "digest shows the question and the preview of a new request" "$(jq -n --arg t "$(now)" --rawfile b "$T/posted" '[{number: 7, url: "u", comments: [{body: $b, createdAt: $t}]}]' >"$T/needs.json"; bash "$D" digest | sed -n '2,3p' | tr '\n' ';')" \
   "- #7 D1 (0m): Setup shell: 2 choices  u;  preview: https://p/x?variant=1A;"
 printf 'Hold the merge of #641?\n1 Merge: A ★ (merge now) · B (hold, today)\n' >"$T/single.md"
 thread "$T/needs.json" 'plain comment'; : >"$T/posted"; bash "$D" request 7 "$T/single.md" >/dev/null 2>&1; cp "$T/posted" "$T/req-single.md"
@@ -250,7 +251,7 @@ printf '%s\n' '<!-- decision-note look -->' '### Look: x' 'Check:' '- one' >"$T/
 eq "other notes are not shape-checked" "$(rc bash "$D" check "$T/look.md")" 0
 
 # answers: ok, the block, the short form, what Tandem writes; anything else stays free text
-answered() { jq -n --arg t "$now" --rawfile b "$1" --arg a "$2" '[{number: 7, url: "u", comments: [{body: $b, createdAt: $t}, {body: $a, createdAt: $t}]}]' >"$T/needs.json"; cp "$T/needs.json" "$T/agent.json"; bash "$D" status | sed -n 2p; }
+answered() { jq -n --arg t "$(now)" --rawfile b "$1" --arg a "$2" '[{number: 7, url: "u", comments: [{body: $b, createdAt: $t}, {body: $a, createdAt: $t}]}]' >"$T/needs.json"; cp "$T/needs.json" "$T/agent.json"; bash "$D" status | sed -n 2p; }
 M="$T/req-multi.md"; S="$T/req-single.md"
 eq "ok takes every recommendation" "$(answered "$M" 'ok')" "  reads as: 1 Shell: B (footer bar) · 2 Heading: A (hidden)"
 eq "'all recommended' does too" "$(answered "$M" 'D1: all recommended')" "  reads as: 1 Shell: B (footer bar) · 2 Heading: A (hidden)"
@@ -318,15 +319,15 @@ eq "none after an answer was taken still shows the log, so a run that died after
 bash "$D" log 7 "build goes on at step 4"; resume
 eq "none shows no log once a later entry follows the resumed one (a later stage is not sent back)" "$code/$out" "0/none"
 long=$(python3 -c 'print("B, and then: " + "word " * 500 + "the end")')
-jq -n --arg t "$now" --arg a "$long" '[{number: 7, url: "u", comments: [{body: "<!-- decision-request D1 -->\nPick D1?", createdAt: $t}, {body: $a, createdAt: $t}]}]' >"$T/needs.json"; resume
+jq -n --arg t "$(now)" --arg a "$long" '[{number: 7, url: "u", comments: [{body: "<!-- decision-request D1 -->\nPick D1?", createdAt: $t}, {body: $a, createdAt: $t}]}]' >"$T/needs.json"; resume
 eq "resume passes a long answer on in full (status shows 1000 chars of it)" "$(printf '%s\n' "$out" | sed -n 1p | grep -c 'the end$')/$(bash "$D" status | sed -n 1p | grep -c 'the end$')" "1/0"
 eq "the log keeps one screen of a long answer and marks the cut" "$(tail -1 "$T/logs/acme/widgets/7.md" | grep -c ' … (cut: the full answer is the comment on the issue)$')/$(tail -1 "$T/logs/acme/widgets/7.md" | wc -c | awk '{print ($1 < 1200) ? "short" : "long"}')" "1/short"
-jq -n --arg t "$now" --arg a "$(python3 -c 'print("x" * 20500)')" '[{number: 7, url: "u", comments: [{body: "<!-- decision-request D1 -->\nPick D1?", createdAt: $t}, {body: $a, createdAt: $t}]}]' >"$T/needs.json"; resume
+jq -n --arg t "$(now)" --arg a "$(python3 -c 'print("x" * 20500)')" '[{number: 7, url: "u", comments: [{body: "<!-- decision-request D1 -->\nPick D1?", createdAt: $t}, {body: $a, createdAt: $t}]}]' >"$T/needs.json"; resume
 eq "an answer over 20000 chars is marked as cut" "$(printf '%s\n' "$out" | sed -n 1p | grep -c 'x … (cut: the full answer is the comment on the issue)$')" 1
 eq "status marks the cut of a long answer" "$(bash "$D" status | sed -n 1p | grep -c ' … (cut: the full answer is the comment on the issue)$')" 1
-jq -n --arg t "$now" --arg a "$(python3 -c 'print("x" * 20000)')" '[{number: 7, url: "u", comments: [{body: "<!-- decision-request D1 -->\nPick D1?", createdAt: $t}, {body: $a, createdAt: $t}]}]' >"$T/needs.json"; resume
+jq -n --arg t "$(now)" --arg a "$(python3 -c 'print("x" * 20000)')" '[{number: 7, url: "u", comments: [{body: "<!-- decision-request D1 -->\nPick D1?", createdAt: $t}, {body: $a, createdAt: $t}]}]' >"$T/needs.json"; resume
 eq "an answer of exactly 20000 chars is not marked as cut" "$(printf '%s\n' "$out" | sed -n 1p | grep -c '(cut')" 0
-jq -n --arg t "$now" --arg a "$(python3 -c 'print("é" * 1500)')" '[{number: 7, url: "u", comments: [{body: "<!-- decision-request D1 -->\nPick D1?", createdAt: $t}, {body: $a, createdAt: $t}]}]' >"$T/needs.json"
+jq -n --arg t "$(now)" --arg a "$(python3 -c 'print("é" * 1500)')" '[{number: 7, url: "u", comments: [{body: "<!-- decision-request D1 -->\nPick D1?", createdAt: $t}, {body: $a, createdAt: $t}]}]' >"$T/needs.json"
 rm -rf "$T/logs"; out=$(LC_ALL=C bash "$D" resume 7 2>/dev/null)
 eq "C locale: the log keeps 1000 characters of a non-ASCII answer, whole" "$(tail -1 "$T/logs/acme/widgets/7.md" | grep -o 'é' | wc -l | tr -d ' ')" 1000
 eq "a log this run created is said so" "$(printf '%s\n' "$out" | sed -n 2p | grep -c 'no log on this machine before this run')" 1
@@ -341,7 +342,7 @@ thread "$T/needs.json" 'req D1' 'ans D1'; resume
 eq "resume takes an answer the coordinator posted" "$code/$(printf '%s\n' "$out" | sed -n 1p)" "0/resumed D1 with: B"
 thread "$T/needs.json" 'rec D1' 'Decision D1: change it'; resume
 eq "resume leaves a change request on a record alone" "$code/$(printf '%s\n' "$out" | sed -n 1p)/$(wrote)" "0/none/0/0"
-jq -n --arg t "$now" --rawfile b "$T/req-multi.md" '[{number: 7, url: "u", comments: [{body: $b, createdAt: $t}, {body: "ok", createdAt: $t}]}]' >"$T/needs.json"; resume
+jq -n --arg t "$(now)" --rawfile b "$T/req-multi.md" '[{number: 7, url: "u", comments: [{body: $b, createdAt: $t}, {body: "ok", createdAt: $t}]}]' >"$T/needs.json"; resume
 eq "resume spells an ok out against the request's choices" "$(printf '%s\n' "$out" | sed -n 1p)" "resumed D1 with: 1 Shell: B (footer bar) · 2 Heading: A (hidden) (answer: ok)"
 touch "$T/viewfail"; thread "$T/needs.json" 'req D1' 'Decision D1: B'; resume; rm -f "$T/viewfail"
 n=$((n + 1)); { [ "$code" != 0 ] && [ "$code" != 2 ] && [ -z "$out" ] && [ "$(wrote)" = "0/0" ]; } || { fail=$((fail + 1)); echo "FAIL [resume when the issue cannot be read: an error, never none or waiting, nothing written] got '$code/$out/$(wrote)'"; }
@@ -399,7 +400,7 @@ posts request-multi bash "$D" request 7 "$T/f-multi.md"; fixture request-multi "
 posts request-single bash "$D" request 7 "$T/f-single.md"; fixture request-single "decide.sh request (one question)"
 posts request-open bash "$D" request 7 "$T/f-open.md"; fixture request-open "decide.sh request (Open question)"
 posts record bash "$D" record 7 "$T/f-record.md"; fixture record "decide.sh record"
-jq -n --arg t "$now" --rawfile b "$G/request-multi.md" '[{number: 7, url: "u", comments: [{body: $b, createdAt: $t}]}]' >"$T/needs.json"
+jq -n --arg t "$(now)" --rawfile b "$G/request-multi.md" '[{number: 7, url: "u", comments: [{body: $b, createdAt: $t}]}]' >"$T/needs.json"
 posts answer bash "$D" answer 7 "1A 2B" D1; fixture answer "decide.sh answer"
 posts resolved bash "$D" resolve 7 "1A 2B" D1; fixture resolved "decide.sh resolve"
 thread "$T/needs.json" 'rec D1' 'Decision D1: change it'
