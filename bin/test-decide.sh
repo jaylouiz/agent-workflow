@@ -512,6 +512,12 @@ eq "WF_REPO unset: GH_REPO stays unset (gh resolves as before)" "$(tail -1 "$T/g
 eq "malformed WF_REPO is refused" "$(NOREPO env WF_REPO=widgets bash "$D" note 7 hi >/dev/null 2>&1; echo $?)" 64
 eq "WF_REPO wins over the checkout's origin" "$(cd "$T/repo" && env WF_REPO=other/thing bash "$D" log --path 7)" "$T/logs/other/thing/7.md"
 eq "checkout origin used when WF_REPO is unset" "$(cd "$T/repo" && env -u WF_REPO bash "$D" log --path 7)" "$T/logs/acme/widgets/7.md"
+# #113: a fork checkout (origin the fork, upstream the PR repo) resolves as gh does: upstream, then gh-resolved=base wins
+git -C "$T/repo" remote set-url origin git@github.com:me/widgets.git; git -C "$T/repo" remote add upstream https://github.com/acme/widgets.git
+eq "#113 fork checkout: log under the upstream repo, not the fork" "$(cd "$T/repo" && env -u WF_REPO bash "$D" log --path 7)" "$T/logs/acme/widgets/7.md"
+git -C "$T/repo" remote add chosen https://github.com/acme/chosen.git; git -C "$T/repo" config remote.chosen.gh-resolved base
+eq "#113 gh repo set-default's remote wins over upstream" "$(cd "$T/repo" && env -u WF_REPO bash "$D" log --path 7)" "$T/logs/acme/chosen/7.md"
+git -C "$T/repo" remote remove chosen; git -C "$T/repo" remote remove upstream; git -C "$T/repo" remote set-url origin https://github.com/acme/widgets.git
 git -C "$T/repo" remote set-url origin git@gitlab.com:acme/widgets.git
 eq "a non-GitHub origin is not taken for a GitHub slug" "$(cd "$T/repo" && env -u WF_REPO bash "$D" note 7 hi >/dev/null 2>&1; echo $?)" 64
 

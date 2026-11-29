@@ -26,7 +26,7 @@
 #        under a released `## ` heading (only an addition alone: a replaced line or the preamble passes; a deliberate one
 #        passes with the line-leading PR-body line `Changelog: released-edit`); then, in the PR's worktree (wf_install first when the base brought a package.json change),
 #        fast-forward to a remote head that moved ahead (gh pr update-branch; diverged = exit 64, nothing pushed),
-#        merge the base branch in when behind (no rebase, no force-push; a conflict only in WF_REGEN_GLOBS: regen_conflict), wf_verify (+ wf_build when
+#        merge the base branch in when behind (fetched from the remote that names the PR's repo, on a fork checkout upstream, not the fork's origin, #109; no rebase, no force-push; a conflict only in WF_REGEN_GLOBS: regen_conflict), wf_verify (+ wf_build when
 #        wf_build_needed) on every head prep has not verified itself (also an up-to-date pushed one; a rerun on the same
 #        SHA and the same tracked changes skips it; a verify that changed a tracked file = NOT READY), push when it merged or the head was unpushed,
 #        except for the CI skip (#94, WF_PREP_SKIP_DISJOINT=1 by default): behind, nothing unpushed, a clean merge, the base
@@ -328,7 +328,7 @@ regen_conflict() { # regen_conflict <wt> <base> <premerge> <tracked changes befo
       (cd "$wt" && wf_run wf_install) || echo "WARN: reinstall after the reset failed in $wt"
       git -C "$wt" reset -q --hard "$pre"
     fi
-    die "$1 in $wt: merge undone, nothing pushed; route to a fix worker (merge origin/$base, resolve, verify, push)"
+    die "$1 in $wt: merge undone, nothing pushed; route to a fix worker (merge $bref, resolve, verify, push)"
   }
   merged=$(git -C "$wt" rev-parse HEAD)
   # the renderer must be the merged one: install first when the base brought a dependency change (prep's own install
@@ -348,7 +348,7 @@ regen_conflict() { # regen_conflict <wt> <base> <premerge> <tracked changes befo
   while IFS= read -r -d '' f; do ! wf_match "$f" "${WF_REGEN_GLOBS[@]}" || add+=("$f"); done < <(git -C "$wt" diff -z --name-only HEAD)
   while IFS= read -r -d '' f; do ! wf_match "$f" "${WF_REGEN_GLOBS[@]}" || add+=("$f"); done < <(git -C "$wt" ls-files -z --others --exclude-standard)
   if [ ${#add[@]} -gt 0 ]; then
-    { git -C "$wt" add -- "${add[@]}" && git -C "$wt" commit -q -m "chore: regenerate ${files[*]} after merging origin/$base (merge-pr.sh prep)"; } ||
+    { git -C "$wt" add -- "${add[@]}" && git -C "$wt" commit -q -m "chore: regenerate ${files[*]} after merging $bref (merge-pr.sh prep)"; } ||
       undo "commit of the regenerated files failed"
   fi
   echo "regenerated after a conflict limited to WF_REGEN_GLOBS: ${files[*]}"
@@ -454,34 +454,10 @@ worktree_of() { # worktree path that has <branch> checked out
   git worktree list --porcelain | awk -v b="refs/heads/$1" '/^worktree /{p=substr($0,10)} $0=="branch " b {print p; exit}'
 }
 
-url_slug() { # url_slug <url>: owner/repo of a GitHub remote URL, as it spells it: https, ssh:// or scp-style
-  # (`git@host:owner/repo`), where an SSH host alias counts when `ssh -G <alias>` (no connection) resolves it to github.com
-  # or ssh.github.com (an ssh:// port is dropped);
-  # fails for any other URL
-  local u=${1%/} rest host path
-  u=${u%.git}
-  case "$u" in ssh://*) ;; *github.com[:/]*/*) printf '%s\n' "${u#*github.com[:/]}"; return 0 ;; esac
-  case "$u" in
-    ssh://*) rest=${u#ssh://}; rest=${rest#*@}; host=${rest%%/*}; host=${host%%:*}; path=${rest#*/} ;;
-    *://* | /* | ./* | ../*) return 1 ;;
-    *:*) rest=${u#*@}; host=${rest%%:*}; path=${rest#*:} ;;
-    *) return 1 ;;
-  esac
-  case "$path" in */*/* | /* | */ | *[!A-Za-z0-9_./-]*) return 1 ;; ?*/?*) ;; *) return 1 ;; esac
-  [ -n "$host" ] || return 1
-  case "$(ssh -G "$host" 2>/dev/null | awk '$1 == "hostname" { print tolower($2); exit }')" in github.com | ssh.github.com) ;; *) return 1 ;; esac
-  printf '%s\n' "$path"
-}
-repo_slug() { # repo_slug <dir>: owner/repo a checkout's PRs live on (#100), the way gh picks its base repo: the remote
-  # `gh repo set-default` marked (remote.<r>.gh-resolved=base), else an `upstream` remote (a fork's origin is the fork),
-  # else origin, each read by url_slug; none on GitHub: `gh repo view` in that checkout (a caller's GH_REPO ignored);
-  # fails when that finds none either
-  local r u
-  for r in $(git -C "$1" config --get-regexp '^remote\..*\.gh-resolved$' 2>/dev/null |
-    awk '$2 == "base" { sub(/^remote\./, "", $1); sub(/\.gh-resolved$/, "", $1); print $1 }') upstream origin; do
-    u=$(git -C "$1" remote get-url "$r" 2>/dev/null) || continue
-    url_slug "$u" && return 0
-  done
+repo_slug() { # repo_slug <dir>: owner/repo a checkout's PRs live on (#100): wf_checkout_slug (lib.sh: gh-resolved=base,
+  # upstream, origin); none on GitHub: `gh repo view` in that checkout (a caller's GH_REPO ignored); fails when that finds none either
+  local u
+  wf_checkout_slug "$1" && return 0
   u=$(cd "$1" && env -u GH_REPO gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null) && [ -n "$u" ] || return 1
   printf '%s\n' "$u"
 }
@@ -552,6 +528,13 @@ case "$cmd" in
     info=$(gh pr view "$pr" --json state,headRefName,baseRefName,labels,body) || die "gh pr view $pr failed"
     [ "$(jq -r .state <<<"$info")" = OPEN ] || die "PR #$pr is not open"
     head=$(jq -r .headRefName <<<"$info"); base=$(jq -r .baseRefName <<<"$info")
+    # the base comes from the remote that names the PR's repo as gh reads it (GH_REPO, else the checkout's resolver), so
+    # a fork checkout merges the upstream base, not the fork's lagging copy (#109); the head stays on origin (pushed there)
+    bremote=origin
+    if prslug=${GH_REPO:-$(wf_checkout_slug . || :)} && [ -n "$prslug" ]; then
+      bremote=$(wf_remote_for_slug . "$prslug") || { bremote=origin; echo "note: no remote names $prslug: base from origin/$base"; }
+    fi
+    bref=$bremote/$base
     stop=""
     for l in $(jq -r '.labels[].name' <<<"$info"); do
       for h in $WF_HOLD_LABELS; do [ "$l" = "$h" ] && stop="$stop\nhold: PR label $l"; done
@@ -596,13 +579,14 @@ case "$cmd" in
     # Orca's setup `npm install` rewrites package-lock.json; committed without a package.json change it breaks `npm ci` in CI
     files=$(gh pr diff "$pr" --name-only 2>/dev/null || true)
     if grep -qx package-lock.json <<<"$files" && ! grep -qx package.json <<<"$files"; then
-      stop="$stop\npackage-lock.json is in the diff without package.json: restore it (git checkout origin/$base -- package-lock.json), commit, push"
+      stop="$stop\npackage-lock.json is in the diff without package.json: restore it (git checkout $bref -- package-lock.json), commit, push"
     fi
     rm -f "$bodyf"
     if [ -n "$stop" ]; then printf 'NOT READY #%s:%b\n' "$pr" "$stop"; exit 1; fi
     wt=$(worktree_of "$head")
     [ -n "$wt" ] || die "no local worktree has $head checked out; check it out (git worktree add) and rerun"
-    git -C "$wt" fetch -q origin "$base" "$head" || die "fetch failed in $wt"
+    if [ "$bremote" = origin ]; then git -C "$wt" fetch -q origin "$base" "$head" || die "fetch failed in $wt"
+    else { git -C "$wt" fetch -q origin "$head" && git -C "$wt" fetch -q "$bremote" "$base"; } || die "fetch failed in $wt"; fi
     case "$(cd "$CALLER_PWD" 2>/dev/null && pwd -P)/" in "$wt"/*) echo "WARN: cwd is the PR's worktree: cd to the main checkout before gh pr merge and after (cleanup removes the worktree)" ;; esac
     # remote head ahead of the local one (someone ran `gh pr update-branch`): fast-forward below, never push over it
     ffwd=0
@@ -615,7 +599,7 @@ case "$cmd" in
     # make it pass, and output its own verify left behind is no dirt (prep-verified: "<sha> <fingerprint of the tracked
     # changes>" of the last head that passed)
     skip=0
-    if [ $ffwd = 0 ] && git -C "$wt" merge-base --is-ancestor "origin/$base" HEAD &&
+    if [ $ffwd = 0 ] && git -C "$wt" merge-base --is-ancestor "$bref" HEAD &&
       [ "$(cat "$gitdir/prep-verified" 2>/dev/null)" = "$(git -C "$wt" rev-parse HEAD) $(tree_fp)" ]; then skip=1; fi
     # verify runs on the worktree as it is: an uncommitted fix or a file never added would pass verify while the pushed
     # commit fails. Gitignored files (dependencies, env, caches) are the environment, not dirt: a verify that passes only
@@ -628,25 +612,25 @@ case "$cmd" in
       fi
     fi
     if [ $ffwd = 1 ]; then git -C "$wt" merge -q --ff-only "origin/$head" || die "cannot fast-forward $wt to origin/$head (local changes?)"; fi
-    behind=0; git -C "$wt" merge-base --is-ancestor "origin/$base" HEAD || behind=1
+    behind=0; git -C "$wt" merge-base --is-ancestor "$bref" HEAD || behind=1
     unpushed=0; [ "$(git -C "$wt" rev-parse HEAD)" = "$(git -C "$wt" rev-parse "origin/$head")" ] || unpushed=1
     if [ $behind = 1 ]; then
-      echo "behind origin/$base: merging it in ($wt)"
+      echo "behind $bref: merging it in ($wt)"
       # tracked changes here can only be WF_DIRTY_OK_GLOBS files (the dirty-worktree refusal above): regen_conflict then
       # stays out, its reset on a failure would drop them
       premerge=$(git -C "$wt" rev-parse HEAD); dirty=$(git -C "$wt" status --porcelain --untracked-files=no); merged_clean=1
-      if ! git -C "$wt" merge -q --no-edit "origin/$base" 2>"$gitdir/prep-merge.err"; then
+      if ! git -C "$wt" merge -q --no-edit "$bref" 2>"$gitdir/prep-merge.err"; then
         merged_clean=0; cat "$gitdir/prep-merge.err" >&2
         if git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null; then
           if ! regen_conflict "$wt" "$base" "$premerge" "$dirty"; then
             git -C "$wt" merge --abort
-            die "merge conflict with origin/$base in $wt (merge aborted): route to a fix worker (spec.sh fix --extra: merge origin/$base, resolve, verify, push)"
+            die "merge conflict with $bref in $wt (merge aborted): route to a fix worker (spec.sh fix --extra: merge $bref, resolve, verify, push)"
           fi
         else
           # no merge started: git refused (mostly a local change the merge would overwrite, an allowed WF_DIRTY_OK_GLOBS file)
           why=$(grep -v '^[[:space:]]' "$gitdir/prep-merge.err" | head -1 | sed 's/:$//'); named=$(grep '^[[:space:]]' "$gitdir/prep-merge.err" | sed 's/^[[:space:]]*//' | short_list)
           rm -f "$gitdir/prep-merge.err"
-          die "cannot merge origin/$base in $wt: git refused to start: $why${named:+: $named}: restore or remove the files it names (git -C $wt checkout HEAD -- <path>), then rerun prep (nothing merged or pushed)"
+          die "cannot merge $bref in $wt: git refused to start: $why${named:+: $named}: restore or remove the files it names (git -C $wt checkout HEAD -- <path>), then rerun prep (nothing merged or pushed)"
         fi
       fi
     fi
@@ -659,7 +643,7 @@ case "$cmd" in
       if [ "${WF_PREP_SKIP_DISJOINT:-1}" = 0 ]; then noskip="WF_PREP_SKIP_DISJOINT=0"
       elif [ $unpushed = 1 ]; then noskip="unpushed commits on the head"
       elif [ "$merged_clean" != 1 ]; then noskip="the merge needed a regen"
-      elif skipci=$(skip_ci_check "$wt" "$premerge" "origin/$base"); then noskip=""
+      elif skipci=$(skip_ci_check "$wt" "$premerge" "$bref"); then noskip=""
       else noskip=$skipci; skipci=""; fi
       [ -z "$noskip" ] || echo "no CI skip: $noskip"
     fi
@@ -683,7 +667,7 @@ case "$cmd" in
       fi
     fi
     # a CHANGELOG line the PR added under [Unreleased] that a base merge moved under a released version (#92)
-    misplaced=$(changelog_misplaced "$wt" "origin/$base")
+    misplaced=$(changelog_misplaced "$wt" "$bref")
     if [ -n "$misplaced" ] && [ "$cl_released_ok" = 1 ]; then
       printf 'note: CHANGELOG.md: line(s) this PR adds to a released version (PR body: Changelog: released-edit):\n%s\n' "$misplaced"
     elif [ -n "$misplaced" ]; then
@@ -703,7 +687,7 @@ case "$cmd" in
     # a rerun of a skip (same pushed head, same base, same merged tree and tracked changes) verified this tree before
     # (prep-skip: "<head> <base> <merged tree> <fingerprint>"; anything else, also no or a broken record: verify)
     if [ -n "$skipci" ]; then
-      skiprec="$premerge $(git -C "$wt" rev-parse "origin/$base") $(git -C "$wt" rev-parse 'HEAD^{tree}') $fp_before"
+      skiprec="$premerge $(git -C "$wt" rev-parse "$bref") $(git -C "$wt" rev-parse 'HEAD^{tree}') $fp_before"
       [ "$(cat "$gitdir/prep-skip" 2>/dev/null)" != "$skiprec" ] || skip=1
     fi
     if [ $skip = 1 ]; then
@@ -722,7 +706,7 @@ case "$cmd" in
         own_output_write "$wt" "$gitdir/prep-output" "$gitdir/prep-output.new"; rm -f "$gitdir/prep-output.new"
       }
       (cd "$wt" && wf_run wf_verify) || { rm -f "$idxcopy"; record_own; skip_undo; die "verify failed on the head in $wt (nothing pushed)"; }
-      if wf_has wf_build_needed && (cd "$wt" && wf_build_needed "origin/$base"); then
+      if wf_has wf_build_needed && (cd "$wt" && wf_build_needed "$bref"); then
         (cd "$wt" && wf_run wf_build) || { rm -f "$idxcopy"; record_own; skip_undo; die "build failed on the head in $wt (nothing pushed)"; }
       fi
       touched_after=$(touched); rm -f "$idxcopy"
@@ -742,10 +726,10 @@ case "$cmd" in
     rm -f "$idxcopy"
     # optional profile check on every prep, also when nothing is pushed (a lead's or fixer's own run can be scoped, e.g.
     # vitest --changed); on the merged tree, before the push or the skip's reset
-    if wf_has wf_prep_check; then (cd "$wt" && wf_run wf_prep_check "origin/$base") || { skip_undo; die "wf_prep_check failed in $wt (nothing merged): route to a fix worker"; }; fi
+    if wf_has wf_prep_check; then (cd "$wt" && wf_run wf_prep_check "$bref") || { skip_undo; die "wf_prep_check failed in $wt (nothing merged): route to a fix worker"; }; fi
     if [ -n "$skipci" ]; then
       if skip_reset; then
-        echo "skip CI round: origin/$base touched none of the PR's files ($skipci): merged tree verified locally, not pushed; GitHub merges head $(git -C "$wt" rev-parse --short=7 HEAD), whose CI decides"
+        echo "skip CI round: $bref touched none of the PR's files ($skipci): merged tree verified locally, not pushed; GitHub merges head $(git -C "$wt" rev-parse --short=7 HEAD), whose CI decides"
       else
         echo "no CI skip: reset to $(git -C "$wt" rev-parse --short "$premerge") failed (a local change in a file the base changed): pushing the verified merged head"; skipci=""
       fi
@@ -760,7 +744,7 @@ case "$cmd" in
       if old_runs=$(runs_of "$old_sha"); then
         pre_wf=$(cut -f1 <<<"$old_runs" | while IFS= read -r f; do
           [ -n "$f" ] || continue
-          { git -C "$wt" cat-file -e "HEAD:$f" || git -C "$wt" cat-file -e "origin/$base:$f"; } 2>/dev/null && printf '%s\n' "$f"
+          { git -C "$wt" cat-file -e "HEAD:$f" || git -C "$wt" cat-file -e "$bref:$f"; } 2>/dev/null && printf '%s\n' "$f"
         done | sort -u)
       else
         pre_wf=""; echo "note: the workflow runs of the old head $(git -C "$wt" rev-parse --short "$old_sha") could not be read: no workflow is expected by name"
@@ -771,7 +755,7 @@ case "$cmd" in
       { printf '%s %s %s\n' "$now_sha" "$(date +%s)" "$pre_state"; [ -z "$pre" ] || printf '%s\n' "$pre"; } >"$gitdir/prep-expect"
       { printf '%s\n' "$now_sha"; [ -z "$pre_wf" ] || printf '%s\n' "$pre_wf"; } >"$gitdir/prep-expect-wf"
     else
-      echo "up to date with origin/$base, nothing to push"
+      echo "up to date with $bref, nothing to push"
     fi
     # gh pr checks reads the PR's head: until GitHub reports this commit as the head it shows the old head's checks
     # (also on a rerun after a WAIT, hence not only after a push)
@@ -810,7 +794,7 @@ case "$cmd" in
           missing=$(tail -n +2 "$gitdir/prep-expect-wf" | grep -vxF -f <(cut -f1 <<<"$runs"; echo) | tr '\n' ',' | sed 's/,$//; s/,/, /g')
           [ -z "$missing" ] || { printf 'WAIT #%s: CI has not started %s on the pushed head yet (rerun prep)\n' "$pr" "$missing"; exit 2; }
         fi
-        if [ -z "$cur" ] && ev=$(pr_trigger "$wt" "origin/$base"); then
+        if [ -z "$cur" ] && ev=$(pr_trigger "$wt" "$bref"); then
           printf 'WAIT #%s: no check registered on head %s yet although a workflow runs on %s (rerun prep)\n' "$pr" "$(git -C "$wt" rev-parse --short HEAD)" "$ev"; exit 2
         fi
       fi

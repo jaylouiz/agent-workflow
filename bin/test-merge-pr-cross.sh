@@ -38,7 +38,7 @@ fx_gh_stub <<'EOF' # PR-specific arms; repo view, actions/runs and the unhandled
       '{state: "OPEN", headRefName: "feat/5-x", baseRefName: "main", labels: [], body: $b}' ;;
   "pr checks 5 --json name"* ) echo "no checks reported on the 'feat/5-x' branch" >&2; exit 1 ;;
   "pr view 5 --json files"*) printf 'b\t1\t0\n' ;;
-  "pr view 5 --json headRefOid"*) git -C "$T/github.com/acme/tools.git" rev-parse refs/heads/feat/5-x ;;
+  "pr view 5 --json headRefOid"*) git -C "$(cat "$T/headrepo" 2>/dev/null || echo "$T/github.com/acme/tools.git")" rev-parse refs/heads/feat/5-x ;; # $T/headrepo: a fork's
   "pr diff 5 --name-only") : ;;
   "issue view 50 --json labels"*) : ;;
   "pr view 5 --json state,headRefOid") printf '{"state":"MERGED","headRefOid":"abc"}' ;;
@@ -180,6 +180,44 @@ git init -q --bare "$T/github.com/me/tools.git"; git -C "$T/F" remote add origin
 : >"$T/gh.log"; mp prep 5 -C "$T/F"
 eq "#100 -C on a fork checkout: gh reached, every call on the PR's repo, not the fork" "$([ -s "$T/gh.log" ] && echo yes):$(grep -vc '^GH_REPO=acme/tools ' "$T/gh.log")" "yes:0"
 mp prep 5 -R acme/tools -C "$T/F"; eq "#100 -R with -C on a fork checkout of that repo is accepted" "$(c 'is a checkout of')" 0
+
+# #113: lib.sh's wf_repo_slug resolves a checkout as repo_slug does (one resolver)
+ls_slug() { (cd "$1" && unset WF_REPO && . "$DIR/lib.sh" && wf_repo_slug); }
+mkrepo; git -C "$T/P" remote add origin git@github.com:me/fork.git
+eq "#113 wf_repo_slug: plain origin" "$(ls_slug "$T/P")" me/fork
+git -C "$T/P" remote add upstream https://github.com/acme/up.git
+eq "#113 wf_repo_slug: fork checkout names upstream" "$(ls_slug "$T/P")" acme/up
+git -C "$T/P" remote add other git@gh-work:acme/chosen.git; git -C "$T/P" config remote.other.gh-resolved base
+eq "#113 wf_repo_slug: gh-resolved=base on an SSH alias wins" "$(ls_slug "$T/P")" acme/chosen
+mkrepo; git -C "$T/P" remote add upstream git@gitlab-work:acme/x.git; git -C "$T/P" remote add origin ssh://git@github.com/acme/o.git
+eq "#113 wf_repo_slug: a non-GitHub upstream falls through to origin" "$(ls_slug "$T/P")" acme/o
+eq "#113 wf_remote_for_slug: case-insensitive, upstream before origin" "$(cd "$T/P" && . "$DIR/lib.sh" && wf_remote_for_slug . ACME/O)" origin
+eq "#113 wf_remote_for_slug: no remote names it" "$(cd "$T/P" && . "$DIR/lib.sh" && wf_remote_for_slug . acme/none; echo "rc=$?")" "rc=1"
+
+# #109: prep on a fork checkout merges the PR repo's base (upstream/main), not the fork's lagging origin/main
+rm -rf "$T/F" "$T/Fwt" "$T/github.com/me/tools.git"
+git init -q --bare "$T/github.com/me/tools.git"
+git clone -q "$T/github.com/acme/tools.git" "$T/F" 2>/dev/null; git -C "$T/F" remote rename origin upstream
+git -C "$T/F" remote add origin "$T/github.com/me/tools.git"
+git -C "$T/F" push -q origin upstream/main:refs/heads/main 2>/dev/null
+(cd "$T/F" && q worktree add -q -b feat/5-x "$T/Fwt" upstream/feat/5-x 2>/dev/null && q -C "$T/Fwt" push -q -u origin feat/5-x 2>/dev/null)
+(cd "$T/B" && echo up >up && q add up && q commit -qm up && q push -q origin main 2>/dev/null)
+uptip=$(git -C "$T/github.com/acme/tools.git" rev-parse main)
+forkmain=$(git -C "$T/github.com/me/tools.git" rev-parse main)
+echo "$T/github.com/me/tools.git" >"$T/headrepo"
+mp prep 5 -C "$T/F"
+eq "#109 fork prep: merges upstream/main, ready" "$rc:$(c 'behind upstream/main: merging it in'):$(c '^ready:')" "0:1:1"
+eq "#109 fork prep: the pushed fork head contains the upstream base" "$(git -C "$T/github.com/me/tools.git" merge-base --is-ancestor "$uptip" refs/heads/feat/5-x && echo yes)" yes
+eq "#109 fork prep: the fork's main untouched, the upstream head untouched" "$(git -C "$T/github.com/me/tools.git" rev-parse main):$(git -C "$T/github.com/acme/tools.git" merge-base --is-ancestor "$uptip" refs/heads/feat/5-x && echo moved)" "$forkmain:"
+mp prep 5 -C "$T/F"
+eq "#109 fork prep rerun: up to date with upstream/main though the fork's main lags" "$rc:$(c 'up to date with upstream/main')" "0:1"
+git -C "$T/F" config remote.upstream.url /nowhere/tools.git
+(cd "$T/F" && GH_REPO=acme/tools bash "$DIR/merge-pr.sh" prep 5 >"$T/o" 2>&1); rc=$?; out=$(cat "$T/o")
+eq "#109 no remote names the PR repo: falls back to origin, says so" "$(c 'note: no remote names acme/tools: base from origin/main'):$(c 'up to date with origin/main\|behind origin/main')" "1:1"
+git -C "$T/F" config remote.upstream.url "$T/github.com/acme/nope.git"
+mp prep 5 -C "$T/F"
+eq "#109 base fetch fails: dies, nothing pushed" "$rc:$(c 'fetch failed')" "64:1"
+rm -f "$T/headrepo"
 
 # cross-repo: after: B's main checkout and config, the coordinator's directory kept, B's issue log removed, A's kept
 mkdir -p "$WF_ISSUE_LOG_DIR/acme/tools" "$WF_ISSUE_LOG_DIR/acme/widgets"
