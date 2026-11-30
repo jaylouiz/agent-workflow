@@ -38,7 +38,7 @@ new_repo() { # new_repo <changelog text>: a fresh bare origin and a clone at $R/
   rm -f "$T/ci" "$T"/ci-* "$T/released"/* "$T/notes.md" "$T/gh.log"
 }
 rel() { (cd "$R/main" && bash "$DIR/release.sh" --date 2026-01-02 "$@" 2>&1); }
-refused() { rel "$@" | grep '^release.sh: refused: ' | sed 's/^release.sh: refused: //'; }
+refused() { rel --dry-run "$@" | grep '^release.sh: refused: ' | sed 's/^release.sh: refused: //'; } # always --dry-run: a probe that is not refused must not release
 first() { awk 'NR == 1'; }
 
 CL='# Changelog
