@@ -54,6 +54,7 @@ if [ "$stage" = release-port ]; then
   grep -v "^$n " "$ledger/ports" >"$ledger/ports.tmp"; mv "$ledger/ports.tmp" "$ledger/ports"; exit 0
 fi
 case "$stage" in lead|sprint|harden|design|review|delta-review|fix) ;; *) die "unknown stage '$stage'" ;; esac
+[ -z "$batch" ] || case "$stage" in lead|sprint) ;; *) die "--batch is for the lead and sprint stages only" ;; esac
 [ "$stage" != harden ] || [ -n "$branch" ] || die "harden needs --branch <the integration branch> (the profile's \"Sprint\")"
 phrases=$runner
 if [ $helper = 1 ]; then
@@ -139,7 +140,6 @@ if [ $helper = 1 ] && [ "$runner" = orca ]; then
   echo "HELPER: the lead of #$n started you in its worktree $wt; your preamble's coordinator is that lead and your worker_done goes to it. Never switch, rename or reset the branch there."
 fi
 if [ -n "$batch" ]; then
-  case "$stage" in lead|sprint) ;; *) die "--batch is for the lead and sprint stages only" ;; esac
   b=$(printf "%s" "$batch" | tr ',' ' ' | sed 's/[^0-9 ]//g; s/ \{1,\}/, #/g; s/^/#/')
   who=lead; [ "$stage" = lead ] || who="$stage worker"
   echo "BATCH: this $who owns #$n and also $b, one branch, one PR with a \`Closes\` line for each. Run every step above for each issue in turn (Specify if needed, Build); done only when the PR closes all of them. Skipping one is a failed task."
