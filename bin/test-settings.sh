@@ -22,6 +22,14 @@ eq "default heavy tier" "$(bash "$S" get WF_MODEL_HEAVY)" claude-fable-5-2
 check "show lists the heavy tier" 'bash "$S" show | grep -q "^WF_MODEL_HEAVY=claude-fable-5-2 *(default)$"'
 eq "default digest cap" "$(bash "$S" get WF_DIGEST_CAP)" 2h
 check "show marks defaults" 'bash "$S" show | grep -q "^WF_MAX_WORKERS=3 *(default)$"'
+eq "sprint mode is off by default" "$(bash "$S" get WF_SPRINT)" off
+check "show lists the sprint setting" 'bash "$S" show | grep -q "^WF_SPRINT=off *(default)$"'
+echo 'WF_SPRINT=on' >"$WF_GLOBAL_SETTINGS"
+eq "global sprint mode" "$(bash "$S" get WF_SPRINT)" on
+echo 'WF_SPRINT=off' >"$R/.claude/issue-workflow.sh"
+eq "a repo turns sprint mode off again" "$(bash "$S" get WF_SPRINT)" off
+check "show marks the repo's sprint value" 'bash "$S" show | grep -q "^WF_SPRINT=off *(repo)$"'
+reset
 
 printf 'WF_MODEL_DEFAULT=opus\nWF_MODEL_HEAVY=fable\n' >"$WF_GLOBAL_SETTINGS"
 eq "global heavy tier" "$(bash "$S" get WF_MODEL_HEAVY)" fable

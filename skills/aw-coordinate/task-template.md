@@ -1,7 +1,9 @@
 <!-- Read by spec.sh only (never loaded into a session). {{X}} placeholders are filled by spec.sh.
      The common block goes into every spec; one stage block follows it. The rules are the same for both runners;
      the sentences that differ (how a worker reports, parks and asks) are the phrases below, one `KEY=text` line
-     each, picked by `spec.sh --runner <orca|subagent>` (default orca). An empty value is allowed. -->
+     each, picked by `spec.sh --runner <orca|subagent>` (default orca). An empty value is allowed.
+     A `part:<name>` block inside a stage block is shared: spec.sh drops its markers there and puts it where another
+     stage block says `{{part:<name>}}` (the sprint and harden stages reuse the lead's Specify step and review route). -->
 <!-- phrases:orca -->
 START=
 PARK=worker_done --outcome succeeded, body starting `PARKED #{{N}} D<k>`, worktree left as is
@@ -14,6 +16,7 @@ REPORT=worker_done body
 REPORT_IN=`worker_done`
 LEAD_DONE=worker_done --outcome succeeded with a body starting `READY #{{N}} PR <url> route=<lead|reviewer>` (or `PARKED #{{N}} D<k>`, `ROUTED #{{N}} needs-design`; could not finish (no PR, no access): --outcome failed, `FAILED #{{N}}: <reason>`). Every other stage: red checks or open findings are a `succeeded` report, never `failed`.
 HELPER_START=`orca orchestration worker-start --from <your orca_session_id> --spec-file <brief> --worktree current --agent claude --model {{MODEL_STRONG}} --task-title "#{{N}} <stage> (helper)" --json`, then end your turn: its `worker_done` wakes you (the Stop hook lets you end after a `worker-start`). Its questions reach you as `ask`s: answer with `reply`
+SPRINT_DONE=worker_done --outcome succeeded with a body starting `READY #{{N}} PR <url> route=sprint` (or `PARKED #{{N}} D<k>`, `ROUTED #{{N}} needs-design`; could not finish (no PR, no access): --outcome failed, `FAILED #{{N}}: <reason>`). Red light checks are a `succeeded` report, never `failed`.
 HELPER_STOP=; one still dispatched in `worker-list --run <your run>` (rows whose `projection.parent.taskId` is your task) is stopped with `orca orchestration worker-stop --dispatch <id>`
 <!-- /phrases -->
 <!-- phrases:subagent -->
@@ -28,6 +31,7 @@ REPORT=final message
 REPORT_IN=your final message
 LEAD_DONE=End with a final message starting `READY #{{N}} PR <url> route=<lead|reviewer>` (or `PARKED #{{N}} D<k>`, `ROUTED #{{N}} needs-design`; could not finish (no PR, no access): `FAILED #{{N}}: <reason>`). Red checks or open findings are still `READY`, never `FAILED`.
 HELPER_START=`Agent` with `subagent_type: "general-purpose"`, `model: {{MODEL_STRONG}}`, `run_in_background: false`, no `isolation` (it works in your worktree), `description: "#{{N}} <stage>"` and the prompt `Your task is the brief in <brief>: read it completely, then do exactly that.`; its final message is its report
+SPRINT_DONE=End with a final message starting `READY #{{N}} PR <url> route=sprint` (or `PARKED #{{N}} D<k>`, `ROUTED #{{N}} needs-design`; could not finish (no PR, no access): `FAILED #{{N}}: <reason>`). Red light checks are still `READY`, never `FAILED`.
 HELPER_STOP=
 <!-- /phrases -->
 <!-- phrases:helper -->
@@ -54,8 +58,11 @@ Ledger: as friction happens, `bash ~/.claude/skills/aw-retro/ledger.sh -f {{LEDG
 <!-- stage:lead -->
 Target: issue #{{N}}, from spec to a PR that is ready to merge. You own the whole pipeline; the coordinator only merges.
 Change, in order (skip a step whose result already exists: the issue is `ready` → no Specify; an open PR with `Closes #{{N}}` → no Build, continue at the route):
+<!-- part:specify -->
 1. Issue labelled `needs-spec`, or `ready` without the issue standard (`~/.claude/agent-workflow/reference/issue-rules.md`) (Problem & job, Solution, UACs): run `/aw-specify {{N}}` autonomously (its Complete track when only the standard is missing). Approach choices are two-way unless they hit a one-way item: choose, record (`## Decisions` + `decide.sh record`), continue{{NO_ASK}}. A route to `needs-design`: stop with {{REPORT}} `ROUTED #{{N}} needs-design`.
+<!-- /part -->
 2. Run `/aw-build {{N}}` in this worktree: {{BRANCH_STEP}}.
+<!-- part:route -->
 3. Right after `gh pr create`: `{{BINDIR}}/merge-pr.sh route <pr>`.
    - `reviewer`: add `## Review` with the single line `route: reviewer · <reason>` to the PR body (`gh pr edit <pr> --body-file`), then run the route yourself with an independent reviewer helper (it writes `## Review`; step 4 is the lead route's):
      a. Brief: `{{SKILLDIR}}/spec.sh review {{N}} --helper --runner {{RUNNER}} --ledger {{LEDGER}} --pr <pr> --wt <this worktree's absolute path> [--port <your PORT, when it is a number>] > {{LEDGER}}/{{N}}-review.spec`. Your own dev server (a `run_in_background` job) holds that port: stop it first, by its port's PID, so the helper's server can start on it (you start yours again after the helper reported). Start the helper: {{HELPER_START}}. It reports `REVIEWED #{{N}} PR #<pr> open=<k>`; never edit its findings or its `route:` line.
@@ -72,9 +79,32 @@ Change, in order (skip a step whose result already exists: the issue is `ready` 
    ```
    A finding you could not fix in 2 rounds stays `-> open` (the coordinator holds the merge and reports it).
 5. {{LEAD_DONE}}
+<!-- /part -->
+<!-- part:subagents -->
 Subagents: stuck on a root cause for more than 15 minutes, at most one `Agent` call with `model: {{MODEL_STRONG}}` on that question (say so in the PR); mechanical sweeps (`rg` audits, copy or i18n sweeps, PR-body checks) may use `Agent` with `model: {{MODEL_FAST}}`. Design gate (profile "Design quality"): a UI PR gets its `/impeccable critique` result (if installed; otherwise the result of the gate that profile section names) in the body BEFORE `gh pr create`; if you cannot spawn the isolated sub-agent, run it inline and say so in the body (the profile allows it; skipping it costs a review finding and a fix round). A flake or red-main fix states the result of the profile's repeat-run command (10 runs, 30 for a flake proof) in the body (profile "Orchestration").
+<!-- /part -->
 Ownership: issue body, comments and labels; worktree {{BRANCH}} only.
 Observable acceptance: PR URL with `Closes #{{N}}`, checks green per the profile, `## Review` in the format above.
+<!-- /stage -->
+<!-- stage:sprint -->
+Target: issue #{{N}}, a sprint build (`~/.claude/agent-workflow/reference/sprint.md`, "Sprint build"): a PR into the integration branch the profile's "Sprint" names, which the coordinator merges for the user's test build. No review route: the sprint's hardening run reviews and fully verifies it later.
+Change, in order (skip a step whose result already exists: the issue is `ready` → no Specify; an open sprint PR of #{{N}} → step 2 goes on on that PR: the `Notes:` tasks first (red checks, a failure), push, no second PR; a PR of #{{N}} already merged into the integration branch is an earlier iteration, not work in progress):
+{{part:specify}}
+2. Run `/aw-build {{N}}` as a sprint build in this worktree ({{BRANCH_STEP}}): branch from `origin/<integration branch>`; before the first push rebase onto it, after it merge it in (where this spec says the default branch for a rebase or merge, the integration branch is meant; never the default branch); run the profile's light checks instead of the full verification, and open the PR with `--base <integration branch>` and the body `reference/sprint.md` "Sprint build" names (a line-leading `Sprint: <integration branch>`, `## Try this`, `## Deferred to hardening`, no `## Review`). A change request from a test round in the `Notes:` block is the spec for this iteration: build exactly that.
+3. {{SPRINT_DONE}}
+Subagents: stuck on a root cause for more than 15 minutes, at most one `Agent` call with `model: {{MODEL_STRONG}}` on that question (say so in the PR); mechanical sweeps may use `Agent` with `model: {{MODEL_FAST}}`. The design gate, the review and the rest of the profile's deferred list wait for hardening.
+Ownership: issue body, comments and labels; worktree {{BRANCH}} only.
+Observable acceptance: PR URL into the integration branch with `Closes #{{N}}` and `## Try this`, the light checks green.
+<!-- /stage -->
+<!-- stage:harden -->
+Target: sprint tracker #{{N}}: the sprint's hardening run (`~/.claude/agent-workflow/reference/sprint.md`, "Hardening"), from the integration branch {{BRANCH}} to one PR into the default branch that is ready to merge. Normally without the user.
+Change, in order (skip a step whose result already exists: an open PR from {{BRANCH}} into the default branch → continue at step 3):
+1. Branch: this worktree not on {{BRANCH}} yet: `git fetch origin`, then `git checkout -B {{BRANCH}} origin/{{BRANCH}}` (never recreate it from the default branch); already on it (a resumed run): keep its commits. Read the tracker (`gh issue view {{N}}`): its table names each member's state and PRs. Revert each dropped member's squash commits (`git revert --no-edit <sha>`, newest first) and remove its `sprint` label; then merge `origin/<default branch>` in (no rebase, no force-push).
+2. Harden: for every accepted member run `/aw-build` step 5 in full against its ACs (all cases, the profile's full "Verification", the UI gates it names), plus the profile's "Sprint" hardening checklist and every item the sprint PRs listed under `## Deferred to hardening`. Fix only what changes no visible behaviour; a fix the user would notice becomes a decision request on the tracker (`{{DECIDE}} request {{N}} <file>`), then park: {{PARK}}. Push to {{BRANCH}} (no force) and open one PR, `gh pr create --base <default branch> --head {{BRANCH}}`: the body the profile's "Pull requests" asks for, each accepted member's ACs as a checklist with evidence, a `Closes #<n>` line per accepted member and `Closes #{{N}}`, the dropped members named without a closing keyword. In the review route below, "the issue's ACs" are the accepted members' ACs: write their numbers into a file, pass it to the reviewer and delta-review briefs with `--extra <file>` and name its path in your report (a fallback reviewer needs it).
+{{part:route}}
+{{part:subagents}}
+Ownership: the tracker's and the members' bodies, comments and labels; the integration branch {{BRANCH}} only.
+Observable acceptance: PR URL {{BRANCH}} → default branch with `Closes` for every accepted member and the tracker, checks green per the profile, `## Review` in the format above.
 <!-- /stage -->
 <!-- stage:design -->
 Target: issue #{{N}} (`needs-design`), one Design round.

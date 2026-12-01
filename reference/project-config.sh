@@ -19,6 +19,7 @@ WF_REVIEW_LINES=400                   # changed lines above which the route is r
 WF_HOLD_LABELS="on-hold on-hold-after-spec do-not-merge"   # PR or issue labels that hold a merge (on-hold always counts, and also stops every stage start)
 # WF_PHASE_LABELS=on                               # off = no phase:design / phase:build writes; GitHub's issue status carries the phase alone
 # WF_PR_ATTRIBUTION=on                             # off = guard.sh no longer requires the "Generated with [Claude Code]" line in a PR body; usually set globally
+# WF_SPRINT=off                                    # on = /aw-coordinate sprints by default (reference/sprint.md, the profile's "Sprint"); a run's "als Sprint" / "ohne Sprint" overrides it
 WF_REQUIRED_CHECKS=""                 # GitHub checks prep waits for, comma-separated names as GitHub shows them (e.g. "CI / quality, build"); empty = every reported check must not fail and every workflow run of the head must be completed
 WF_NO_WAIT_CI=0                      # 1 = prep does not WAIT for pending checks (a failed check still blocks)
 WF_PREP_SKIP_DISJOINT=1              # 1 = prep skips the CI round when the base change touched none of the PR's files (merged tree verified locally, nothing pushed, the pushed head's CI decides); 0 for a repo whose branch protection requires an up-to-date branch

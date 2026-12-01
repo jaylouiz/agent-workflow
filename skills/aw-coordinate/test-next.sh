@@ -168,6 +168,15 @@ q "#7 lead" lead 7 -- --agent claude
 NEXT start --ledger "$T/ledger" >/dev/null 2>"$T/err"; rc=$?
 check "unreadable task-list fails closed, nothing created" '[ $rc = 1 ] && grep -q "stage duplicate failed" "$T/err" && ! grep -q "task-create" "$T/state/calls"'
 
+# a stage that renames or resets its branch never runs in the main checkout (--worktree current)
+for st in lead design sprint harden; do
+  : >"$T/ledger/queue"
+  NEXT queue --ledger "$T/ledger" "#7 $st" "$st" 7 -- --agent claude --worktree current >/dev/null 2>"$T/err"; rc=$?
+  check "queue refuses $st with --worktree current" '[ $rc = 64 ] && grep -qF "never runs with --worktree current" "$T/err" && [ ! -s "$T/ledger/queue" ]'
+done
+NEXT queue --ledger "$T/ledger" "#7 review" review 7 --pr 9 -- --agent claude --worktree current >/dev/null 2>&1; rc=$?
+check "queue keeps --worktree current for a review" '[ $rc = 0 ]'
+: >"$T/ledger/queue"
 # #11 item 3: a missing --extra file is refused at queue time
 reset
 NEXT queue --ledger "$T/ledger" "#7 lead" lead 7 --extra "$T/nope.md" >/dev/null 2>"$T/err"; rc=$?

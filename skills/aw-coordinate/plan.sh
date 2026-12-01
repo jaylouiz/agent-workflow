@@ -5,7 +5,11 @@
 #   plan.sh <issue>...        (`#12` and `12` are the same)
 #
 # One line per issue, tab-separated: `#<n>  <step>  <detail>`. Steps, first match wins:
-#   skip     closed | held: label on-hold | merge held: label <l> | waiting for a decision | fog: label needs-direction
+#   skip     closed | held: label on-hold | merge held: label <l> | waiting for a decision | fog: label needs-direction |
+#            in a sprint: label `sprint`, no open PR and not `needs-design` (the sprint's tracker decides)
+#   sprint   an open sprint PR (a line-leading `Sprint: <integration branch>`, no `## Review`) closes it: the coordinator
+#            merges it into the integration branch when its checks pass (reference/sprint.md); skip on a hold label of
+#            the issue or the PR
 #   lead     an open PR closes the issue but has no `## Review` yet (the lead goes on at the review route)
 #   review   its `## Review` is `route: reviewer` and nobody reviewed yet (no `by:`)
 #   fix      a finding is `-> open` and a fix round may run: a new one (fewer than 2 used), or the round that was
@@ -46,7 +50,7 @@ TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 rc=0
 # every open PR, read once; its body decides which issues it closes (GitHub's search does not match `#<n>` reliably)
 prs_ok=1; count=0
-if gh pr list --state open --limit 300 --json number,headRefName,body >"$TMP/p" 2>/dev/null && count=$(jq -e 'length' "$TMP/p" 2>/dev/null); then :
+if gh pr list --state open --limit 300 --json number,headRefName,body,labels >"$TMP/p" 2>/dev/null && count=$(jq -e 'length' "$TMP/p" 2>/dev/null); then :
 else prs_ok=0; fi
 [ "$count" -lt 300 ] 2>/dev/null || prs_ok=0 # a full page may have cut PRs off: never route as if the rest were not there
 
@@ -104,7 +108,13 @@ for arg in "$@"; do
   if [ -n "$pr" ]; then
     rs=$(review_state "$TMP/b")
     case $rs in
-      none) line lead "$detail" ;;
+      none)
+        if grep -q '^Sprint: [^[:space:]]' "$TMP/b"; then # a sprint build: merged without a review route (reference/sprint.md)
+          # no prep follows a sprint merge: a hold on the PR counts as much as one on the issue
+          prl=$(jq -r ".[$i].labels // [] | .[].name" "$TMP/p")
+          held=""; for h in $WF_HOLD_LABELS; do if lab "$h" || printf '%s\n' "$prl" | grep -qxF -- "$h"; then held=$h; break; fi; done
+          if [ -n "$held" ]; then line skip "merge held: label $held $detail"; else line sprint "$detail"; fi
+        else line lead "$detail"; fi ;;
       unreviewed) line review "$detail" ;;
       *)
         # never routed as if there were no round when the round state could not be read
@@ -122,6 +132,7 @@ for arg in "$@"; do
     esac
     continue
   fi
+  if lab sprint && [ "$lane" != needs-design ]; then line skip "in a sprint: the tracker decides (reference/sprint.md) $detail"; continue; fi
   if lab needs-direction; then line skip "fog: label needs-direction"; continue; fi
   case "$lane" in
     needs-design) line design "$detail" ;;
