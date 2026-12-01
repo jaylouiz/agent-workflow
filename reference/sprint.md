@@ -28,9 +28,9 @@ A `needs-design` issue runs Design as usual and joins the sprint once its UX dec
 
 ## Sprint build
 
-What a `spec.sh sprint` worker, or `/aw-build <n>` told "als Sprint", does instead of `/aw-build`'s branch base, step 5, 7.3 and 7.5 (7.4 stays: PR link logged, status In review):
+What a `spec.sh sprint` worker, or `/aw-build <n>` told "als Sprint", does instead of `/aw-build`'s branch base, step 5 and steps 7.2, 7.3 and 7.5 (7.4 stays: PR link logged, status In review):
 
-- **Branch**: the profile's name, `-<k>` appended from the second iteration on. Before the first commit: `git fetch origin` and `git reset --keep origin/<ib>` (a fresh worktree starts on the default branch). A PR of the issue already merged into `<ib>` and its branch are an earlier iteration, not work in progress.
+- **Branch**: the profile's name, `-<k>` appended from the second iteration on. Before the first commit: `git fetch origin` and `git reset --keep origin/<ib>` (a fresh worktree starts on the default branch). Before the push (7.2): `git fetch` and `git rebase origin/<ib>`, never onto the default branch. A PR of the issue already merged into `<ib>` and its branch are an earlier iteration, not work in progress.
 - **Verify**: the profile's light checks. Each AC still gets evidence (a check, a test, a manual run) or goes under "Deferred to hardening".
 - **PR**: `gh pr create --base <ib>`; body: summary, ACs as a checklist with evidence, `Closes #<n>`, a line-leading `Sprint: <ib>`, `## Try this` (2-5 lines: what the user does in the test build to see it), `## Deferred to hardening` (every skipped check, case or AC). No `## Review`, no `merge-pr.sh route`, no Look comment (the test round shows it).
 - **Report** `READY #<n> PR <url> route=sprint`. Run by hand: report the PR and that the coordinator or the user merges it into `<ib>`. Never merge.
@@ -39,9 +39,9 @@ What a `spec.sh sprint` worker, or `/aw-build <n>` told "als Sprint", does inste
 
 The coordinator, on each `READY … route=sprint`:
 
-1. `gh pr checks <pr>`: pending, later; failed, one retry as a sprint stage on the same worktree (`--pr`, `--wt`, the failure in `--extra`). Green: `gh pr merge <pr> --squash --body "Sprint #<tracker>: #<n>"` as its own call. No `merge-pr.sh prep` or `after`: the light checks are the gate, and the default branch's after-merge steps do not apply. The commit body names no closing keyword, so a dropped issue is never closed by a later merge. Row: `testing`, PR added. `merge-pr.sh sweep` removes the worktree later.
+1. Holds first: a `WF_HOLD_LABELS` label (`settings.sh get WF_HOLD_LABELS`) or `needs-decision` on the PR or the member: no merge, it waits like any held merge. Then `gh pr checks <pr>`: pending, later; failed, one retry as a sprint stage on the same worktree (`--pr`, `--wt`, the failure in `--extra`). Green: `gh pr merge <pr> --squash --body "Sprint #<tracker>: #<n>"` as its own call. No `merge-pr.sh prep` or `after`: the light checks are the gate, and the default branch's after-merge steps do not apply. The commit body names no closing keyword, so a dropped issue is never closed by a later merge. Row: `testing`, PR added. `merge-pr.sh sweep` removes the worktree later.
 2. When every member in `building` or `change` is merged (one parked on a decision does not hold the round): run the profile's test-build command once, from the main checkout, with the Bash tool's `run_in_background` and `timeout: 7200000`; it builds `origin/<ib>` on its own. A failed build: a sprint stage on the member the error names; unclear, a decision request on the tracker.
-3. Post the round: `decide.sh request <tracker> <file>`, line 1 `Sprint test round <k>: the test build is installed; try it, then answer per issue`, one question per member in `testing`: `1 #<n> <short title>: A ★ (passt) · B (change: say what) · C (drop)`, then the try-this lines as `+` bullets (Tandem reads `-` lines as options; more than the comment cap goes into one `<details>`). `ok` = every one passt. The digest and the sweep work as for any request.
+3. Post the round: `decide.sh request <tracker> <file>`, line 1 `Sprint test round <k>: the test build is installed; try it, then answer per issue`, one question per member in `testing`: `1 #<n> <short title without : or |>: A ★ (passt) · B (change: say what) · C (drop)`, then the try-this lines as `+` bullets (Tandem reads `-` lines as options; more than the comment cap goes into one `<details>`). `ok` = every one passt. The digest and the sweep work as for any request.
 
 ## Answers
 
@@ -59,7 +59,7 @@ After the iterations merge, the next test round asks about the changed members o
 - One worker per sprint: `spec.sh harden <tracker> --branch <ib>` in a new worktree; tier heavy when a member was, else default. Rows: `hardening`.
 - It reverts the dropped members' squash commits, merges the default branch in, runs the full verification for every accepted member plus the profile's hardening checklist (e.g. a migration or backward-compatible read for a changed persisted shape) and each PR's "Deferred to hardening" items, then opens one PR `<ib>` → default branch with `Closes` per accepted member and the tracker, and runs the review route like a lead.
 - **Hardening rule**: fix only what changes no visible behaviour. Anything the user would notice (a changed flow, text, state or look) is a decision request on the tracker, never a silent fix.
-- Merge it the classic way: `merge-pr.sh prep`, `gh pr merge`, `merge-pr.sh after`. That closes the accepted members and the tracker, and `after` deletes `<ib>` on origin with the merged head; the next sprint recreates it (Start). Dropped members stay open without `sprint`, with a note of the user's reason, and return to screening in their lane.
+- Merge it the classic way: `merge-pr.sh prep`, `gh pr merge`, `merge-pr.sh after`. That closes the accepted members and the tracker, and `after` deletes `<ib>` on origin with the merged head; the next sprint recreates it (Start). Dropped members stay open without `sprint`, with a note of the user's reason, and return to screening in their lane; their merged sprint PRs and branches are history, never work in progress for a later classic build.
 
 ## Recovery
 

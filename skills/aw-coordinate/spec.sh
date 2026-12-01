@@ -141,7 +141,8 @@ fi
 if [ -n "$batch" ]; then
   case "$stage" in lead|sprint) ;; *) die "--batch is for the lead and sprint stages only" ;; esac
   b=$(printf "%s" "$batch" | tr ',' ' ' | sed 's/[^0-9 ]//g; s/ \{1,\}/, #/g; s/^/#/')
-  echo "BATCH: this lead owns #$n and also $b, one branch, one PR with a \`Closes\` line for each. Run every step above for each issue in turn (Specify if needed, Build); done only when the PR closes all of them. Skipping one is a failed task."
+  who=lead; [ "$stage" = lead ] || who="$stage worker"
+  echo "BATCH: this $who owns #$n and also $b, one branch, one PR with a \`Closes\` line for each. Run every step above for each issue in turn (Specify if needed, Build); done only when the PR closes all of them. Skipping one is a failed task."
 fi
 [ -n "$extra" ] && { echo "Notes:"; for x in $extra; do cat "$x"; echo; done; }
 [ -n "$port" ] && echo "PORT=$port"

@@ -5,7 +5,8 @@
 #   plan.sh <issue>...        (`#12` and `12` are the same)
 #
 # One line per issue, tab-separated: `#<n>  <step>  <detail>`. Steps, first match wins:
-#   skip     closed | held: label on-hold | merge held: label <l> | waiting for a decision | fog: label needs-direction
+#   skip     closed | held: label on-hold | merge held: label <l> | waiting for a decision | fog: label needs-direction |
+#            in a sprint: label `sprint` and no open PR (built into the integration branch; the sprint's tracker decides)
 #   sprint   an open sprint PR (a line-leading `Sprint: <integration branch>`, no `## Review`) closes it: the coordinator
 #            merges it into the integration branch when its checks pass (reference/sprint.md); skip on a hold label
 #   lead     an open PR closes the issue but has no `## Review` yet (the lead goes on at the review route)
@@ -128,6 +129,7 @@ for arg in "$@"; do
     esac
     continue
   fi
+  if lab sprint; then line skip "in a sprint: the tracker decides (reference/sprint.md) $detail"; continue; fi
   if lab needs-direction; then line skip "fog: label needs-direction"; continue; fi
   case "$lane" in
     needs-design) line design "$detail" ;;

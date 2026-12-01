@@ -163,20 +163,21 @@ done
 os=$(bash "$DIR/spec.sh" sprint 31 --no-port --ledger "$T/ledger" 2>&1); rc=$?
 check "sprint exits 0" '[ $rc = 0 ]'
 check "sprint first line" 'printf "%s" "$os" | head -1 | grep -q "^Issue #31: .*Stage: sprint\."'
-for want in "reference/sprint.md" "/aw-specify 31" "/aw-build 31" "--base <integration branch>" "Sprint: <integration branch>" "## Try this" "## Deferred to hardening" "READY #31 PR <url> route=sprint" "PARKED #31" "earlier iteration, not work in progress"; do
+for want in "reference/sprint.md" "/aw-specify 31" "/aw-build 31" "--base <integration branch>" "rebase only onto it (never onto the default branch)" "step 2 goes on on that PR: the \`Notes:\` tasks first" "Sprint: <integration branch>" "## Try this" "## Deferred to hardening" "READY #31 PR <url> route=sprint" "PARKED #31" "earlier iteration, not work in progress"; do
   check "sprint contains $want" 'printf "%s" "$os" | grep -qF -- "$want"'
 done
 check "sprint runs no review route" '! printf "%s" "$os" | grep -qE "merge-pr.sh route|rounds.sh|/code-review"'
 ol=$(bash "$DIR/spec.sh" lead 31 --no-port --ledger "$T/ledger" 2>&1)
 check "sprint shares the lead's Specify step word for word" '[ -n "$(printf "%s\n" "$ol" | grep "^1\. Issue labelled")" ] && [ "$(printf "%s\n" "$ol" | grep "^1\. Issue labelled")" = "$(printf "%s\n" "$os" | grep "^1\. Issue labelled")" ]'
-check "sprint takes a batch" 'bash "$DIR/spec.sh" sprint 31 --batch 32 --no-port --ledger "$T/ledger" | grep -qF "also #32"'
+check "sprint takes a batch, as a sprint worker" 'bash "$DIR/spec.sh" sprint 31 --batch 32 --no-port --ledger "$T/ledger" | grep -qF "BATCH: this sprint worker owns #31 and also #32"'
+check "a lead batch still says lead" 'bash "$DIR/spec.sh" lead 31 --batch 32 --no-port --ledger "$T/ledger" | grep -qF "BATCH: this lead owns #31 and also #32"'
 bash "$DIR/spec.sh" review 31 --batch 32 --pr 42 --no-port --ledger "$T/ledger" >/dev/null 2>&1; rc=$?
 check "review refuses a batch" '[ $rc = 64 ]'
 bash "$DIR/spec.sh" harden 31 --no-port --ledger "$T/ledger" >"$T/o" 2>"$T/err"; rc=$?
 check "harden without --branch exits 64 and prints no spec" '[ $rc = 64 ] && [ ! -s "$T/o" ] && grep -qF "harden needs --branch" "$T/err"'
 oh=$(bash "$DIR/spec.sh" harden 31 --branch next --no-port --ledger "$T/ledger" 2>&1); rc=$?
 check "harden exits 0" '[ $rc = 0 ]'
-for want in "sprint tracker #31" "git checkout -B next origin/next" "already on it (a resumed run): keep its commits" "git revert --no-edit" "hardening checklist" "## Deferred to hardening" "decide.sh request 31" "--base <default branch> --head next" "Closes #31" "merge-pr.sh route <pr>" "rounds.sh start 31" "route: lead · by:" "READY #31 PR <url> route=<lead|reviewer>" "Design gate"; do
+for want in "sprint tracker #31" "git checkout -B next origin/next" "already on it (a resumed run): keep its commits" "git revert --no-edit" "hardening checklist" "## Deferred to hardening" "decide.sh request 31" "--base <default branch> --head next" "Closes #31" "merge-pr.sh route <pr>" "rounds.sh start 31" "route: lead · by:" "READY #31 PR <url> route=<lead|reviewer>" "Design gate" "are the accepted members' ACs" "to the reviewer brief with \`--extra <file>\`"; do
   check "harden contains $want" 'printf "%s" "$oh" | grep -qF -- "$want"'
 done
 check "harden shares the lead's review route word for word" '[ "$(printf "%s\n" "$ol" | sed -n "/^3\. Right after/,/^Subagents:/p")" = "$(printf "%s\n" "$oh" | sed -n "/^3\. Right after/,/^Subagents:/p")" ]'

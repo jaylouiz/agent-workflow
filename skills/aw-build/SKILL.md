@@ -24,7 +24,7 @@ Lanes, triage rule and issue standard: `~/.claude/agent-workflow/reference/issue
 
 ## 1. Guard
 
-A **sprint build** (the task says sprint, or the user says "als Sprint"): `~/.claude/agent-workflow/reference/sprint.md` "Sprint build" changes the branch base and steps 5, 7.3 and 7.5 as it says.
+A **sprint build** (the task says sprint, or the user says "als Sprint"): `~/.claude/agent-workflow/reference/sprint.md` "Sprint build" changes the branch base and steps 5, 7.2, 7.3 and 7.5 as it says. A PR of the issue merged into a sprint's integration branch is never work in progress for step 3 (an earlier iteration, or a dropped sprint issue built again).
 
 1. `gh issue view $issue --json number,title,body,labels,state`
 2. **Resume**: `~/.claude/agent-workflow/bin/decide.sh resume $issue` (the rules: `~/.claude/agent-workflow/reference/decisions.md`, "Resume"). `none`: go on (with a `resumed` log line under it, an answer was taken and nothing was logged since: the rules say when to continue as for `resumed`). `held` (exit 2): the issue is on hold, say so and stop. `waiting` (exit 2): tell the user which decision waits and stop, changing nothing. `resumed`, for a request Build parked: continue at the step the log names with that answer, on the issue's existing branch and worktree (the work in progress the next step finds is then this issue's own, not a duplicate); skip what already exists. A request of another stage: as the rules say.
