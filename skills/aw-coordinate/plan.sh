@@ -6,6 +6,8 @@
 #
 # One line per issue, tab-separated: `#<n>  <step>  <detail>`. Steps, first match wins:
 #   skip     closed | held: label on-hold | merge held: label <l> | waiting for a decision | fog: label needs-direction
+#   sprint   an open sprint PR (a line-leading `Sprint: <integration branch>`, no `## Review`) closes it: the coordinator
+#            merges it into the integration branch when its checks pass (reference/sprint.md); skip on a hold label
 #   lead     an open PR closes the issue but has no `## Review` yet (the lead goes on at the review route)
 #   review   its `## Review` is `route: reviewer` and nobody reviewed yet (no `by:`)
 #   fix      a finding is `-> open` and a fix round may run: a new one (fewer than 2 used), or the round that was
@@ -104,7 +106,11 @@ for arg in "$@"; do
   if [ -n "$pr" ]; then
     rs=$(review_state "$TMP/b")
     case $rs in
-      none) line lead "$detail" ;;
+      none)
+        if grep -q '^Sprint: [^[:space:]]' "$TMP/b"; then # a sprint build: merged without a review route (reference/sprint.md)
+          held=""; for h in $WF_HOLD_LABELS; do if lab "$h"; then held=$h; break; fi; done
+          if [ -n "$held" ]; then line skip "merge held: label $held $detail"; else line sprint "$detail"; fi
+        else line lead "$detail"; fi ;;
       unreviewed) line review "$detail" ;;
       *)
         # never routed as if there were no round when the round state could not be read

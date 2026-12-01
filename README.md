@@ -32,7 +32,7 @@ A question only you can answer **parks** the issue as a comment. Answer there an
 - Both platforms: [Claude Code](https://claude.com/claude-code), `git`, `bash` (3.2 is enough), `jq`, `python3` and [`gh`](https://cli.github.com), logged in (`gh auth login`) and at least `GH_MIN` of [bin/lib.sh](bin/lib.sh), the one place the minimum versions live.
 - macOS: `brew install gh jq python`; the system `bash` and `git` do.
 - Linux: `sudo apt install jq python3 lsof`, and `gh` from [GitHub's apt/rpm repository](https://github.com/cli/cli/blob/trunk/docs/install_linux.md) (distribution packages are older than `GH_MIN`); `lsof` is only for prototype previews.
-- `bash install.sh --check` (run in your clone of this repo) checks all of it and changes nothing. CI runs the test suite on macOS and Ubuntu.
+- `bash install.sh --check` (in your clone) checks all of it and changes nothing. CI runs the test suite on macOS and Ubuntu.
 - Optional, not shipped here: `/ui-canvas`, `harvesting-session-knowledge` and the Impeccable plugin. `/code-review` is built into Claude Code. A step whose tool is missing is skipped or reported, or takes the fallback its skill names.
 
 ## Without and with Orca
@@ -81,12 +81,13 @@ Two sourced bash files, read in this order (later wins): built-in defaults, the 
 | `WF_PORTS` | `3101-3105` | Coord. | one dev-server and E2E port per worker |
 | `WF_DIGEST_CAP` | `2h` | Coord. | how long the oldest unannounced decision request waits for the digest |
 | `WF_NO_WAIT_CI` | `0` | Coord. | `1`: merge prep does not wait for pending checks |
-| `WF_RISK_GLOBS`, `WF_IGNORE_GLOBS`, `WF_DIRTY_OK_GLOBS`, `WF_REGEN_GLOBS`, `WF_REVIEW_LINES`, `WF_HOLD_LABELS`, `WF_REQUIRED_CHECKS`, `WF_PREP_SKIP_DISJOINT`, `WF_CHECKS_TSV`, `wf_*` functions | see the template | Coord. | review routing, merge holds, CI gate, verify / build / after-merge steps, regenerating generated files on a prep conflict |
+| `WF_SPRINT` | `off` | Coord. | `on`: user-testable issues run as a [sprint](reference/sprint.md); a run's "als Sprint" / "ohne Sprint" wins |
+| `WF_RISK_GLOBS`, `WF_IGNORE_GLOBS`, `WF_DIRTY_OK_GLOBS`, `WF_REGEN_GLOBS`, `WF_REVIEW_LINES`, `WF_HOLD_LABELS`, `WF_REQUIRED_CHECKS`, `WF_PREP_SKIP_DISJOINT`, `WF_CHECKS_TSV`, `wf_*` functions | see the template | Coord. | review routing, merge holds, CI gate, verify / build / after-merge steps, regenerating files on a prep conflict |
 | `WF_PROTO_PORTS` | `3111-3119` | | prototype previews of `/aw-ui-design` |
 | `WF_COMMENT_CAP` | `1500` | | visible characters per agent issue comment |
 | `WF_ISSUE_LOG_DIR` | `~/.claude/issue-logs` | | per-issue coordination logs |
 | `WF_PHASE_LABELS` | `on` | | `off`: no `phase:*` labels; the issue status carries the phase |
-| `WF_PR_ATTRIBUTION` | `on` | | `off`: the guard hook stops requiring the "Generated with [Claude Code]" line in a PR body |
+| `WF_PR_ATTRIBUTION` | `on` | | `off`: PR bodies need no "Generated with [Claude Code]" line |
 
 Fixed on purpose: label names and colours (clients read them), retro thresholds, CI wait windows.
 

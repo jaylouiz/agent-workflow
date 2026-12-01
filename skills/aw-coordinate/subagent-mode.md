@@ -10,7 +10,7 @@ No `Agent` tool in this session: say so and stop; the README's manual path (one 
 
 1. `SKILL.md` section 0, steps 3 and 4 (profile, settings, sweep). Work from the main checkout.
 2. The run ledger dir, for every brief, the port reservations and your own `coordinator.md`: `bash ~/.claude/skills/aw-retro/ledger.sh dir sub-<YYYYMMDD-HHMM>`.
-3. Input and screening as the coordination rules say. The facts come from `<this skill's directory>/plan.sh <n>…`: one line per issue with its next step (`design`, `lead`, `review`, `fix`, `merge`, `screen` for an issue without a lane, `skip` with the reason) and, for work that exists, `pr=` and `branch=` (`fix` and `delta-review` also `round=`, the fix round the stage belongs to). The judgement stays yours: the lane of a `screen` issue, batches, dependencies, order. There are no waves here: a hand-off too big for one round runs in the screened order through the same slots.
+3. Input and screening as the coordination rules say. The facts come from `<this skill's directory>/plan.sh <n>…`: one line per issue with its next step (`design`, `lead`, `review`, `fix`, `merge`, `sprint` for an open sprint PR, `screen` for an issue without a lane, `skip` with the reason) and, for work that exists, `pr=` and `branch=` (`fix` and `delta-review` also `round=`, the fix round the stage belongs to). The judgement stays yours: the lane of a `screen` issue, batches, dependencies, order. There are no waves here: a hand-off too big for one round runs in the screened order through the same slots.
 
 ## 2. Run a stage
 
@@ -28,6 +28,7 @@ One stage is one `Agent` call.
      | --- | --- | --- |
      | `READY #<n> PR <url> route=lead` | `merge` | the merge queue (step 6); `hold` (a finding still `-> open`: the lead used its 2 rounds) is the rules' held merge: root-cause issue, decision request, never another fix worker |
      | `READY #<n> PR <url> route=reviewer` | `merge` (the lead ran its reviewer helper; `hold` as above after its 2 rounds); `review` when it says `reviewer: not started` | the merge queue; the fallback: stage `review` (`--pr <pr>`, the PR's branch) |
+     | `READY #<n> PR <url> route=sprint` | `sprint` | the sprint merge (`~/.claude/agent-workflow/reference/sprint.md`, "Merge and test round") |
      | `REVIEWED #<n> PR #<pr> open=0` | `merge` | after a `delta-review` stage: `rounds.sh delta <n> <pr> open=0` first; the merge queue |
      | `REVIEWED #<n> PR #<pr> open=<k>` | `fix` | after a `delta-review` stage: `rounds.sh delta <n> <pr> open=<k>` first. Stage `fix` (`rounds.sh start` before it), then `delta-review`, within the rounds the rules allow; `hold` after 2 fix rounds: the held merge as above |
      | `FIXED #<n> PR #<pr>` | `delta-review`, also when the worker left a new `-> open` line; when the rules skip the delta-review (docs or comments only), after `rounds.sh delta <n> <pr> skipped` (refused while the round is only started: `rounds.sh fixed` comes first): `merge` (`fix` or `hold` with a line open) | `rounds.sh fixed <n> <pr>` first; then stage `delta-review`, else the merge queue |

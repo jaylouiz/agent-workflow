@@ -2,11 +2,13 @@
 # Print a complete task spec for one issue and stage, from task-template.md: for an Orca worker (aw-coordinate
 # section 4) or, with --runner subagent, the brief of a Claude Code subagent (subagent-mode.md).
 #
-#   spec.sh <lead|design|review|delta-review|fix> <issue> --ledger <run ledger dir>
+#   spec.sh <lead|sprint|harden|design|review|delta-review|fix> <issue> --ledger <run ledger dir>
 #           [--runner <orca|subagent>: default orca; subagent = a brief for a Claude Code subagent (subagent-mode.md), needs --branch]
-#           [--tier <text>] [--model <alias>: default the settings' WF_MODEL_STRONG for review and delta-review, else WF_MODEL_DEFAULT] [--branch <b>] [--pr <n>] [--wt <path>] [--extra <file>] [--batch <n,m,...>: lead only, the other issues of a batch] [--no-port] [--interactive]
+#           [--tier <text>] [--model <alias>: default the settings' WF_MODEL_STRONG for review and delta-review, else WF_MODEL_DEFAULT] [--branch <b>] [--pr <n>] [--wt <path>] [--extra <file>] [--batch <n,m,...>: lead and sprint only, the other issues of a batch] [--no-port] [--interactive]
 #           [--helper: review and delta-review only, needs --wt: the brief of a reviewer helper a lead starts itself (Orca worker or subagent
 #            of the lead, in the lead's worktree, reporting to the lead); reserves no port] [--port <p>: use the lead's port, reserve nothing]
+#           sprint = a sprint build of <issue> into the integration branch; harden = the hardening run of sprint tracker <issue>,
+#           needs --branch <the integration branch> (reference/sprint.md)
 #   spec.sh release-port <port> --ledger <dir>     drop a reservation when its worker settled
 #
 # Assigns the first port in the project's WF_PORTS (.claude/issue-workflow.sh) that is neither listening nor
@@ -21,7 +23,7 @@ BIN="$DIR/../../bin" # the shared scripts (lib.sh, decide.sh, proto-serve.sh)
 die() { echo "spec.sh: $*" >&2; exit 64; }
 
 stage=${1:-}; n=${2:-}
-[ -n "$stage" ] && [ -n "$n" ] || { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 64; }
+[ -n "$stage" ] && [ -n "$n" ] || { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 64; }
 shift 2
 tier="Standard - default"; model=""; branch=""; pr=""; wt=""; ledger=""; extra=""; want_port=1; interactive=0; batch=""; runner=orca; helper=0; given_port=""
 while [ $# -gt 0 ]; do
@@ -51,7 +53,8 @@ ledger=$(cd "$ledger" && pwd -P)
 if [ "$stage" = release-port ]; then
   grep -v "^$n " "$ledger/ports" >"$ledger/ports.tmp"; mv "$ledger/ports.tmp" "$ledger/ports"; exit 0
 fi
-case "$stage" in lead|design|review|delta-review|fix) ;; *) die "unknown stage '$stage'" ;; esac
+case "$stage" in lead|sprint|harden|design|review|delta-review|fix) ;; *) die "unknown stage '$stage'" ;; esac
+[ "$stage" != harden ] || [ -n "$branch" ] || die "harden needs --branch <the integration branch> (the profile's \"Sprint\")"
 phrases=$runner
 if [ $helper = 1 ]; then
   case "$stage" in review|delta-review) ;; *) die "--helper is for review and delta-review only (a lead fixes its own findings)" ;; esac
@@ -115,6 +118,9 @@ def block(name):
     m = re.search(r"<!-- %s -->\n(.*?)<!-- /%s -->" % (re.escape(name), name.split(":")[0]), t, re.S)
     return m.group(1)
 out = block("common") + block("stage:" + os.environ["STAGEKEY"])
+# shared parts: `{{part:<name>}}` takes the part'"'"'s text; the markers around a part never reach a spec
+out = re.sub(r"\{\{part:([a-z]+)\}\}\n", lambda m: block("part:" + m.group(1)), out)
+out = re.sub(r"<!-- /?part(:[a-z]+)? -->\n", "", out)
 # the phrases of the runner (KEY=text lines) fill their placeholders first; they may hold placeholders themselves
 phrases = dict(l.split("=", 1) for l in block("phrases:" + os.environ["PHRASES"]).splitlines() if "=" in l)
 phrases["SP"] = " "  # a trailing space in a phrase, kept visible in the template
@@ -133,7 +139,7 @@ if [ $helper = 1 ] && [ "$runner" = orca ]; then
   echo "HELPER: the lead of #$n started you in its worktree $wt; your preamble's coordinator is that lead and your worker_done goes to it. Never switch, rename or reset the branch there."
 fi
 if [ -n "$batch" ]; then
-  [ "$stage" = lead ] || die "--batch is for the lead stage only"
+  case "$stage" in lead|sprint) ;; *) die "--batch is for the lead and sprint stages only" ;; esac
   b=$(printf "%s" "$batch" | tr ',' ' ' | sed 's/[^0-9 ]//g; s/ \{1,\}/, #/g; s/^/#/')
   echo "BATCH: this lead owns #$n and also $b, one branch, one PR with a \`Closes\` line for each. Run every step above for each issue in turn (Specify if needed, Build); done only when the PR closes all of them. Skipping one is a failed task."
 fi

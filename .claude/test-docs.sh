@@ -36,7 +36,7 @@ for s in $WF_SETTINGS; do
   case $s in WF_INSTALL_* | WF_INSTALLED_REV) continue ;; esac
   check "README settings table names $s" 'sed -n "/^## Settings/,/^## Updating/p" README.md | grep -qF -- "\`$s\`"'
 done
-for s in WF_MODEL_DEFAULT WF_MODEL_FAST WF_MODEL_STRONG WF_MODEL_HEAVY WF_MAX_WORKERS WF_PORTS WF_DIGEST_CAP WF_NO_WAIT_CI WF_PROTO_PORTS WF_COMMENT_CAP WF_PHASE_LABELS WF_PR_ATTRIBUTION; do
+for s in WF_MODEL_DEFAULT WF_MODEL_FAST WF_MODEL_STRONG WF_MODEL_HEAVY WF_MAX_WORKERS WF_PORTS WF_DIGEST_CAP WF_NO_WAIT_CI WF_PROTO_PORTS WF_COMMENT_CAP WF_PHASE_LABELS WF_PR_ATTRIBUTION WF_SPRINT; do
   eval "v=\$$s"
   check "README shows the default of $s ($v)" 'grep -qF -- "| \`$s\` | \`$v\` |" README.md'
 done

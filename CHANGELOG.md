@@ -7,6 +7,15 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ## [Unreleased]
 
+### Added
+
+- Sprint mode, opt-in (#122): with `WF_SPRINT=on` (default `off`; a run's "als Sprint" / "ohne Sprint" overrides it)
+  `/aw-coordinate` sorts user-testable issues into a sprint, builds them fast into an integration branch, hands you one
+  test build per round with a "try this" list, and asks per issue: passt, change or drop. After every issue is passt or
+  dropped, one hardening run per sprint verifies the whole sprint and opens one PR into the default branch. The loop:
+  `reference/sprint.md`; project facts: the new optional profile section "Sprint" (`/aw-setup` offers it);
+  `spec.sh` stages `sprint` and `harden`; `plan.sh` shows an open sprint PR as step `sprint`.
+
 ## [2.2.0] - 2026-11-29
 
 ### Added

@@ -57,6 +57,9 @@ issue 16 OPEN needs-design;            q branch proto/16-sheet
 issue 17 OPEN ready needs-decision;    pr 17 170 feat/17-g 'Closes #17\n\n## Review\nroute: lead · by: sonnet\nlows: 0\n'
 issue 18 OPEN ready;                   pr 18 180 feat/18-h '- Fixes acme/widgets#18\n- closes #19\n'
 issue 19 OPEN ready
+issue 41 OPEN ready sprint;            pr 41 410 feat/41-s 'Closes #41\nSprint: next\n\n## Try this\n- open the board\n'
+issue 42 OPEN ready sprint do-not-merge; pr 42 420 feat/42-t 'Closes #42\nSprint: next\n'
+issue 43 OPEN ready;                   pr 43 430 feat/43-u 'Closes #43\n\nNot a marker: Sprint: next\n'
 issue 20 OPEN ready;                   pr 20 200 feat/20-i 'Closes #20\n\n## Review\nroute: lead · by: sonnet\n- [medium] y (a.sh:3) -> open\nlows: 0\n'
 issue 21 OPEN ready;                   pr 21 210 fix/21-j 'Closes #21\n\n## Review\nroute: reviewer · by: opus\n- [medium] y (a.sh:3) -> fixed abc\nlows: 0\n'
 issue 22 OPEN ready;                   pr 22 220 fix/22-k 'Closes #22\n\n## Review\nroute: reviewer · by: opus\n- [medium] y (a.sh:3) -> open\nlows: 0\n'
@@ -84,6 +87,9 @@ eq "closed: skipped" "$(step 4)" "skip closed"
 eq "on-hold: skipped, no stage" "$(step 5)" "skip held: label on-hold"
 eq "parked on a decision: skipped" "$(step 6)" "skip waiting for a decision (decide.sh status) lane=needs-spec"
 eq "open PR without a review: the lead goes on" "$(step 7)" "lead lane=ready pr=70 branch=feat/7-a"
+eq "an open sprint PR: the coordinator merges it, no lead" "$(step 41)" "sprint lane=ready pr=410 branch=feat/41-s"
+eq "a held sprint PR is skipped" "$(step 42)" "skip merge held: label do-not-merge lane=ready pr=420 branch=feat/42-t"
+eq "Sprint: inside a line is no marker" "$(step 43)" "lead lane=ready pr=430 branch=feat/43-u"
 eq "route reviewer, not reviewed yet (CRLF body)" "$(step 8)" "review lane=ready pr=80 branch=fix/8-b"
 eq "an open finding, no marker: fix round 1" "$(step 9)" "fix lane=ready pr=90 branch=fix/9-c round=1"
 eq "review complete (an open line in a later section does not count)" "$(step 10)" "merge lane=ready pr=100 branch=feat/10-d"
