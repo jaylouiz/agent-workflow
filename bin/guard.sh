@@ -38,7 +38,7 @@
 # A call wrapped in `bash|sh|zsh -c '…'` (also -lc) is checked like a direct one, two levels deep (#96); the script sees the
 # assignments and the cwd of the command around it. Exit 2 blocks.
 set -uo pipefail
-DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 
 input=$(cat)
 [ -n "$input" ] || exit 0

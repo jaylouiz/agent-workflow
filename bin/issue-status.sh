@@ -26,7 +26,7 @@
 # WF_PHASE_LABELS=off (global settings file or repo config) stops the phase:* label writes; the status stays.
 # The repo is $WF_REPO (owner/repo) when set, else the current checkout's origin.
 set -uo pipefail
-DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=lib.sh
 . "$DIR/lib.sh"
 wf_load
