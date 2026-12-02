@@ -33,7 +33,7 @@ A question only you can answer **parks** the issue as a comment. Answer there an
 - macOS: `brew install gh jq python`; the system `bash` and `git` do.
 - Linux: `sudo apt install jq python3 lsof`, and `gh` from [GitHub's apt/rpm repository](https://github.com/cli/cli/blob/trunk/docs/install_linux.md) (distribution packages are older than `GH_MIN`); `lsof` is only for prototype previews.
 - `bash install.sh --check` (in your clone) checks all of it and changes nothing. CI runs the test suite on macOS and Ubuntu.
-- Optional, not shipped here: `/ui-canvas`, `harvesting-session-knowledge` and the Impeccable plugin. `/code-review` is built into Claude Code. A step whose tool is missing is skipped or reported, or takes the fallback its skill names.
+- Optional, not shipped here: `/ui-canvas`, `prototype` (the coded rounds of `/aw-ui-design`), `harvesting-session-knowledge` and the Impeccable plugin. `/code-review` is built into Claude Code. A step whose tool is missing is skipped or reported, or takes the fallback its skill names.
 
 ## Without and with Orca
 
@@ -101,7 +101,7 @@ Fixed on purpose: label names and colours (clients read them), retro thresholds,
 - **"No profile in this repo"**: the skills skip every project-specific step. Run `/aw-setup` once and merge its PR.
 - **`CLAUDE_CONFIG_DIR` is set**: not supported. Hooks and script paths assume `~/.claude`; `install.sh` warns. Unset it and rerun `install.sh`.
 - **Orca below the minimum**: `/aw-coordinate` relies on commands of `ORCA_MIN`. Update Orca; the warning goes.
-- **`gh` not logged in or too old**: `gh auth login`, or update `gh`. Screenshots in issue comments need `GH_MIN`. `install.sh --check` reports both.
+- **`gh` not logged in or too old**: `gh auth login`, or update `gh`. Screenshots in issue comments need `GH_MIN`. `install.sh --check` reports both; `/aw-coordinate` and `settings.sh profile` (UI profiles) warn too, and the design and build skills name a fallback without `--attach`.
 - **Hooks not firing** (a PR without `Closes #<n>` gets through): the hooks sit in each skill's frontmatter and run `~/.claude/agent-workflow/bin/guard.sh`, so they are live only while an `/aw-` skill runs. Check that this path exists, that `jq` and `python3` are installed, and restart sessions opened before the install.
 - **Claude Code on the web**: cloud sessions do not get these skills; what works there lives in the project's `CLAUDE.md`.
 

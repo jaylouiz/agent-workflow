@@ -121,6 +121,7 @@
 ## Canvas
 <!-- ui -->
 
+<!-- Optional. -->
 <canvas skill and its profile path, or "none">
 
 ## Sprint

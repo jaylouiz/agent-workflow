@@ -10,6 +10,9 @@
 #                            than the template (`<!-- profile-template: N -->` in reference/project-profile.md), and over
 #                            15 KB a warning with the section sizes (over 20 KB: split now); one line per `Full text: <path>` pointer whose
 #                            file is missing (path from the repo root) and per `.claude/issue-workflow/*.md` no pointer names.
+#                            A UI profile (a `<!-- ui -->` section of the template present, or detect.sh says `ui: yes`) also
+#                            gets one line naming the non-optional `<!-- ui -->` sections it lacks (Design and Build need them),
+#                            and the `gh` note when gh is older than GH_MIN (`--attach`: design rounds, Look comments).
 #                            Silent when fine; exit 0.
 # `show` ends with the same check. Exit 64: usage.
 set -uo pipefail
@@ -36,6 +39,40 @@ layer() { # layer <0|1|2>: print NAME<TAB>value after defaults (0), + global (1)
   )
 }
 
+ui_sections() { # ui_sections <template> <all|required>: the template's `## X` sections tagged `<!-- ui -->`, one per line;
+  # required leaves out those whose text holds `<!-- Optional` (the section may be left out)
+  awk -v mode="$2" '
+    function flush() { if (ui && (mode == "all" || !opt)) print h; ui = 0; opt = 0 }
+    /^## / { flush(); h = substr($0, 4); seen = 0; next }
+    h != "" && !seen && NF { seen = 1; if ($0 ~ /<!-- ui -->/) ui = 1; next }
+    ui && /<!-- Optional/ { opt = 1 }
+    END { flush() }' "$1"
+}
+
+ui_check() { # ui_check <profile> <template>: the UI lines of profile_check (see the header)
+  local f=$1 tpl=$2 all req have missing h det ui=0
+  [ -f "$tpl" ] || return 0
+  all=$(ui_sections "$tpl" all); req=$(ui_sections "$tpl" required)
+  have=$(sed -n 's/^## *\(.*[^ ]\) *$/\1/p' "$f")
+  while IFS= read -r h; do
+    [ -n "$h" ] || continue
+    printf '%s\n' "$have" | grep -qxF -- "$h" && ui=1
+  done <<<"$all"
+  if [ "$ui" = 0 ] && [ -x "$DIR/../skills/aw-setup/detect.sh" ]; then
+    det=$(bash "$DIR/../skills/aw-setup/detect.sh" --no-gh 2>/dev/null) # not piped to grep -q: pipefail + SIGPIPE
+    case $'\n'"$det"$'\n' in *$'\nui: yes\n'*) ui=1 ;; esac
+  fi
+  [ "$ui" = 1 ] || return 0
+  missing=""
+  while IFS= read -r h; do
+    [ -n "$h" ] || continue
+    printf '%s\n' "$have" | grep -qxF -- "$h" || missing="$missing${missing:+, }$h"
+  done <<<"$req"
+  [ -z "$missing" ] || echo "UI profile without the section(s) $missing: Design and Build read them; run /aw-setup update (a section left out on purpose may be ignored)"
+  local note; note=$(wf_gh_note); [ -z "$note" ] || echo "$note"
+  return 0
+}
+
 profile_check() { # profile_check [<file>]: see the header
   wf_root
   local f=${1:-$ROOT/.claude/issue-workflow.md} tpl="$DIR/../reference/project-profile.md" have want size
@@ -52,6 +89,7 @@ profile_check() { # profile_check [<file>]: see the header
     echo "  sections (bytes): $(LC_ALL=C awk '/^## /{if(h!="")printf "%s %d, ",h,n; h=substr($0,4); n=0} {n+=length($0)+1} END{if(h!="")printf "%s %d",h,n}' "$f")"
     echo "  convention: a long section keeps its heading and becomes one line, \`Full text: .claude/issue-workflow/<slug>.md (read when: <stage/step>)\` (reference/project-profile.md)"
   fi
+  ui_check "$f" "$tpl"
   # pointers: a `Full text: <path>` whose file is missing, and a partial no pointer names
   local ptrs p
   set -f

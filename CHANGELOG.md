@@ -19,6 +19,14 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
   build, bug fixes in hardening may change visible state when named, a clear bug fix with nothing to taste goes classic,
   and hardening runs the full E2E gate once on its final head.
 
+### Changed
+
+- New-repo onboarding fails early instead of stalling (#137): `settings.sh profile` names the UI sections a UI profile
+  lacks and warns when `gh` is older than `GH_MIN` (also in the `/aw-coordinate` preflight); the skills name a fallback
+  without `gh issue comment --attach`; `install.sh --check` lists the `prototype` skill; `merge-pr.sh prep` refuses a
+  space-separated `WF_REQUIRED_CHECKS` (it is comma-separated) instead of waiting; `preflight.sh --repo <owner/name>`
+  stops a session in another repo than the input names and subagent mode prints the session repo.
+
 ## [2.2.0] - 2026-11-29
 
 ### Added

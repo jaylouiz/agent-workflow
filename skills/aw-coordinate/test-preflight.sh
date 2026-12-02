@@ -47,6 +47,40 @@ printf '#!/bin/sh\necho %s\n' "$MIN" >"$T/orca/orca"
 out=$(PATH="$T/orca" "$BASH_BIN" "$DIR/preflight.sh" 2>&1); code=$?
 eq "Orca at the minimum: exit 0, no output" "$code/$out" "0/"
 
+# #137: gh older than GH_MIN warns in both modes; the session repo (--repo) is checked, subagent mode names it
+GH_MIN=$(. "$DIR/../../bin/lib.sh"; echo "$GH_MIN")
+mkdir -p "$T/old" "$T/repo"
+for t in cat git tr; do ln -sf "$(command -v $t)" "$T/old/$t"; done
+printf '#!/bin/sh\n[ "$1" = --version ] && echo "gh version 2.50.0"\n' >"$T/old/gh"; chmod +x "$T/old/gh"
+out=$(PATH="$T/old" "$BASH_BIN" "$DIR/preflight.sh" 2>&1); code=$?
+eq "no orca, old gh: exit 69" "$code" 69
+has "no orca, old gh: warning names both versions" "Warning: gh 2.50.0 is older than $GH_MIN"
+cp "$T/orca/orca" "$T/old/orca"; printf '#!/bin/sh\necho %s\n' "$(. "$DIR/../../bin/lib.sh"; echo "$ORCA_MIN")" >"$T/old/orca"
+out=$(PATH="$T/old" "$BASH_BIN" "$DIR/preflight.sh" 2>&1); code=$?
+eq "orca, old gh: exit 0, one warning line" "$code/$(printf '%s\n' "$out" | wc -l | tr -d ' ')" "0/1"
+has "orca, old gh: the warning" "Warning: gh 2.50.0 is older than $GH_MIN"
+# a checkout whose origin is owner/repo
+git init -q "$T/repo"; git -C "$T/repo" remote add origin https://github.com/Acme/widgets.git
+out=$(cd "$T/repo" && PATH="$T/old" "$BASH_BIN" "$DIR/preflight.sh" --repo acme/WIDGETS 2>&1); code=$?
+eq "--repo equal to the session repo (case-insensitive): goes on" "$code" 0
+out=$(cd "$T/repo" && PATH="$T/old" "$BASH_BIN" "$DIR/preflight.sh" --repo acme/other 2>&1); code=$?
+eq "--repo another repo: exit 70" "$code" 70
+has "--repo mismatch: names both repos" "This session is in Acme/widgets but the input names acme/other"
+eq "--repo mismatch: one line" "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" 1
+out=$(cd "$T/repo" && PATH="$T/old" "$BASH_BIN" "$DIR/preflight.sh" --repo acme/other --subagents 2>&1); code=$?
+eq "--repo mismatch also with --subagents: exit 70" "$code" 70
+out=$(cd "$T" && PATH="$T/old" "$BASH_BIN" "$DIR/preflight.sh" --repo acme/other 2>&1); code=$?
+eq "session repo unreadable (not a checkout): --repo never fails" "$code" 0
+out=$(PATH="$T/old" "$BASH_BIN" "$DIR/preflight.sh" --repo 2>&1); code=$?
+eq "--repo without a value: exit 64" "$code" 64
+out=$(cd "$T/repo" && PATH="$T/old" "$BASH_BIN" "$DIR/preflight.sh" --subagents 2>/dev/null); code=$?
+eq "--subagents: exit 69" "$code" 69
+has "subagents: names the session repo" "Session repo: Acme/widgets (the subagents' worktrees, issues and PRs"
+has "subagents: no profile yet" "No .claude/issue-workflow.md in Acme/widgets: /aw-setup creates the profile"
+mkdir -p "$T/repo/.claude"; : >"$T/repo/.claude/issue-workflow.md"
+out=$(cd "$T/repo" && PATH="$T/old" "$BASH_BIN" "$DIR/preflight.sh" --subagents 2>/dev/null)
+eq "subagents with a profile: two lines (mode, session repo)" "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" 2
+
 # the skill runs it first, before the Orca guide it cannot load without the CLI
 first=$(awk '/^## 0\. Preflight/ {p = 1; next} p && /^1\. / {print; exit}' "$DIR/SKILL.md")
 n=$((n + 1)); case "$first" in *"exit 69"*subagent-mode.md*) ;; *) fail=$((fail + 1)); echo "FAIL [SKILL.md step 1 sends exit 69 to subagent-mode.md]" ;; esac

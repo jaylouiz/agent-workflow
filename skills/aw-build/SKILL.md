@@ -75,7 +75,7 @@ Apply the profile's "design records" rules (pattern extraction, design-doc updat
 2. `git fetch` and `git rebase origin/<default>`, then `git push -u origin HEAD` (mind the profile's worktree notes before rebasing).
 3. `gh pr create --body-file <file>` with the body the profile's "Pull requests" requires (a summary, ACs as a checklist with evidence, the Pattern-check lines for UI changes, anything left out; screenshots as that section says). Write the body file, attribution line included, in its own call before `gh pr create` (the guard reads the file before a chained append runs). The guard hook checks `Closes #$issue`, the PR attribution line (unless `WF_PR_ATTRIBUTION=off`) and the project's own lines.
 4. Log the PR link with `~/.claude/agent-workflow/bin/decide.sh log $issue "PR: <url>"` (the PR already shows in the issue timeline through `Closes`), and set the status In review: `~/.claude/agent-workflow/bin/issue-status.sh phase $issue review`.
-5. **`ux-impact` only: the Look comment.** One comment the user opens after Done to check the result. Body file (it must pass `decide.sh check`), then `gh issue comment $issue --body-file <file> --attach <png>#<alt>…`:
+5. **`ux-impact` only: the Look comment.** One comment the user opens after Done to check the result. Body file (it must pass `decide.sh check`), then `gh issue comment $issue --body-file <file> --attach <png>#<alt>…` (when `bash ~/.claude/agent-workflow/bin/settings.sh profile` printed a `gh … is older than …` line, post without `--attach`: the Preview and Path lines carry the view):
    ```markdown
    <!-- decision-note look -->
    ### Look: <what changed, one line>

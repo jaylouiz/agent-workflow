@@ -399,6 +399,7 @@ CLAUDE_CONFIG_DIR=$C PATH=$P bash "$ROOT/install.sh" --check >"$T/out" 2>&1; rc=
 eq "external skills: exit 0" "$rc" 0
 check "external skills: ui-canvas found in skills/" 'grep -q "found      ui-canvas (skills/ui-canvas)" "$T/out"'
 check "external skills: impeccable found as a plugin" 'grep -q "found      impeccable (plugin)" "$T/out"'
+check "external skills: prototype is listed, not found here, with what it is for" 'grep -q "not found  prototype: the coded prototype of design rounds" "$T/out"'
 check "external skills: code-review is built into Claude Code (a claude on PATH)" 'grep -q "found      code-review (built into Claude Code)" "$T/out"'
 mkdir -p "$T/noclaude"; for t in "$T"/bin/*; do [ "${t##*/}" = claude ] || ln -sf "$t" "$T/noclaude/"; done
 CLAUDE_CONFIG_DIR=$C PATH="$T/noclaude:$T/jq" bash "$ROOT/install.sh" --check >"$T/out" 2>&1
