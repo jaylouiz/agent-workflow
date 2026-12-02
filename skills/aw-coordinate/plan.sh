@@ -8,8 +8,8 @@
 #   skip     closed | held: label on-hold | merge held: label <l> | waiting for a decision | fog: label needs-direction |
 #            in a sprint: label `sprint`, no open PR and not `needs-design` (the sprint's tracker decides)
 #   sprint   an open sprint PR (a line-leading `Sprint: <integration branch>`, no `## Review`) closes it: the coordinator
-#            merges it into the integration branch when its checks pass (reference/sprint.md); skip on a hold label of
-#            the issue or the PR
+#            merges it into the integration branch when its checks pass (reference/sprint.md); skip on a hold label or `needs-decision` of
+#            the issue, the PR or any other issue the PR closes
 #   lead     an open PR closes the issue but has no `## Review` yet (the lead goes on at the review route)
 #   review   its `## Review` is `route: reviewer` and nobody reviewed yet (no `by:`)
 #   fix      a finding is `-> open` and a fix round may run: a new one (fewer than 2 used), or the round that was
@@ -113,6 +113,19 @@ for arg in "$@"; do
           # no prep follows a sprint merge: a hold on the PR counts as much as one on the issue
           prl=$(jq -r ".[$i].labels // [] | .[].name" "$TMP/p")
           held=""; for h in $WF_HOLD_LABELS; do if lab "$h" || printf '%s\n' "$prl" | grep -qxF -- "$h"; then held=$h; break; fi; done
+          # a batch PR closes several issues: a hold or an open decision on any of them holds the whole merge
+          if [ -z "$held" ]; then
+            for h in $WF_HOLD_LABELS needs-decision; do printf '%s\n' "$prl" | grep -qxF -- "$h" && { held=$h; break; }; done
+          fi
+          if [ -z "$held" ]; then
+            for o in $("$DIR/../../bin/merge-pr.sh" issues-of "$TMP/b" 2>/dev/null); do
+              [ "$o" != "$n" ] || continue
+              if ! gh issue view "$o" --json state,labels >"$TMP/o" 2>/dev/null || ! ol=$(jq -er '.labels[].name' "$TMP/o" 2>/dev/null); then
+                held="unreadable (#$o)"; break # never merged on a label that could not be read
+              fi
+              for h in $WF_HOLD_LABELS needs-decision; do printf '%s\n' "$ol" | grep -qxF -- "$h" && { held="$h (#$o)"; break 2; }; done
+            done
+          fi
           if [ -n "$held" ]; then line skip "merge held: label $held $detail"; else line sprint "$detail"; fi
         else line lead "$detail"; fi ;;
       unreviewed) line review "$detail" ;;
