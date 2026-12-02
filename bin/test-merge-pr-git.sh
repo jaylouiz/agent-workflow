@@ -54,7 +54,7 @@ fx_gh_stub <<'EOF' # PR-specific arms; repo view, actions/runs and the unhandled
   "pr checks 7 --json name,bucket") [ -f "$T/checks" ] || { echo "no checks reported on the 'x' branch" >&2; exit 1; }; cat "$T/checks" ;;
   "pr view 7 --json files"*) printf 'b\t1\t0\n' ;;
   "pr view 7 --json headRefOid"*) if [ -f "$T/stalehead" ]; then echo 0000stale; else git -C "$R/origin.git" rev-parse refs/heads/feat/7-x; fi ;;
-  "pr view 7 --json state,headRefOid") printf '{"state":"MERGED","headRefOid":"abc"}' ;;
+  "pr view 7 --json state,headRefOid,baseRefName") printf '{"state":"MERGED","headRefOid":"abc","baseRefName":"main"}' ;;
   "pr view 7 --json state,headRefName,headRefOid,isCrossRepository") printf '{"state":"MERGED","headRefName":"feat/7-x","headRefOid":"%s"}' "$(cat "$OIDFILE")" ;;
   "pr list --state all --head feat/7-x"*) [ ! -f "$T/ghfail" ] || exit 1; printf '[{"number":7,"state":"MERGED","headRefOid":"%s"}]' "$(cat "$OIDFILE")" ;;
   "pr list --state open --base"*) : ;;
@@ -291,12 +291,18 @@ echo 'WF_DIRTY_OK_GLOBS=(yarn.lock)' >>"$R/main/.claude/issue-workflow.sh"
 ck '[{"name":"e2e","bucket":"pass"}]'
 eq "#79 a project glob is honoured" "$rc:$(printf '%s' "$out" | grep -c 'uncommitted')" "0:0"
 sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; rm -f "$R/main/.claude/issue-workflow.sh.bak" "$R/wt/yarn.lock"
-# an allowed dirty file the base merge would overwrite: git refuses to start the merge; prep says so (no "conflict")
+# an allowed dirty tracked file the base also changes: restored before the merge (#132 review), merged, verified
 (cd "$R/main" && echo a2 >a && q commit -qam a2 && q push -q origin main 2>/dev/null)
 echo 'WF_DIRTY_OK_GLOBS=(a)' >>"$R/main/.claude/issue-workflow.sh"; echo local >>"$R/wt/a"
 ck '[{"name":"e2e","bucket":"pass"}]'
-eq "#79 an allowed dirty file the base merge would overwrite: exit 64, names it, no conflict route" "$rc:$(printf '%s' "$out" | grep -c 'git refused to start: error: Your local changes to the following files would be overwritten by merge: a: restore or remove'):$(printf '%s' "$out" | grep -c 'merge conflict')" "64:1:0"
-sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; rm -f "$R/main/.claude/issue-workflow.sh.bak"; git -C "$R/wt" checkout -q -- a
+eq "#79 an allowed dirty file the base also changes: restored, merged, verified" "$rc:$(printf '%s' "$out" | grep -c '^restored a before the merge (allowed local change; the base changes it)$'):$(printf '%s' "$out" | grep -c verify-ok):$(cat "$R/wt/a")" "0:1:1:a2"
+sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; rm -f "$R/main/.claude/issue-workflow.sh.bak"
+# an allowed untracked file the base adds: git refuses to start the merge; prep says so (no "conflict")
+(cd "$R/main" && echo base >newf && q add newf && q commit -qm newf && q push -q origin main 2>/dev/null)
+echo 'WF_DIRTY_OK_GLOBS=(newf)' >>"$R/main/.claude/issue-workflow.sh"; echo local >"$R/wt/newf"
+ck '[{"name":"e2e","bucket":"pass"}]'
+eq "#79 an allowed untracked file the base merge would overwrite: exit 64, names it, no conflict route" "$rc:$(printf '%s' "$out" | grep -c 'git refused to start: error: The following untracked working tree files would be overwritten by merge: newf: restore or remove'):$(printf '%s' "$out" | grep -c 'merge conflict')" "64:1:0"
+sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; rm -f "$R/main/.claude/issue-workflow.sh.bak" "$R/wt/newf"
 # changes wf_install makes are not blamed on verify; the rerun skips
 (cd "$R/wt" && echo y >yarn.lock && q add yarn.lock && q commit -qm yarn && q push -q 2>/dev/null)
 (cd "$R/main" && echo '{}' >package.json && q add package.json && q commit -qm pkg && q push -q origin main 2>/dev/null)
@@ -436,6 +442,8 @@ eq "regen off: conflict aborts as today" "$rc:$(clean_state):$(printf '%s' "$out
 unpushed_reset
 
 regen_cfg
+# the worktree was set up before (#132: once per worktree): the installs below are the ones a base change brings
+(cd "$R/main" && . "$DIR/lib.sh" && wf_load && wf_setup_worktree "$R/wt" >/dev/null)
 conflict snap/a.png snap/b.png; rp
 eq "regen: prep goes on and is ready" "$rc:$(printf '%s' "$out" | grep -c '^ready:')" "0:1"
 eq "regen: names the regenerated files" "$(printf '%s' "$out" | grep -c '^regenerated after a conflict limited to WF_REGEN_GLOBS: snap/a.png snap/b.png$')" 1
@@ -620,6 +628,8 @@ eq "Part of owner/repo#<n> is accepted" "$(noclose 'Part of acme/widgets#29 (sli
 eq "Part of in the middle of a line is refused" "$(noclose 'This is Part of #29.\n')" 1
 eq "an indented or quoted Part of is refused" "$(noclose '  Part of #29\n> Part of #29\n')" 1
 eq "Part of without an issue number is refused" "$(noclose 'Part of the epic\nPart of #x\n')" 1
+eq "Closes in the middle of a line is refused (guard.sh refuses it too: one rule, lib.sh)" "$(noclose 'This closes #29 once merged.\n')" 1
+eq "a bulleted Closes is accepted (as guard.sh)" "$(noclose '- Closes #29\n')" 0
 eq "No-issue: <reason> is accepted" "$(noclose 'No-issue: an own PR of the user\n')" 0
 eq "No-issue: without a reason is refused" "$(noclose 'No-issue: \n')" 1
 

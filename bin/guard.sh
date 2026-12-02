@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # PreToolUse hook (Bash), registered in the workflow skills' frontmatter. Turns three prose rules into checks:
-#   1. `gh pr create`: body has `Closes #<n>` and the Claude Code attribution (WF_PR_ATTRIBUTION=off in the global
+#   1. `gh pr create`: body has `Closes #<n>`, `Part of #<n>` (partial PR) or `No-issue: <reason>` (all line-leading, the one
+#      rule of lib.sh wf_pr_links_issue that merge-pr.sh prep applies too) and the Claude Code attribution (WF_PR_ATTRIBUTION=off in the global
 #      settings file or the repo config drops the attribution check), and passes the project's wf_pr_body_check
 #      (<repo>/.claude/issue-workflow.sh), e.g. a required `Test plan:` line. The project check belongs to the
 #      session's repo: a PR for another repo (`-R`, `--repo`, a `GH_REPO=` prefix) skips it.
@@ -8,7 +9,7 @@
 #      comment as the user's (use `decide.sh note`; with --attach, put `<!-- decision-note -->` in the file),
 #      and stays scannable (`decide.sh check`: visible length cap, no wall-of-text line).
 #   3. `gh issue edit|create` and `gh pr edit` with a body: the body is not empty; a `gh pr edit` body also has
-#      `Closes #<n>` and the attribution (not a fragment) and passes the project check as in 1. (a truncated or
+#      the issue link of 1. and the attribution (not a fragment) and passes the project check as in 1. (a truncated or
 #      empty --body-file once wiped an issue spec).
 #   4. Orca V3 (1.4.246+): no `orca orchestration check --wait` at all (coordinators end their turn and Orca wakes
 #      them; a waiter takes the mail Orca would wake them with), and `ask` never ends in a trailing `&`.
@@ -38,7 +39,7 @@
 # A call wrapped in `bash|sh|zsh -c '…'` (also -lc) is checked like a direct one, two levels deep (#96); the script sees the
 # assignments and the cwd of the command around it. Exit 2 blocks.
 set -uo pipefail
-DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 
 input=$(cat)
 [ -n "$input" ] || exit 0
@@ -397,7 +398,7 @@ load_cfg() { # the settings and the project's functions, once: defaults, the glo
   . "$DIR/lib.sh"; wf_load; CFG=1
 }
 attribution_on() { load_cfg; [ "${WF_PR_ATTRIBUTION:-on}" != off ]; }
-has_closes() { grep -Eqi '(closes|fixes|resolves) +(#|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#)[0-9]+' "$1" || grep -Eq '^No-issue: [^[:space:]]' "$1"; }
+has_closes() { . "$DIR/lib.sh"; wf_pr_links_issue "$1"; } # the one PR-issue link rule, shared with merge-pr.sh prep (lib.sh)
 has_attribution() { grep -Fq 'Generated with [Claude Code]' "$1"; }
 slug() { # slug <owner/repo | HOST/owner/repo | URL>: owner/repo in lower case
   local s=${1%/}
@@ -448,10 +449,10 @@ while IFS=$'\t' read -r kind bkind repo value; do
       block "'gh pr merge' must be its own call, after you have read the 'merge-pr.sh prep' output: no '&&', ';', '||', '|' or newline chain with another command (e.g. 'merge-pr.sh after'). Run the merge alone, read its result, then run 'merge-pr.sh after' as a second call." ;;
     pr-create)
       [ "$bkind" = unverifiable ] && continue
-      need="'Closes #<n>'"; attribution_on && need="$need and the PR attribution line"
+      need="'Closes #<n>' (or 'Part of #<n>' / 'No-issue: <reason>')"; attribution_on && need="$need and the PR attribution line"
       [ "$bkind" = none ] && block "gh pr create needs --body-file (or --body) with $need; --fill is not enough."
       f=$(body_file "$bkind" "$value"); [ -n "$f" ] || continue
-      has_closes "$f" || block "PR body lacks 'Closes #<n>' (the issue it closes) or a line-leading 'No-issue: <reason>' (ad-hoc PR)."
+      has_closes "$f" || block "PR body lacks a line-leading 'Closes #<n>' (the issue it closes), 'Part of #<n>' (a partial PR) or 'No-issue: <reason>' (ad-hoc PR)."
       if attribution_on; then
         has_attribution "$f" || block "PR body lacks the attribution line from the session's attribution instructions ('🤖 Generated with [Claude Code](...)'). A setup without that line sets WF_PR_ATTRIBUTION=off (global settings file or repo config)."
       fi
@@ -461,7 +462,7 @@ while IFS=$'\t' read -r kind bkind repo value; do
       case "$bkind" in unverifiable|none) continue ;; esac
       f=$(body_file "$bkind" "$value"); [ -n "$f" ] || continue
       grep -q '[^[:space:]]' "$f" || block "refusing an empty issue/PR body ($value): it would wipe the current body."
-      whole=1; need="'Closes #<n>'"
+      whole=1; need="'Closes #<n>' (or 'Part of #<n>' / 'No-issue: <reason>')"
       has_closes "$f" || whole=0
       if attribution_on; then need="$need or the attribution line"; has_attribution "$f" || whole=0; fi
       [ "$whole" = 1 ] || block "gh pr edit --body replaces the WHOLE body, and this one lacks $need (a fragment?). Fetch it ('gh pr view <n> --json body -q .body > file'), change the section, write the whole file back with --body-file."

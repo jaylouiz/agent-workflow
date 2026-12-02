@@ -17,7 +17,7 @@
 # Pass --no-port only for stages that start no dev server (delta-review, or a review of a PR with no UI or layout change); a review of a UI or page-layout PR keeps its port so the reviewer can render findings.
 # Exit: 3 no free port, 64 usage.
 set -uo pipefail
-DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=../../bin/lib.sh
 BIN="$DIR/../../bin" # the shared scripts (lib.sh, decide.sh, proto-serve.sh)
 . "$BIN/lib.sh"

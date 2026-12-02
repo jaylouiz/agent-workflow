@@ -5,8 +5,8 @@
 wf_root() { ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || ROOT=$PWD; }
 
 # Every setting settings.sh reports, in its order. Any of them may go in the global file or the repo config.
-WF_SETTINGS="WF_MODEL_DEFAULT WF_MODEL_STRONG WF_MODEL_FAST WF_MODEL_HEAVY WF_MAX_WORKERS WF_DIGEST_CAP WF_COMMENT_CAP WF_ISSUE_LOG_DIR WF_NO_WAIT_CI WF_PREP_SKIP_DISJOINT WF_PORTS WF_PROTO_PORTS WF_RISK_GLOBS WF_IGNORE_GLOBS WF_DIRTY_OK_GLOBS WF_REGEN_GLOBS WF_REVIEW_LINES WF_HOLD_LABELS WF_PHASE_LABELS WF_PR_ATTRIBUTION WF_SPRINT WF_REQUIRED_CHECKS WF_CHECKS_TSV WF_INSTALL_GLOBAL_RULES WF_INSTALL_DEV WF_INSTALLED_REV"
-WF_ENV_SETTINGS="WF_COMMENT_CAP WF_ISSUE_LOG_DIR WF_PORTS WF_PROTO_PORTS" # an exported value wins over both files (WF_REPO is read where used)
+WF_SETTINGS="WF_MODEL_DEFAULT WF_MODEL_STRONG WF_MODEL_FAST WF_MODEL_HEAVY WF_MAX_WORKERS WF_DIGEST_CAP WF_COMMENT_CAP WF_ISSUE_LOG_DIR WF_NO_WAIT_CI WF_PREP_SKIP_DISJOINT WF_PORTS WF_PROTO_PORTS WF_PROTO_CMD WF_RISK_GLOBS WF_IGNORE_GLOBS WF_DIRTY_OK_GLOBS WF_REGEN_GLOBS WF_REVIEW_LINES WF_HOLD_LABELS WF_PHASE_LABELS WF_PR_ATTRIBUTION WF_SPRINT WF_REQUIRED_CHECKS WF_CHECKS_TSV WF_INSTALL_GLOBAL_RULES WF_INSTALL_DEV WF_INSTALLED_REV"
+WF_ENV_SETTINGS="WF_COMMENT_CAP WF_ISSUE_LOG_DIR WF_PORTS WF_PROTO_PORTS WF_PROTO_CMD" # an exported value wins over both files (WF_REPO is read where used)
 
 # The hold label that stops everything: no stage starts (decide.sh resume prints `held`) and no merge (merge-pr.sh prep).
 # The other WF_HOLD_LABELS hold a merge only. A fixed name, not a setting: board clients write it (docs/contract.md).
@@ -29,6 +29,7 @@ wf_defaults() {
   WF_PREP_SKIP_DISJOINT=1
   WF_PORTS=3101-3105
   WF_PROTO_PORTS=3111-3119
+  WF_PROTO_CMD="npm run dev" # how a prototype preview starts (proto-serve.sh); {port} is replaced by the preview port
   WF_RISK_GLOBS=()
   WF_IGNORE_GLOBS=(package-lock.json)
   WF_DIRTY_OK_GLOBS=(package-lock.json)
@@ -206,9 +207,36 @@ wf_repo_slug() { # owner/repo: $WF_REPO, else the checkout's remotes as gh reads
 
 wf_has() { declare -F "$1" >/dev/null; }
 
+# The PR-body link to an issue: one rule for guard.sh (gh pr create / edit), merge-pr.sh prep and plan.sh, so the checks
+# cannot drift apart. Every form is line-leading (a bullet marker and indent allowed for Closes), `[owner/repo]` optional.
+wf_pr_closes() { # wf_pr_closes <body file>: the number of every issue a line-leading Closes/Fixes/Resolves reference closes
+  grep -Eio '^[[:space:]-]*(closes|fixes|resolves) +([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+' "$1" | grep -Eo '[0-9]+$'
+}
+wf_pr_links_issue() { # wf_pr_links_issue <body file>: 0 when the body ties the PR to an issue: Closes #<n>, `No-issue: <reason>`
+  # (an ad-hoc PR) or `Part of #<n>` (a partial PR: it closes nothing)
+  [ -n "$(wf_pr_closes "$1")" ] || grep -Eq '^(No-issue: [^[:space:]]|Part of +([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+)' "$1"
+}
+
 wf_run() { # wf_run <fn> [args]: run a project step, or say it does not apply
   local fn=$1; shift
   if wf_has "$fn"; then "$fn" "$@"; else echo "skip: $fn not defined"; fi
+}
+
+wf_setup_hook() { # the project's one-time worktree setup: wf_setup, else wf_install; nothing when it defines neither
+  if wf_has wf_setup; then echo wf_setup; elif wf_has wf_install; then echo wf_install; fi
+}
+
+wf_setup_worktree() { # wf_setup_worktree <dir>: run the setup hook once per worktree, cwd <dir> (#132: a fresh worktree has
+  # no dependencies, interpreter or links, and its first verify fails as if the code were wrong). Marker: `wf-setup` in
+  # <dir>'s own git dir, "<hook> <hash of its definition>": a changed hook runs again, a missing or other marker too;
+  # written only after a pass. 0 = it ran and passed, 1 = it failed (no marker), 2 = nothing to do (no hook, or done).
+  local hook gd want
+  hook=$(wf_setup_hook); [ -n "$hook" ] || return 2
+  gd=$(cd "$1" 2>/dev/null && git rev-parse --absolute-git-dir 2>/dev/null) && [ -n "$gd" ] || return 1
+  want="$hook $(declare -f "$hook" | git hash-object --stdin)"
+  [ "$(cat "$gd/wf-setup" 2>/dev/null)" != "$want" ] || return 2
+  (cd "$1" && "$hook") || return 1
+  printf '%s\n' "$want" >"$gd/wf-setup"
 }
 
 wf_match() { # wf_match <path> <glob>...: 0 if any glob matches (** = *, so a/** matches a/b/c)

@@ -105,6 +105,7 @@ for st in lead sprint harden design review delta-review fix; do
   check "subagent $st: no unfilled placeholder" '! printf "%s" "$o" | grep -Eq "\{\{[A-Z_]+\}\}"'
   check "subagent $st: names neither the orca CLI, worker_done nor ask" '! printf "%s" "$o" | grep -Eq "(^|[^A-Za-z])orca([^A-Za-z]|$)|worker_done|\`ask\`|--outcome|Stop hook|--report-path"'
   check "subagent $st: starts with wt.sh init on its branch" 'printf "%s" "$o" | grep -qF "Your first command: \`~/.claude/skills/aw-coordinate/wt.sh init feat/21-x\`"'
+  check "subagent $st: wt.sh init gets a timeout for the worktree setup" 'printf "%s" "$o" | grep -qF "wt.sh init feat/21-x\`, with the Bash tool'"'"'s \`timeout: 600000\`"'
   check "subagent $st: pushes before its final message" 'printf "%s" "$o" | grep -qF "commit and push the branch"'
   check "subagent $st: parks with a final message" 'printf "%s" "$o" | grep -qF "end with a final message starting \`PARKED #21 D<k>\`"'
   # the stage rules are the same text for both runners: every line that holds no runner phrase is identical
@@ -122,6 +123,12 @@ oi=$(bash "$DIR/spec.sh" lead 21 --runner subagent --branch feat/21-x --interact
 check "subagent interactive: every choice parks" 'printf "%s" "$oi" | grep -qF "becomes a decision request, one-way or not" && ! printf "%s" "$oi" | grep -qF "preamble"'
 ob=$(bash "$DIR/spec.sh" lead 21 --runner subagent --branch feat/21-x --batch 22,23 --ledger "$T/ledger3" 2>&1)
 check "subagent batch and port lines are kept" 'printf "%s" "$ob" | grep -qF "also #22, #23" && printf "%s" "$ob" | grep -q "^PORT=39101$"'
+# the design gate is the profile's, sized by the change's tier; the brief names no tool (#138)
+for rn in orca subagent; do
+  og=$(bash "$DIR/spec.sh" lead 21 --runner $rn --branch feat/21-x --no-port --ledger "$T/ledger" 2>&1)
+  check "$rn lead: the design gate is the profile's, by tier" 'printf "%s" "$og" | grep -qF "Design gate: <full|light> · <why> · <result>" && printf "%s" "$og" | grep -qF "\"gate (light)\""'
+  check "$rn lead: the brief names no design tool" '! printf "%s" "$og" | grep -qiF "impeccable"'
+done
 bash "$DIR/spec.sh" lead 21 --runner subagent --no-port --ledger "$T/ledger" >"$T/o" 2>"$T/err"; rc=$?
 check "subagent without --branch: exit 64, names the flag, no brief" '[ $rc = 64 ] && grep -q -- "--branch" "$T/err" && [ ! -s "$T/o" ]'
 bash "$DIR/spec.sh" lead 21 --runner cloud --branch b --no-port --ledger "$T/ledger" >/dev/null 2>&1; rc=$?
@@ -193,6 +200,35 @@ check "harden has no Specify or build step of a lead" '! printf "%s" "$oh" | gre
 ohs=$(bash "$DIR/spec.sh" harden 31 --branch next --runner subagent --no-port --ledger "$T/ledger" 2>&1)
 check "subagent harden starts on the integration branch" 'printf "%s" "$ohs" | grep -qF "wt.sh init next\`"'
 check "subagent sprint ends with a final message" 'bash "$DIR/spec.sh" sprint 31 --runner subagent --branch feat/31-x --no-port --ledger "$T/ledger" | grep -qF "End with a final message starting \`READY #31 PR <url> route=sprint\`"'
+
+# subagent mode: shell rules, per-worker scratch folder, one result (field report: refused chains, shared scratchpad, repeated READY)
+sa=$(bash "$DIR/spec.sh" lead 21 --runner subagent --branch fix/21-x --no-port --ledger "$T/ledger" 2>&1)
+oa=$(bash "$DIR/spec.sh" lead 21 --no-port --ledger "$T/ledger" 2>&1)
+ha=$(bash "$DIR/spec.sh" review 21 --helper --runner subagent --wt /w --pr 42 --ledger "$T/ledger" 2>&1)
+hd=$(bash "$DIR/spec.sh" delta-review 21 --helper --runner subagent --wt /w --pr 42 --ledger "$T/ledger" 2>&1)
+ho=$(bash "$DIR/spec.sh" review 21 --helper --runner orca --wt /w --pr 42 --ledger "$T/ledger" 2>&1)
+for who in sa ha hd; do
+  b=${!who}
+  check "$who: one simple command per Bash call, no chain, no cd, no heredoc, no variable across calls" 'printf "%s" "$b" | grep -qF "One simple command per Bash call: no \`&&\`/\`;\`/\`|\` chain, no \`cd <path> && …\`, no heredoc, no variable set in one call and used in another"'
+  check "$who: bodies and scripts through the Write tool, literal absolute --body-file path" 'printf "%s" "$b" | grep -qF "with the Write tool and pass its literal absolute path (\`gh pr edit <n> --body-file /abs/path\`)"'
+  check "$who: never into another worker's folder or the scratchpad root" 'printf "%s" "$b" | grep -qF "never into another worker'"'"'s folder or the scratchpad root"'
+  check "$who: stops its background jobs and sends nothing after the final message (settled)" 'printf "%s" "$b" | grep -qF "stop every background job you started" && printf "%s" "$b" | grep -qF "one line starting \`settled\`"'
+done
+check "subagent lead: scratch folder w<n>-<stage> under the scratchpad, ledger fallback" 'printf "%s" "$sa" | grep -qF "<your scratchpad directory>/w21-lead/" && printf "%s" "$sa" | grep -qF "$T/ledger/w21-lead/"'
+check "subagent review helper: its own scratch folder (lead and helper share a scratchpad)" 'printf "%s" "$ha" | grep -qF "<your scratchpad directory>/w21-review/" && printf "%s" "$hd" | grep -qF "<your scratchpad directory>/w21-delta-review/"'
+check "orca briefs carry no shell-rule, scratch-folder or settled text (Orca mode unchanged)" '! printf "%s\n%s" "$oa" "$ho" | grep -Eq "One simple command per Bash call|scratchpad directory|starting \`settled\`|w21-"'
+for who in sa oa ha ho; do
+  b=${!who}
+  check "$who: names the workflow token scope and the PR-body diff" 'printf "%s" "$b" | grep -qF "refused when the token lacks the \`workflow\` scope" && printf "%s" "$b" | grep -qF "Workflow change (needs a token with the workflow scope)" && printf "%s" "$b" | grep -qF "Check \`gh auth status\` before you commit such a file" && printf "%s" "$b" | grep -qF "take the file out of your unpushed commits"'
+  check "$who: no unfilled placeholder" '! printf "%s" "$b" | grep -Eq "\{\{[A-Z_]+\}\}"'
+done
+# wf_pr_body_check is named only as "when defined": no brief line demands it unconditionally
+for b in "$oa" "$ho" "$(bash "$DIR/spec.sh" fix 21 --no-port --pr 42 --ledger "$T/ledger" 2>&1)"; do
+  check "every wf_pr_body_check line says when the project defines it" '[ "$(printf "%s\n" "$b" | grep -F "wf_pr_body_check" | grep -vcE "defines|(when|if) it defines|when the project defines")" = 0 ]'
+done
+check "the lead review step and the reviewer stage skip wf_pr_body_check when undefined" '[ "$(printf "%s\n" "$oa" "$ho" | grep -cF "none: skip this, do not search for it")" = 2 ]'
+check "spec-template: the E2E-at-risk line names wf_pr_body_check only when defined" 'grep -F "wf_pr_body_check" "$DIR/../aw-specify/spec-template.md" | grep -qF "only when \`.claude/issue-workflow.sh\` defines one"'
+check "subagent-mode.md: a repeat of a settled worker is no result" 'grep -qF "A repeat is no result." "$DIR/subagent-mode.md" && grep -qF "settle nothing twice, start no retry" "$DIR/subagent-mode.md"'
 
 # the kinds the template's Ledger line lists are exactly those of ledger.sh kinds (#27)
 want=$(bash "$DIR/../aw-retro/ledger.sh" kinds | awk 'NF{print $1}' | paste -sd, - | sed 's/,/, /g')

@@ -16,7 +16,7 @@
 #                            Silent when fine; exit 0.
 # `show` ends with the same check. Exit 64: usage.
 set -uo pipefail
-DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=lib.sh
 . "$DIR/lib.sh"
 

@@ -3,7 +3,7 @@
 # the workflow uses, into snapshot/ (committed). Run at the end of /aw-orca-review, also when a version is
 # skipped: the next report then diffs against what was reviewed.
 set -uo pipefail
-DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$DIR/lib.sh"
 v=$(installed_version)
 [ -n "$v" ] || { echo "snapshot.sh: Orca not installed" >&2; exit 1; }

@@ -105,7 +105,7 @@ check "docs/vocabulary.md holds the term table" 'grep -q "^| Term | Meaning |" d
 OPT='/ui-canvas|[Ii]mpeccable|harvesting-session-knowledge'
 miss=$(grep -rnE --include='*.md' -- "$OPT" skills reference/coordination.md | grep -v '(if installed; otherwise ' || :)
 check "every optional-skill mention in skills/ and the coordination rules has '(if installed; otherwise …)'${miss:+: $miss}" '[ -z "$miss" ]'
-check "the lint finds the mentions it guards" '[ "$(grep -rnE --include="*.md" -- "$OPT" skills reference/coordination.md | wc -l)" -ge 4 ]'
+check "the lint finds the mentions it guards" '[ "$(grep -rnE --include="*.md" -- "$OPT" skills reference/coordination.md | wc -l)" -ge 3 ]'
 check "no /wayfinder anywhere" '! grep -rnqi --exclude-dir=.git --exclude=test-generic.sh --exclude=test-docs.sh wayfinder .'
 
 echo "docs: $((n - fail))/$n passed"

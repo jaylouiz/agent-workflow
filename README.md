@@ -83,7 +83,7 @@ Two sourced bash files, read in this order (later wins): built-in defaults, the 
 | `WF_NO_WAIT_CI` | `0` | Coord. | `1`: merge prep does not wait for pending checks |
 | `WF_SPRINT` | `off` | Coord. | `on`: user-testable issues run as a [sprint](reference/sprint.md); a run's "als Sprint" / "ohne Sprint" wins |
 | `WF_RISK_GLOBS`, `WF_IGNORE_GLOBS`, `WF_DIRTY_OK_GLOBS`, `WF_REGEN_GLOBS`, `WF_REVIEW_LINES`, `WF_HOLD_LABELS`, `WF_REQUIRED_CHECKS`, `WF_PREP_SKIP_DISJOINT`, `WF_CHECKS_TSV`, `wf_*` functions | see the template | Coord. | review routing, merge holds, CI gate, verify / build / after-merge steps, regenerating files on a prep conflict |
-| `WF_PROTO_PORTS` | `3111-3119` | | prototype previews of `/aw-ui-design` |
+| `WF_PROTO_PORTS` | `3111-3119` | | previews of `/aw-ui-design`; start: `WF_PROTO_CMD` |
 | `WF_COMMENT_CAP` | `1500` | | visible characters per agent issue comment |
 | `WF_ISSUE_LOG_DIR` | `~/.claude/issue-logs` | | per-issue coordination logs |
 | `WF_PHASE_LABELS` | `on` | | `off`: no `phase:*` labels; the issue status carries the phase |

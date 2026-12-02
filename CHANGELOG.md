@@ -18,6 +18,43 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 - Sprint, after the pilot (#127, #129): an AC self-check before `READY`, the profile's design-quality gate per sprint
   build, bug fixes in hardening may change visible state when named, a clear bug fix with nothing to taste goes classic,
   and hardening runs the full E2E gate once on its final head.
+- One-time worktree setup (#132): a new optional config hook `wf_setup` (dependencies, interpreter or venv,
+  per-worktree links; without it `wf_install` serves). `merge-pr.sh prep` runs it once per worktree before the base
+  merge and verify, and in subagent mode `wt.sh init` runs it right after the branch switch, so a fresh worktree no
+  longer fails its first verify as if the code were wrong.
+
+### Fixed
+
+- `merge-pr.sh prep` records a verify that rebuilds committed output under `WF_REGEN_GLOBS` with the same bytes
+  (#133), so reruns say "verified before by prep" again; changed output there is NOT READY with a pointer to `wf_regen`.
+- Subagent mode (#134): the sweep keeps Claude Code's locked agent worktrees with an unlock hint instead of failing,
+  and `merge-pr.sh after` fast-forwards the main checkout itself when the project has no `wf_after_merge`.
+- Preview start command (#138): `WF_PROTO_CMD` in `.claude/issue-workflow.sh` says how `proto-serve.sh start` launches a
+  preview (`{port}` is replaced by the port, `PORT` stays exported, default `npm run dev`), so a dev server in a
+  subfolder or one that ignores `PORT` gets one preview per issue. A server that comes up on another port than the
+  registered one is stopped with an error naming both, instead of a registry line that says `down`.
+- Design gate by size (#138): the profile's "Design quality" has an optional `gate (light)` for a state, style or
+  content change of an existing component, `gate` stays the full tier for a new or restructured surface. The PR body
+  names the tier (`Design gate: <full|light> · <why> · <result>`); the worker brief no longer names a tool, so the
+  profile's slot decides.
+
+### Fixed
+
+- The scripts find their siblings when called through the skill link (#131): `plan.sh` said "round state unreadable",
+  `spec.sh design` found no preview port and `proto-serve.sh` was not found whenever a `bin/` sat next to the link root
+  (`~/.claude/bin`). Every script now resolves its own directory physically.
+
+### Fixed
+
+- Subagent mode (#136): the generated brief tells a Claude Code subagent from the start to run one simple command per
+  Bash call (no chains, `cd <path> &&`, heredocs or variables across calls), to write bodies and scripts with the Write
+  tool, to keep its scratch files in its own `w<issue>-<stage>/` folder (the scratchpad is shared by every subagent), to
+  stop its background jobs and send one final message; the coordinator ignores a repeat of a settled worker. Every brief
+  names the missing `workflow` token scope for a `.github/workflows/` push, and says `wf_pr_body_check` applies only
+  when the project defines it.
+- `Part of #<n>` is accepted by `guard.sh` as it is by `merge-pr.sh prep` (#135): the PR-issue link is one rule in
+  `bin/lib.sh` (line-leading `Closes`/`Fixes`/`Resolves`, `No-issue:` or `Part of`) used by the guard, `prep` and
+  `plan.sh`. A `Closes #<n>` in the middle of a line no longer passes the guard (it already failed `prep`).
 
 ### Changed
 
