@@ -38,7 +38,7 @@
 # Every run ends with the end-turn line: end your turn, Orca wakes you when a worker reports, asks or stops.
 # Exit: 0 ok (also: queue empty, slots full, no free port), 1 stage failed or a duplicate skipped, 2 not settled, 64 usage.
 set -uo pipefail
-DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=../../bin/lib.sh
 BIN="$DIR/../../bin" # the shared scripts (lib.sh, decide.sh, proto-serve.sh)
 . "$BIN/lib.sh"

@@ -40,7 +40,7 @@
 # What it cannot know stays with the coordinator: batches, dependencies, order (reference/coordination.md).
 # Exit: 0 every issue read, 1 one could not be read, 64 usage.
 set -uo pipefail
-DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=../../bin/lib.sh
 . "$DIR/../../bin/lib.sh"
 [ $# -gt 0 ] || { sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }

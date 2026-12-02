@@ -22,13 +22,18 @@
 #        failing review-check or a fix round without its delta-review (rounds.sh; subagent mode only: no round markers,
 #        no refusal; an unreadable round state refuses), or a PR worktree with uncommitted changes or untracked, not-ignored
 #        files (WF_DIRTY_OK_GLOBS and unchanged output of an earlier prep verify allowed; not checked on a rerun for the head it
-#        verified) or a wf_install that changed a tracked file, or (after the base merge) a CHANGELOG.md line the PR adds
+#        verified) or a wf_install (or setup) that changed a tracked file, or (after the base merge) a CHANGELOG.md line the PR adds
 #        under a released `## ` heading (only an addition alone: a replaced line or the preamble passes; a deliberate one
-#        passes with the line-leading PR-body line `Changelog: released-edit`); then, in the PR's worktree (wf_install first when the base brought a package.json change),
+#        passes with the line-leading PR-body line `Changelog: released-edit`); then, in the PR's worktree (the one-time setup
+#        first: wf_setup, else wf_install, once per worktree (lib.sh wf_setup_worktree, #132; failed = exit 64, nothing merged);
+#        a WF_DIRTY_OK_GLOBS local change the base also changes is restored before the merge, which git would refuse;
+#        wf_install again after the merge when the base brought a package.json change),
 #        fast-forward to a remote head that moved ahead (gh pr update-branch; diverged = exit 64, nothing pushed),
 #        merge the base branch in when behind (fetched from the remote that names the PR's repo, on a fork checkout upstream, not the fork's origin, #109; no rebase, no force-push; a conflict only in WF_REGEN_GLOBS: regen_conflict), wf_verify (+ wf_build when
 #        wf_build_needed) on every head prep has not verified itself (also an up-to-date pushed one; a rerun on the same
-#        SHA and the same tracked changes skips it; a verify that changed a tracked file = NOT READY), push when it merged or the head was unpushed,
+#        SHA and the same tracked changes skips it; a verify that changed a tracked file = NOT READY, naming wf_regen when only
+#        WF_REGEN_GLOBS files changed; a verify that only touched a file, same bytes, is recorded unless the file lies outside
+#        WF_REGEN_GLOBS, #133), push when it merged or the head was unpushed,
 #        except for the CI skip (#94, WF_PREP_SKIP_DISJOINT=1 by default): behind, nothing unpushed, a clean merge, the base
 #        change (merge base..base, --no-renames, `merge=union` paths not counted) disjoint from the PR's files and none under
 #        .github/, verify (+ build, wf_prep_check) passed on the merged tree: reset to the pushed head, push nothing
@@ -42,7 +47,9 @@
 #        prep later). Prints "ready: gh pr merge <pr> --merge".
 #        Warns when the cwd is inside the PR's worktree (cleanup after the merge removes it).
 #   merge-pr.sh after <pr> "<summary>"
-#        PR must be merged: print its gate row (WF_CHECKS_TSV), wf_after_merge, wf_deploy_check, and post the
+#        PR must be merged: print its gate row (WF_CHECKS_TSV), wf_after_merge (none defined: fast-forward the main
+#        checkout to the PR's base itself, "main checkout: updated to <sha> | up to date | not updated: <reason>" (exit 1),
+#        #134), wf_deploy_check, and post the
 #        summary on the closed issue via decide.sh note, then delete its coordination log, then sweep.sh --pr <pr>:
 #        remove the PR's worktree and branches (and every other finished one). A failing sweep never fails `after`.
 #        The hooks run with WF_KEEP_CWD = the caller's directory; WARN when it is gone afterwards.
@@ -63,7 +70,7 @@
 #        `gh repo view` there. -R and -C together must name the same repo. File arguments stay relative to the caller's directory.
 # Project facts: <repo>/.claude/issue-workflow.sh (template: agent-workflow reference/project-config.sh).
 set -uo pipefail
-DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=lib.sh
 . "$DIR/lib.sh"
 die() { echo "merge-pr.sh: $*" >&2; exit 64; }
@@ -461,6 +468,19 @@ repo_slug() { # repo_slug <dir>: owner/repo a checkout's PRs live on (#100): wf_
 }
 lc() { printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]'; }
 
+main_ff() { # main_ff <base>: the main checkout (cwd) to <remote>/<base>, fast-forward only, when the project has no
+  # wf_after_merge (#134). The remote names the PR's repo as prep's base does (a fork checkout: upstream). One line either
+  # way; 1 = not updated (another branch, a failed fetch, local commits or changes in the way): nothing reset or stashed.
+  local base=$1 remote=origin slug err
+  [ -n "$base" ] || { echo "main checkout: not updated: the PR's base branch is unknown"; return 1; }
+  if slug=${GH_REPO:-$(wf_checkout_slug . || :)} && [ -n "$slug" ]; then remote=$(wf_remote_for_slug . "$slug") || remote=origin; fi
+  [ "$(git branch --show-current)" = "$base" ] || { echo "main checkout: not updated: on $(git branch --show-current | grep . || echo 'a detached HEAD'), not $base"; return 1; }
+  git fetch -q "$remote" "$base" 2>/dev/null || { echo "main checkout: not updated: git fetch $remote $base failed"; return 1; }
+  if git merge-base --is-ancestor "$remote/$base" HEAD; then echo "main checkout: up to date"; return 0; fi
+  err=$(git merge -q --ff-only "$remote/$base" 2>&1) || { echo "main checkout: not updated: $(printf '%s\n' "$err" | grep . | head -1)"; return 1; }
+  echo "main checkout: updated to $(git rev-parse --short HEAD)"
+}
+
 # -R/--repo and -C, anywhere on the line (cross-repo PRs); every other word stays in order
 repo_opt=""; dir_opt=""; args=()
 while [ $# -gt 0 ]; do
@@ -611,6 +631,30 @@ case "$cmd" in
       fi
     fi
     if [ $ffwd = 1 ]; then git -C "$wt" merge -q --ff-only "origin/$head" || die "cannot fast-forward $wt to origin/$head (local changes?)"; fi
+    # a worktree nobody set up (a harness or hand-made one) has no dependencies, interpreter or links: its verify would fail
+    # as if the code were wrong (#132). Once per worktree (lib.sh marker), before the merge, so wf_regen has them too.
+    wf_setup_worktree "$wt"; src=$?
+    if [ $src = 1 ]; then die "worktree setup ($(wf_setup_hook)) failed in $wt (nothing merged or pushed)"
+    elif [ $src = 0 ]; then
+      echo "setup: $(wf_setup_hook) in $wt"
+      inst=$(dirty_paths "$wt" --tracked)
+      if [ -n "$inst" ]; then
+        printf 'NOT READY #%s:\n%s changed tracked files in %s: %s: commit them, or name a setup-made path in WF_DIRTY_OK_GLOBS, then rerun prep (nothing merged or pushed)\n' "$pr" "$(wf_setup_hook)" "$wt" "$(short_list <<<"$inst")"
+        exit 1
+      fi
+    fi
+    # an allowed local change (WF_DIRTY_OK_GLOBS: a lockfile this or an earlier setup rewrote) that the base also changes would
+    # make git refuse the merge: back to HEAD's version; the install after the merge (a package.json change) follows the merged one
+    if [ ${#WF_DIRTY_OK_GLOBS[@]} -gt 0 ] && ! git -C "$wt" merge-base --is-ancestor "$bref" HEAD; then
+      mb=$(git -C "$wt" merge-base HEAD "$bref")
+      both=$(git -C "$wt" diff --name-only --no-renames "$mb" "$bref" | LC_ALL=C sort |
+        LC_ALL=C comm -12 <(git -C "$wt" diff --name-only --no-renames HEAD | LC_ALL=C sort) - |
+        while IFS= read -r p; do ! wf_match "$p" "${WF_DIRTY_OK_GLOBS[@]}" || printf '%s\n' "$p"; done)
+      if [ -n "$both" ]; then
+        while IFS= read -r p; do git -C "$wt" checkout -q HEAD -- "$p"; done <<<"$both"
+        echo "restored $(short_list <<<"$both") before the merge (allowed local change; the base changes it)"
+      fi
+    fi
     behind=0; git -C "$wt" merge-base --is-ancestor "$bref" HEAD || behind=1
     unpushed=0; [ "$(git -C "$wt" rev-parse HEAD)" = "$(git -C "$wt" rev-parse "origin/$head")" ] || unpushed=1
     if [ $behind = 1 ]; then
@@ -681,7 +725,15 @@ case "$cmd" in
     # verify itself refreshes the real index and would hide a file it rewrote and restored
     # (no copy: unknown, the verify is then not recorded)
     idxcopy=$(mktemp); idx_ok=1; { cp "$gitdir/index" "$idxcopy" 2>/dev/null && [ -s "$idxcopy" ]; } || idx_ok=0
-    touched() { [ $idx_ok = 1 ] || return 0; GIT_INDEX_FILE=$idxcopy git -C "$wt" diff-files --name-only | sort; }
+    # WF_REGEN_GLOBS files are left out (#133): a gate that rebuilds committed output rewrites them with the same bytes on
+    # every run; their content is still checked (dirty_paths after verify), and a rewrite-and-restore is what such a gate does
+    touched() {
+      [ $idx_ok = 1 ] || return 0
+      GIT_INDEX_FILE=$idxcopy git -C "$wt" diff-files --name-only -z | while IFS= read -r -d '' p; do
+        [ ${#WF_REGEN_GLOBS[@]} -gt 0 ] && wf_match "$p" "${WF_REGEN_GLOBS[@]}" && continue
+        printf '%s\n' "$p"
+      done | LC_ALL=C sort
+    }
     touched_before=$(touched)
     # a rerun of a skip (same pushed head, same base, same merged tree and tracked changes) verified this tree before
     # (prep-skip: "<head> <base> <merged tree> <fingerprint>"; anything else, also no or a broken record: verify)
@@ -713,7 +765,16 @@ case "$cmd" in
       dirt=$(dirty_paths "$wt" --tracked)
       if [ -n "$dirt" ]; then
         skip_undo
-        printf 'NOT READY #%s:\nverify or build changed tracked files in %s: %s: the head is not the tree that passed; commit or discard them, then rerun prep (nothing pushed)\n' "$pr" "$wt" "$(short_list <<<"$dirt")"
+        # only generated files (WF_REGEN_GLOBS) changed: the committed output is stale; the project's wf_regen remakes it (#133)
+        stale=0
+        if [ ${#WF_REGEN_GLOBS[@]} -gt 0 ] && wf_has wf_regen; then
+          stale=1; while IFS= read -r p; do wf_match "$p" "${WF_REGEN_GLOBS[@]}" || stale=0; done <<<"$dirt"
+        fi
+        if [ $stale = 1 ]; then
+          printf 'NOT READY #%s:\nverify or build changed generated files (WF_REGEN_GLOBS) in %s: %s: the committed output is stale; run wf_regen there, commit and push, then rerun prep (nothing pushed)\n' "$pr" "$wt" "$(short_list <<<"$dirt")"
+        else
+          printf 'NOT READY #%s:\nverify or build changed tracked files in %s: %s: the head is not the tree that passed; commit or discard them, then rerun prep (nothing pushed)\n' "$pr" "$wt" "$(short_list <<<"$dirt")"
+        fi
         exit 1
       fi
       if [ $idx_ok = 1 ] && [ "$(tree_fp)" = "$fp_before" ] && [ "$touched_after" = "$touched_before" ]; then
@@ -814,9 +875,9 @@ case "$cmd" in
     echo "ready: gh pr merge $pr --merge" ;;
   after)
     pr=${1:?usage: after <pr> "<summary>"}; summary=${2:?usage: after <pr> "<summary>"}
-    info=$(gh pr view "$pr" --json state,headRefOid) || die "gh pr view $pr failed"
+    info=$(gh pr view "$pr" --json state,headRefOid,baseRefName) || die "gh pr view $pr failed"
     [ "$(jq -r .state <<<"$info")" = MERGED ] || die "PR #$pr is not merged"
-    sha=$(jq -r .headRefOid <<<"$info")
+    sha=$(jq -r .headRefOid <<<"$info"); base=$(jq -r '.baseRefName // empty' <<<"$info")
     if [ -n "$WF_CHECKS_TSV" ] && [ -f "$WF_CHECKS_TSV" ]; then
       row=$(grep -F "$sha" "$WF_CHECKS_TSV" | tail -1)
       echo "gate: ${row:-no row for $sha (a stamped pass writes none)}"
@@ -828,7 +889,9 @@ case "$cmd" in
     rc=0
     # the coordinator's own directory: a project cleanup hook must keep it (config template: WF_KEEP_CWD)
     WF_KEEP_CWD=$(cd "$origcwd" 2>/dev/null && pwd -P) || WF_KEEP_CWD=$origcwd; export WF_KEEP_CWD
-    wf_run wf_after_merge || { rc=1; echo "WARN: wf_after_merge failed in $main"; }
+    # the project's hook owns the main checkout's update; without one, after fast-forwards it itself (#134)
+    if wf_has wf_after_merge; then wf_run wf_after_merge || { rc=1; echo "WARN: wf_after_merge failed in $main"; }
+    else main_ff "$base" || rc=1; fi
     wf_run wf_deploy_check || rc=1
     bodyf=$(mktemp); gh pr view "$pr" --json body -q .body >"$bodyf" || die "gh pr view $pr failed"
     for n in $(issues_of "$bodyf" || true); do

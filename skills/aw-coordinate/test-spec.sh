@@ -105,6 +105,7 @@ for st in lead sprint harden design review delta-review fix; do
   check "subagent $st: no unfilled placeholder" '! printf "%s" "$o" | grep -Eq "\{\{[A-Z_]+\}\}"'
   check "subagent $st: names neither the orca CLI, worker_done nor ask" '! printf "%s" "$o" | grep -Eq "(^|[^A-Za-z])orca([^A-Za-z]|$)|worker_done|\`ask\`|--outcome|Stop hook|--report-path"'
   check "subagent $st: starts with wt.sh init on its branch" 'printf "%s" "$o" | grep -qF "Your first command: \`~/.claude/skills/aw-coordinate/wt.sh init feat/21-x\`"'
+  check "subagent $st: wt.sh init gets a timeout for the worktree setup" 'printf "%s" "$o" | grep -qF "wt.sh init feat/21-x\`, with the Bash tool'"'"'s \`timeout: 600000\`"'
   check "subagent $st: pushes before its final message" 'printf "%s" "$o" | grep -qF "commit and push the branch"'
   check "subagent $st: parks with a final message" 'printf "%s" "$o" | grep -qF "end with a final message starting \`PARKED #21 D<k>\`"'
   # the stage rules are the same text for both runners: every line that holds no runner phrase is identical
@@ -122,6 +123,12 @@ oi=$(bash "$DIR/spec.sh" lead 21 --runner subagent --branch feat/21-x --interact
 check "subagent interactive: every choice parks" 'printf "%s" "$oi" | grep -qF "becomes a decision request, one-way or not" && ! printf "%s" "$oi" | grep -qF "preamble"'
 ob=$(bash "$DIR/spec.sh" lead 21 --runner subagent --branch feat/21-x --batch 22,23 --ledger "$T/ledger3" 2>&1)
 check "subagent batch and port lines are kept" 'printf "%s" "$ob" | grep -qF "also #22, #23" && printf "%s" "$ob" | grep -q "^PORT=39101$"'
+# the design gate is the profile's, sized by the change's tier; the brief names no tool (#138)
+for rn in orca subagent; do
+  og=$(bash "$DIR/spec.sh" lead 21 --runner $rn --branch feat/21-x --no-port --ledger "$T/ledger" 2>&1)
+  check "$rn lead: the design gate is the profile's, by tier" 'printf "%s" "$og" | grep -qF "Design gate: <full|light> · <why> · <result>" && printf "%s" "$og" | grep -qF "\"gate (light)\""'
+  check "$rn lead: the brief names no design tool" '! printf "%s" "$og" | grep -qiF "impeccable"'
+done
 bash "$DIR/spec.sh" lead 21 --runner subagent --no-port --ledger "$T/ledger" >"$T/o" 2>"$T/err"; rc=$?
 check "subagent without --branch: exit 64, names the flag, no brief" '[ $rc = 64 ] && grep -q -- "--branch" "$T/err" && [ ! -s "$T/o" ]'
 bash "$DIR/spec.sh" lead 21 --runner cloud --branch b --no-port --ledger "$T/ledger" >/dev/null 2>&1; rc=$?

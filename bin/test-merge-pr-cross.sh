@@ -41,7 +41,7 @@ fx_gh_stub <<'EOF' # PR-specific arms; repo view, actions/runs and the unhandled
   "pr view 5 --json headRefOid"*) git -C "$(cat "$T/headrepo" 2>/dev/null || echo "$T/github.com/acme/tools.git")" rev-parse refs/heads/feat/5-x ;; # $T/headrepo: a fork's
   "pr diff 5 --name-only") : ;;
   "issue view 50 --json labels"*) : ;;
-  "pr view 5 --json state,headRefOid") printf '{"state":"MERGED","headRefOid":"abc"}' ;;
+  "pr view 5 --json state,headRefOid,baseRefName") printf '{"state":"MERGED","headRefOid":"abc","baseRefName":"main"}' ;;
   "pr view 5 --json body"*) printf 'Closes #50\n' ;;
   "issue comment 50"*) : ;;
   "issue view 50 --json state"*) echo CLOSED ;;

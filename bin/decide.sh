@@ -55,7 +55,7 @@
 # the coordination log, $WF_ISSUE_LOG_DIR (default ~/.claude/issue-logs)/<owner>/<repo>/<n>.md, outside the work
 # tree; a fresh worker reads it, Tandem may show it, and `merge-pr.sh after` deletes it.
 set -euo pipefail
-DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=lib.sh
 . "$DIR/lib.sh"
 wf_load # the comment cap and the issue-log dir may come from the settings files (an exported value wins)

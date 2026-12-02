@@ -6,7 +6,7 @@
 # Keys: repo, default_branch, profile, config, pm, lockfile, script.<name>, e2e, ci.workflow, ci.check,
 # required_check, doc, rules, ui, ui.reason, orca, issue_statuses (yes|no|unknown: GitHub issue statuses in the repo), label, gh. A key may repeat (one line per value). Exit 0 always.
 set -uo pipefail
-DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=../../bin/lib.sh
 . "$DIR/../../bin/lib.sh"
 GH=1
