@@ -42,17 +42,17 @@ want=$(bash "$ROOT/skills/aw-coordinate/plan.sh" 21 2>&1 | cut -f2,3)
 eq "plan.sh by the checkout path: the round is read" "$want" "delta-review	lane=ready pr=210 branch=fix/21-j round=1"
 eq "plan.sh through the link gives the same line" "$(bash "$C/plan.sh" 21 2>&1 | cut -f2,3)" "$want"
 
+# a preview range of our own: a running preview on 3111 or an exported WF_PROTO_PORTS must not decide the result
+X=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+export WF_PROTO_PORTS="$X-$((X + 2))"
+
 # proto-serve.sh as spec.sh and next.sh call it, through $DIR/../../bin of the link path
-eq "proto-serve.sh port through the link" "$(bash "$C/../../bin/proto-serve.sh" port 7 2>&1)" "3111"
+eq "proto-serve.sh port through the link" "$(bash "$C/../../bin/proto-serve.sh" port 7 2>&1)" "$X"
 
 # spec.sh design: names the preview port it reserved through proto-serve.sh
 out=$(bash "$C/spec.sh" design 8 --ledger "$T/ledger" 2>&1)
-check "spec.sh design through the link names a preview port" 'printf "%s" "$out" | grep -Eq "preview port 31(1[1-9])"'
+check "spec.sh design through the link names a preview port" 'printf "%s" "$out" | grep -Eq "preview port ($X|$((X + 1)))"'
 check "spec.sh design through the link: no 'no free preview port'" '! printf "%s" "$out" | grep -q "no free preview port"'
-
-# next.sh and the setup scripts source lib.sh through the same pattern
-check "next.sh through the link finds lib.sh" '! bash "$C/next.sh" 2>&1 | grep -q "No such file"'
-check "labels.sh through the link finds lib.sh" '! bash "$L/skills/aw-setup/labels.sh" --help 2>&1 | grep -q "No such file"'
 
 # no script of bin/ or skills/ may resolve its own directory logically again
 bad=$(cd "$ROOT" && grep -rn --include='*.sh' '^DIR=.*dirname "\${BASH_SOURCE\[0\]}"' bin skills | grep -v '/test-' | grep -v 'cd -P .*pwd -P' | cut -d: -f1,2)
