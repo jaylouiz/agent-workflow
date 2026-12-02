@@ -278,12 +278,18 @@ echo 'WF_DIRTY_OK_GLOBS=(yarn.lock)' >>"$R/main/.claude/issue-workflow.sh"
 ck '[{"name":"e2e","bucket":"pass"}]'
 eq "#79 a project glob is honoured" "$rc:$(printf '%s' "$out" | grep -c 'uncommitted')" "0:0"
 sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; rm -f "$R/main/.claude/issue-workflow.sh.bak" "$R/wt/yarn.lock"
-# an allowed dirty file the base merge would overwrite: git refuses to start the merge; prep says so (no "conflict")
+# an allowed dirty tracked file the base also changes: restored before the merge (#132 review), merged, verified
 (cd "$R/main" && echo a2 >a && q commit -qam a2 && q push -q origin main 2>/dev/null)
 echo 'WF_DIRTY_OK_GLOBS=(a)' >>"$R/main/.claude/issue-workflow.sh"; echo local >>"$R/wt/a"
 ck '[{"name":"e2e","bucket":"pass"}]'
-eq "#79 an allowed dirty file the base merge would overwrite: exit 64, names it, no conflict route" "$rc:$(printf '%s' "$out" | grep -c 'git refused to start: error: Your local changes to the following files would be overwritten by merge: a: restore or remove'):$(printf '%s' "$out" | grep -c 'merge conflict')" "64:1:0"
-sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; rm -f "$R/main/.claude/issue-workflow.sh.bak"; git -C "$R/wt" checkout -q -- a
+eq "#79 an allowed dirty file the base also changes: restored, merged, verified" "$rc:$(printf '%s' "$out" | grep -c '^restored a before the merge (allowed local change; the base changes it)$'):$(printf '%s' "$out" | grep -c verify-ok):$(cat "$R/wt/a")" "0:1:1:a2"
+sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; rm -f "$R/main/.claude/issue-workflow.sh.bak"
+# an allowed untracked file the base adds: git refuses to start the merge; prep says so (no "conflict")
+(cd "$R/main" && echo base >newf && q add newf && q commit -qm newf && q push -q origin main 2>/dev/null)
+echo 'WF_DIRTY_OK_GLOBS=(newf)' >>"$R/main/.claude/issue-workflow.sh"; echo local >"$R/wt/newf"
+ck '[{"name":"e2e","bucket":"pass"}]'
+eq "#79 an allowed untracked file the base merge would overwrite: exit 64, names it, no conflict route" "$rc:$(printf '%s' "$out" | grep -c 'git refused to start: error: The following untracked working tree files would be overwritten by merge: newf: restore or remove'):$(printf '%s' "$out" | grep -c 'merge conflict')" "64:1:0"
+sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; rm -f "$R/main/.claude/issue-workflow.sh.bak" "$R/wt/newf"
 # changes wf_install makes are not blamed on verify; the rerun skips
 (cd "$R/wt" && echo y >yarn.lock && q add yarn.lock && q commit -qm yarn && q push -q 2>/dev/null)
 (cd "$R/main" && echo '{}' >package.json && q add package.json && q commit -qm pkg && q push -q origin main 2>/dev/null)
