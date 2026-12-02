@@ -61,6 +61,7 @@ check "broken global: one stderr line naming the file" '[ "$(wc -l <"$T/err" | t
 reset
 bash "$S" get WF_NOPE >/dev/null 2>&1; eq "unknown name exits 1" "$?" 1
 bash "$S" frob >/dev/null 2>&1; eq "usage exits 64" "$?" 64
+check "usage prints the whole header (ends with the show/exit-64 line)" 'bash "$S" frob 2>&1 | grep -q "Exit 64: usage"'
 
 # wf_seconds: the digest cap as seconds
 . "$DIR/lib.sh"
