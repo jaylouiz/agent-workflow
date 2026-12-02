@@ -18,7 +18,7 @@
 #        an issue the PR closes, #<m> has no `decision-resolved D<k>` marker, no or several lines match, or the body
 #        changed since it was read; reads the body back after the write. A rerun on a line already deferred so: exit 0 (refused while another matching line is still open).
 #   merge-pr.sh prep <pr>
-#        refuse on a hold label, an open needs-decision, no `Closes #<n>` (opt-out: `No-issue: <reason>` or `Part of #<n>`), a
+#        refuse on a hold label, an open needs-decision, no `Closes #<n>` (opt-out: `No-issue: <reason>` or `Part of #<n>`; the rule is lib.sh wf_pr_links_issue, guard.sh uses it too), a
 #        failing review-check or a fix round without its delta-review (rounds.sh; subagent mode only: no round markers,
 #        no refusal; an unreadable round state refuses), or a PR worktree with uncommitted changes or untracked, not-ignored
 #        files (WF_DIRTY_OK_GLOBS and unchanged output of an earlier prep verify allowed; not checked on a rerun for the head it
@@ -187,9 +187,7 @@ review_check() { # review_check <body file> [route]
   printf '%b\n' "${problems#\\n}"; return 1
 }
 
-issues_of() { # issues_of <body file>: every issue a line-leading Closes/Fixes/Resolves reference closes
-  grep -Eio '^[[:space:]-]*(closes|fixes|resolves) +([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+' "$1" | grep -Eo '[0-9]+$'
-}
+issues_of() { wf_pr_closes "$1"; } # every issue a line-leading Closes/Fixes/Resolves reference closes (the rule: lib.sh)
 
 ci_state() { # ci_state <pr>: "pass" | "fail: <names>" | "pending: <names>"; fails closed (returns 1) on unreadable output
   local pr=$1 out err rows failed pending reported n name
@@ -545,8 +543,9 @@ case "$cmd" in
     cl_released_ok=0
     # (one awk reads the whole body: a grep -q after a pipe would SIGPIPE the writer, and pipefail fails the test)
     awk '/^## Review[[:space:]]*$/ { exit } /^Changelog: released-edit[[:space:]]*$/ { f = 1 } END { exit !f }' "$bodyf" && cl_released_ok=1
-    # A PR without an issue (e.g. the user's own PR added to a run) opts out with a line-leading `No-issue: <reason>`
-    [ -n "$issues" ] || grep -Eq '^(No-issue: [^[:space:]]|Part of +([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+)' "$bodyf" ||
+    # A PR without an issue (e.g. the user's own PR added to a run) opts out with a line-leading `No-issue: <reason>`; a partial PR
+    # says `Part of #<n>` (the one rule, with guard.sh: wf_pr_links_issue in lib.sh)
+    wf_pr_links_issue "$bodyf" ||
       stop="$stop\nPR body has no line-leading 'Closes #<n>' (or 'No-issue: <reason>' or 'Part of #<n>')"
     for n in $issues; do # every closed issue (a batch PR closes several); a failed lookup holds (fail closed)
       ilabels=$(gh issue view "$n" --json labels -q '.labels[].name') || die "gh issue view $n failed: cannot check holds"

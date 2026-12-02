@@ -52,6 +52,7 @@ issue 10 OPEN ready;                   pr 10 100 feat/10-d 'Closes #10\n\n## Rev
 issue 11 OPEN ready do-not-merge;      pr 11 110 feat/11-e 'Closes #11\n\n## Review\nroute: lead · by: sonnet\nlows: 0\n'
 issue 12 OPEN bug
 issue 13 OPEN needs-spec needs-direction
+issue 77 OPEN ready;                   pr 77 770 feat/770-p 'Summary.\nPart of #77\n'
 issue 15 OPEN ready;                   pr 15 150 feat/150-f 'Mentions #15 in passing.\n\nCloses #150\n'
 issue 16 OPEN needs-design;            q branch proto/16-sheet
 issue 17 OPEN ready needs-decision;    pr 17 170 feat/17-g 'Closes #17\n\n## Review\nroute: lead · by: sonnet\nlows: 0\n'
@@ -121,6 +122,7 @@ eq "a stage branch without a PR is named" "$(step 16)" "design lane=needs-design
 eq "a held merge waits for its decision" "$(step 17)" "skip waiting for a decision (decide.sh status) lane=ready pr=170 branch=feat/17-g"
 eq "Fixes owner/repo#n in a list closes" "$(step 18)" "lead lane=ready pr=180 branch=feat/18-h"
 eq "a batch PR closes its second issue too" "$(step 19)" "lead lane=ready pr=180 branch=feat/18-h"
+eq "a partial PR (Part of #n) is not a Closes: the issue still needs its own PR" "$(step 77)" "lead lane=ready"
 eq "route lead, finding still open after the lead's rounds: hold, no third fix round" "$(step 20)" "hold fix rounds used (lead: 2, used: 0) lane=ready pr=200 branch=feat/20-i"
 eq "AC11 a settled marker without a started one (a log from before): delta-review, never merge" "$(step 21)" "delta-review lane=ready pr=210 branch=fix/21-j round=1"
 eq "round 1 settled and its delta-review reopened a line (worker free text 'fix round 1' ignored): fix, not hold" "$(step 22)" "fix lane=ready pr=220 branch=fix/22-k round=2"

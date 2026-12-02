@@ -116,6 +116,37 @@ expect 2 "pr edit empty inline body" "gh pr edit 5 --body ''"
 expect 2 "pr edit fragment body" "gh pr edit 5 --body 'Review: ok'"
 printf 'No-issue: ad-hoc\n\n## Review\nok\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n' >"$T/noissue.md"
 expect 0 "pr edit No-issue body-file" "gh pr edit 5 --body-file $T/noissue.md"
+
+# The PR-issue link is one rule (lib.sh wf_pr_links_issue), shared with merge-pr.sh prep and plan.sh (#135): every form
+# gets the same verdict from the guard (pr create and whole-body pr edit) and from the lib function.
+. "$DIR/lib.sh"
+link_case() { # link_case <ok|bad> <label> <body, printf %b>
+  local want=$1 label=$2 f="$T/link-$RANDOM.md" gwant=0 lwant=0
+  { printf '%b\n\n' "$3"; printf '%s\n' "$ATTR"; } >"$f"
+  [ "$want" = ok ] || { gwant=2; lwant=1; }
+  expect "$gwant" "link $label: pr create" "gh pr create --title x --body-file $f"
+  expect "$gwant" "link $label: pr edit" "gh pr edit 5 --body-file $f"
+  wf_pr_links_issue "$f"; local got=$?; n=$((n + 1))
+  [ "$got" = "$lwant" ] || { fail=$((fail + 1)); echo "FAIL [link $label: wf_pr_links_issue] want $lwant got $got"; }
+}
+link_case ok "Closes" 'Closes #3'
+link_case ok "Fixes owner/repo#n" 'Summary\nFixes acme/widgets#3'
+link_case ok "bullet Closes" 'Summary\n- Closes #3'
+link_case ok "No-issue" 'No-issue: an own PR'
+link_case ok "Part of #n" 'Summary\nPart of #3'
+link_case ok "Part of owner/repo#n" 'Part of acme/widgets#3 (slice 2)'
+link_case bad "Part of mid-line" 'This is Part of #3.'
+link_case bad "quoted Part of" '> Part of #3'
+link_case bad "indented Part of" '  Part of #3'
+link_case bad "Part of without a number" 'Part of the epic\nPart of #x'
+link_case bad "closes mid-line" 'This closes #3 once merged.'
+link_case bad "Closes without a number" 'Closes the loop'
+link_case bad "No-issue without a reason" 'No-issue: '
+expect 2 "Part of: the block message names all three forms" "gh pr create --title x --body-file $T/no-closes.md"
+n=$((n + 1)); out=$(jq -n --arg c "gh pr create --title x --body-file $T/no-closes.md" --arg d "$T" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d}' | (cd "$T" && bash "$DIR/guard.sh") 2>&1)
+printf '%s' "$out" | grep -q "Part of #<n>" && printf '%s' "$out" | grep -q "No-issue" || { fail=$((fail + 1)); echo "FAIL [block message names Closes, Part of and No-issue]: $out"; }
+# no second copy of the rule in the checks that share it
+n=$((n + 1)); [ -z "$(grep -Fl '(closes|fixes|resolves)' "$DIR/guard.sh" "$DIR/merge-pr.sh" "$DIR/../skills/aw-coordinate/plan.sh")" ] || { fail=$((fail + 1)); echo "FAIL [a (closes|fixes|resolves) regex outside lib.sh]"; }
 expect 0 "issue edit good body-file" "gh issue edit 5 --body-file $T/plain.md"
 expect 0 "issue edit labels only" "gh issue edit 5 --add-label ready"
 expect 0 "issue edit body-file missing at hook time" "gh issue edit 5 --body-file /nonexistent/x.md"
