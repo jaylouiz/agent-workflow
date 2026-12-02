@@ -4,10 +4,12 @@
 # preview link the user opens later must still work. Servers started here are fully detached (their own session) and
 # registered; after a reboot or a crash `list` shows them `down` and `start` with the same arguments brings one back.
 #
-#   proto-serve.sh start <n[,m…]> <worktree> <port>   serve <worktree> (`npm run dev`, PORT=<port>) for issue(s) <n>
-#        (one prototype can serve several issues). The port must be outside the workers' range (WF_PORTS). Already
-#        listening on <port>: the running server is registered as is (adopted), not restarted. Waits up to
-#        $WF_PROTO_WAIT s (20) for the port; exit 1 when the server died at once (the log tail is printed).
+#   proto-serve.sh start <n[,m…]> <worktree> <port>   serve <worktree> (the project's WF_PROTO_CMD, default `npm run dev`,
+#        `{port}` in it replaced by <port>, PORT=<port> exported, cwd <worktree>) for issue(s) <n> (one prototype can
+#        serve several issues). The port must be outside the workers' range (WF_PORTS). Already listening on <port>:
+#        the running server is registered as is (adopted), not restarted. Waits up to $WF_PROTO_WAIT s (20) for the
+#        port; exit 1 when the server died at once (the log tail is printed) or came up on another port than <port>
+#        (stopped, not registered: the start command ignores the port).
 #   proto-serve.sh port <n>                     the preview port for issue <n>: the one it already has, else the first
 #                                               free one of WF_PROTO_PORTS (3111-3119), reserved at once (exit 3: none free)
 #   proto-serve.sh stop <n>                     drop issue <n> from its server; the last issue stops and unregisters it
@@ -21,7 +23,8 @@
 #
 # A port from `port` is only reserved (worktree `-`): `start` fills it in, `prune` frees it once the issue is closed or leaves design.
 # State: $WF_PROTO_DIR (default ~/.claude/proto-serve): servers.tsv (issues, repo, port, worktree, pid) and a log per
-# server (<first issue>.log). $WF_PROTO_CMD replaces `npm run dev` (tests use a dummy server).
+# server (<first issue>.log). WF_PROTO_CMD is a setting of the project's .claude/issue-workflow.sh (an exported value
+# wins; tests use a dummy server): for a dev server that does not read PORT, e.g. `npm --prefix ui run dev -- --port {port}`.
 # Exit: 0 ok, 1 a server did not start or could not be stopped, 64 usage.
 set -uo pipefail
 PATH=$PATH:/usr/sbin:/usr/bin:/bin # lsof lives in /usr/sbin; a minimal PATH (tests) lacks it
@@ -32,7 +35,6 @@ die() { echo "proto-serve.sh: $*" >&2; exit 64; }
 
 STATE=${WF_PROTO_DIR:-$HOME/.claude/proto-serve}
 REG=$STATE/servers.tsv
-CMD=${WF_PROTO_CMD:-npm run dev}
 WAIT=${WF_PROTO_WAIT:-20}
 TAB=$(printf '\t')
 
@@ -51,15 +53,19 @@ reg_put() { # reg_put <issues> <repo> <port> <worktree> <pid>: replace the entry
 }
 reg_drop() { [ -f "$REG" ] || return 0; awk -F'\t' -v p="$1" '$3 != p' "$REG" >"$REG.$$" && mv "$REG.$$" "$REG"; } # <port>
 
-launch() { # launch <issues> <worktree> <port>: print the pid of a server detached from this session (macOS has no setsid)
+unreg() { # unreg <port> <registry line that was there before the start>: drop the failed server; a port reserved by `port` stays reserved
+  if [ -n "$2" ] && [ "$(echo "$2" | cut -f4)" = - ]; then reg_put "$(echo "$2" | cut -f1)" "$(echo "$2" | cut -f2)" "$1" - 0; else reg_drop "$1"; fi
+}
+
+launch() { # launch <issues> <worktree> <port> <command>: print the pid of a server detached from this session (macOS has no setsid)
   mkdir -p "$STATE"
   python3 -I -c '
 import os, subprocess, sys
 wt, port, log, cmd = sys.argv[1:5]
 with open(log, "ab") as out:
-    p = subprocess.Popen(["sh", "-c", "exec " + cmd], cwd=wt, env=dict(os.environ, PORT=port),
+    p = subprocess.Popen(["sh", "-c", cmd], cwd=wt, env=dict(os.environ, PORT=port),
                          stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
-print(p.pid)' "$2" "$3" "$STATE/${1%%,*}.log" "$CMD"
+print(p.pid)' "$2" "$3" "$STATE/${1%%,*}.log" "$4"
 }
 
 await_up() { # await_up <pid> <port>: 0 listening, 1 the process died, 2 still starting after $WAIT s
@@ -70,6 +76,18 @@ await_up() { # await_up <pid> <port>: 0 listening, 1 the process died, 2 still s
     sleep 0.2; i=$((i + 1))
   done
   return 2
+}
+
+foreign_ports() { # foreign_ports <pid> <port>: the TCP ports the process group of <pid> listens on, other than <port>
+  lsof -nP -a -g "$1" -iTCP -sTCP:LISTEN -Fn 2>/dev/null | sed -n 's/^n.*:\([0-9][0-9]*\)$/\1/p' | awk -v p="$2" '$1 != p' | sort -un | tr '\n' ' '
+}
+stop_group() { # stop_group <pid>: a server this script just launched (its own session: pgid = pid) and its children
+  local i=0
+  [ "$(pgid_of "$1")" = "$1" ] || return 0
+  kill -TERM -- "-$1" 2>/dev/null
+  while [ "$i" -lt 25 ] && alive "$1"; do sleep 0.2; i=$((i + 1)); done
+  ! alive "$1" || kill -KILL -- "-$1" 2>/dev/null
+  return 0
 }
 
 in_wt() { # in_wt <pid> <worktree>: the process runs inside the worktree (its cwd), or its cwd cannot be read
@@ -97,7 +115,7 @@ kill_server() { # kill_server <port> <pid> <worktree>: our server and its childr
 
 cmd_start() {
   [ $# -eq 3 ] || die "usage: start <n[,m…]> <worktree> <port>"
-  local issues=$1 wt port=$3 repo pid lo hi cur
+  local issues=$1 wt port=$3 repo pid lo hi cur cmd other pat='{port}'
   [[ $issues =~ ^[0-9]+(,[0-9]+)*$ ]] || die "not an issue number (or comma list): $issues"
   [ -d "$2" ] || die "no such worktree: $2"; wt=$(cd "$2" && pwd -P)
   [[ $port =~ ^[0-9]+$ ]] && [ "$port" -ge 1024 ] && [ "$port" -le 65535 ] || die "not a port (1024-65535): $port"
@@ -115,13 +133,20 @@ cmd_start() {
     reg_put "$issues" "$repo" "$port" "$wt" "$pid"
     echo "serving #$issues on port $port (already running, pid $pid, registered)"; return 0
   fi
-  pid=$(launch "$issues" "$wt" "$port") || { echo "proto-serve: could not launch" >&2; return 1; }
+  cmd=${WF_PROTO_CMD//"$pat"/$port}
+  pid=$(launch "$issues" "$wt" "$port" "$cmd") || { echo "proto-serve: could not launch" >&2; return 1; }
   reg_put "$issues" "$repo" "$port" "$wt" "$pid"
   await_up "$pid" "$port"
   case $? in
     0) echo "serving #$issues on port $port (pid $pid, log $STATE/${issues%%,*}.log)" ;;
-    1) reg_drop "$port"; echo "proto-serve: server for #$issues died at once; log tail:" >&2; tail -n 15 "$STATE/${issues%%,*}.log" >&2; return 1 ;;
-    *) echo "serving #$issues on port $port (pid $pid, still starting after ${WAIT}s: check the log $STATE/${issues%%,*}.log)" ;;
+    1) unreg "$port" "$cur"; echo "proto-serve: server for #$issues died at once; log tail:" >&2; tail -n 15 "$STATE/${issues%%,*}.log" >&2; return 1 ;;
+    *) other=$(foreign_ports "$pid" "$port")
+       if [ -n "$other" ]; then
+         stop_group "$pid"; unreg "$port" "$cur"
+         echo "proto-serve: the server for #$issues listens on port ${other% } but not on $port (its start command ignores the port, or it is slower than WF_PROTO_WAIT=${WAIT}s; stopped, not registered). Pass the port in WF_PROTO_CMD (\`{port}\` is replaced, PORT is exported): $cmd" >&2
+         return 1
+       fi
+       echo "serving #$issues on port $port (pid $pid, still starting after ${WAIT}s: it must come up on port $port, so the start command has to take it, \`{port}\` or PORT; check the log $STATE/${issues%%,*}.log)" ;;
   esac
 }
 

@@ -67,7 +67,8 @@
 - variant lenses: <commands or checklists that push variants apart>
 - element look: <tool that hot-swaps element variants in the running app, if any>
 - build: <how UI is built, refinement verbs>
-- gate: <before/after review that must pass before a PR>
+- gate: <before/after review that must pass before a PR; the full tier, for a new or restructured surface (an isolated sub-agent where it is a long procedure)>
+- gate (light): <optional; the check for a state, style or content change of an existing component, e.g. light and dark screenshots against the design doc; absent: `gate` applies to every change>
 - polish / detector: <final pass and static detector command>
 - design records: <how pattern extraction and design-doc updates happen>
 

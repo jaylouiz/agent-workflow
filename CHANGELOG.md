@@ -18,6 +18,14 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 - Sprint, after the pilot (#127, #129): an AC self-check before `READY`, the profile's design-quality gate per sprint
   build, bug fixes in hardening may change visible state when named, a clear bug fix with nothing to taste goes classic,
   and hardening runs the full E2E gate once on its final head.
+- Preview start command (#138): `WF_PROTO_CMD` in `.claude/issue-workflow.sh` says how `proto-serve.sh start` launches a
+  preview (`{port}` is replaced by the port, `PORT` stays exported, default `npm run dev`), so a dev server in a
+  subfolder or one that ignores `PORT` gets one preview per issue. A server that comes up on another port than the
+  registered one is stopped with an error naming both, instead of a registry line that says `down`.
+- Design gate by size (#138): the profile's "Design quality" has an optional `gate (light)` for a state, style or
+  content change of an existing component, `gate` stays the full tier for a new or restructured surface. The PR body
+  names the tier (`Design gate: <full|light> · <why> · <result>`); the worker brief no longer names a tool, so the
+  profile's slot decides.
 
 ### Fixed
 
