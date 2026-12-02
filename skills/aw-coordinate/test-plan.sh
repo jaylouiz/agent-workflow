@@ -64,6 +64,9 @@ issue 45 OPEN ready sprint;            jq -n '[{number: 450, headRefName: "feat/
 issue 46 OPEN needs-design sprint
 issue 90 OPEN ready sprint;            pr 90 900 feat/90-b 'Closes #90\nCloses #91\nSprint: next\n'
 issue 91 OPEN ready on-hold
+issue 97 OPEN ready sprint;            pr 97 970 feat/97-b 'Closes #97\nCloses #98\nCloses #99\nSprint: next\n'
+issue 98 OPEN
+issue 99 CLOSED ready on-hold
 issue 92 OPEN ready sprint;            pr 92 920 feat/92-b 'Closes #92\nCloses #93\nSprint: next\n'
 issue 93 OPEN ready
 issue 94 OPEN ready sprint;            pr 94 940 feat/94-b 'Closes #94\nCloses #95\nSprint: next\n'
@@ -103,7 +106,8 @@ eq "a hold label on the sprint PR itself holds the sprint merge" "$(step 45)" "s
 eq "a sprint member routed to Design gets its design stage" "$(step 46)" "design lane=needs-design"
 eq "a batch sprint PR whose other issue is on hold is skipped" "$(step 90)" "skip merge held: label on-hold (#91) lane=ready pr=900 branch=feat/90-b"
 eq "a batch sprint PR whose other issues are clear is merged" "$(step 92)" "sprint lane=ready pr=920 branch=feat/92-b"
-eq "a batch sprint PR with an unreadable other issue is not merged" "$(step 94)" "skip merge held: label unreadable (#95) lane=ready pr=940 branch=feat/94-b"
+eq "a batch sprint PR with an unreadable other issue is not merged" "$(step 94)" "skip merge held: could not read #95 lane=ready pr=940 branch=feat/94-b"
+eq "a batch with an unlabelled issue and a closed held one is merged" "$(step 97)" "sprint lane=ready pr=970 branch=feat/97-b"
 eq "needs-decision on the sprint PR itself holds the merge" "$(step 96)" "skip merge held: label needs-decision lane=ready pr=960 branch=feat/96-w"
 eq "Sprint: inside a line is no marker" "$(step 43)" "lead lane=ready pr=430 branch=feat/43-u"
 eq "route reviewer, not reviewed yet (CRLF body)" "$(step 8)" "review lane=ready pr=80 branch=fix/8-b"
