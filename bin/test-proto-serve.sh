@@ -111,6 +111,40 @@ bash "$P" stop 802 >/dev/null 2>&1
 kill -0 "$SL" 2>/dev/null; eq "stop leaves a stale pid that now belongs to another process" $? 0
 kill "$SL" 2>/dev/null; : >"$REG"
 
+# the start command is the project's: {port} replaced, a compound command, a server that ignores the port, a slow one
+D=$(free_port); E=$(free_port); G=$(free_port); PORTS="$PORTS $D $E $G"; mkdir -p "$T/wt-a/sub"
+export WF_PROTO_CMD='python3 "$DUMMY_SERVER" {port}'
+bash "$P" start 1001 "$T/wt-a" "$D" >/dev/null 2>&1; eq "{port} command: first server starts" $? 0
+bash "$P" start 1002 "$T/wt-b" "$E" >/dev/null 2>&1; eq "{port} command: second server starts next to it" $? 0
+[ -n "$(up "$D")" ] && [ -n "$(up "$E")" ]; eq "{port} command: both listen" $? 0
+eq "{port} command: two registry lines" "$(count)" 2
+bash "$P" stop 1001 >/dev/null 2>&1
+[ -z "$(up "$D")" ] && [ -n "$(up "$E")" ]; eq "stopping one preview leaves the other up" $? 0
+bash "$P" stop 1002 >/dev/null 2>&1
+export WF_PROTO_CMD='cd sub && python3 "$DUMMY_SERVER" "$PORT"'
+bash "$P" start 1003 "$T/wt-a" "$D" >/dev/null 2>&1; eq "compound command: starts" $? 0
+eq "compound command: serves from the subfolder" "$(lsof -a -p "$(up "$D")" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')" "$T/wt-a/sub"
+bash "$P" stop 1003 >/dev/null 2>&1; eq "compound command: stop closes the port" "$(up "$D")" ""
+export WF_PROTO_CMD='python3 "$DUMMY_SERVER" '"$G"
+WF_PROTO_WAIT=2 bash "$P" start 1004 "$T/wt-a" "$D" >"$T/out" 2>&1; eq "a server that ignores the port: start exits 1" $? 1
+grep -q "listens on port $G but not on $D" "$T/out"; eq "ignores the port: names the port it opened" $? 0
+grep -q '{port}' "$T/out"; eq "ignores the port: says how to pass it" $? 0
+eq "ignores the port: nothing registered" "$(count)" 0
+eq "ignores the port: the stray server is stopped" "$(up "$G")" ""
+export WF_PROTO_CMD='exec sleep 30'
+WF_PROTO_WAIT=1 bash "$P" start 1005 "$T/wt-a" "$D" >"$T/out" 2>&1; eq "a server not listening yet: still starting, exit 0" $? 0
+grep -q "still starting" "$T/out"; eq "still starting: says so" $? 0
+grep -q "has to take it" "$T/out"; eq "still starting: names the start command's job" $? 0
+eq "still starting: registered" "$(count)" 1
+bash "$P" stop 1005 >/dev/null 2>&1; eq "still starting: stop ends it and unregisters" "$(count)" 0
+# without the env var the project's config decides
+export WF_PROTO_CMD='python3 "$DUMMY_SERVER" "$PORT"'
+R=$T/cfg-repo; mkdir -p "$R/.claude"; git init -q "$R"
+printf '%s\n' "WF_PROTO_CMD='cd sub && python3 \"\$DUMMY_SERVER\" {port}'" >"$R/.claude/issue-workflow.sh"; mkdir -p "$R/sub"
+(cd "$R" && env -u WF_PROTO_CMD bash "$P" start 1006 "$R" "$D" >/dev/null 2>&1); eq "config command: starts" $? 0
+eq "config command: the project's command ran (cwd is its subfolder)" "$(lsof -a -p "$(up "$D")" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')" "$R/sub"
+bash "$P" stop 1006 >/dev/null 2>&1; eq "config command: stopped" "$(count)$(up "$D")" 0
+
 # port: reserves a preview port per issue (stable, distinct, skipped when taken), start fills it in, prune frees stale ones
 X=$(free_port); export WF_PROTO_PORTS="$X-$((X + 2))"
 eq "port: first free port of the range" "$(bash "$P" port 901)" "$X"

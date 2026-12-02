@@ -122,6 +122,12 @@ oi=$(bash "$DIR/spec.sh" lead 21 --runner subagent --branch feat/21-x --interact
 check "subagent interactive: every choice parks" 'printf "%s" "$oi" | grep -qF "becomes a decision request, one-way or not" && ! printf "%s" "$oi" | grep -qF "preamble"'
 ob=$(bash "$DIR/spec.sh" lead 21 --runner subagent --branch feat/21-x --batch 22,23 --ledger "$T/ledger3" 2>&1)
 check "subagent batch and port lines are kept" 'printf "%s" "$ob" | grep -qF "also #22, #23" && printf "%s" "$ob" | grep -q "^PORT=39101$"'
+# the design gate is the profile's, sized by the change's tier; the brief names no tool (#138)
+for rn in orca subagent; do
+  og=$(bash "$DIR/spec.sh" lead 21 --runner $rn --branch feat/21-x --no-port --ledger "$T/ledger" 2>&1)
+  check "$rn lead: the design gate is the profile's, by tier" 'printf "%s" "$og" | grep -qF "Design gate: <full|light> · <why> · <result>" && printf "%s" "$og" | grep -qF "\"gate (light)\""'
+  check "$rn lead: the brief names no design tool" '! printf "%s" "$og" | grep -qiF "impeccable"'
+done
 bash "$DIR/spec.sh" lead 21 --runner subagent --no-port --ledger "$T/ledger" >"$T/o" 2>"$T/err"; rc=$?
 check "subagent without --branch: exit 64, names the flag, no brief" '[ $rc = 64 ] && grep -q -- "--branch" "$T/err" && [ ! -s "$T/o" ]'
 bash "$DIR/spec.sh" lead 21 --runner cloud --branch b --no-port --ledger "$T/ledger" >/dev/null 2>&1; rc=$?

@@ -5,8 +5,8 @@
 wf_root() { ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || ROOT=$PWD; }
 
 # Every setting settings.sh reports, in its order. Any of them may go in the global file or the repo config.
-WF_SETTINGS="WF_MODEL_DEFAULT WF_MODEL_STRONG WF_MODEL_FAST WF_MODEL_HEAVY WF_MAX_WORKERS WF_DIGEST_CAP WF_COMMENT_CAP WF_ISSUE_LOG_DIR WF_NO_WAIT_CI WF_PREP_SKIP_DISJOINT WF_PORTS WF_PROTO_PORTS WF_RISK_GLOBS WF_IGNORE_GLOBS WF_DIRTY_OK_GLOBS WF_REGEN_GLOBS WF_REVIEW_LINES WF_HOLD_LABELS WF_PHASE_LABELS WF_PR_ATTRIBUTION WF_SPRINT WF_REQUIRED_CHECKS WF_CHECKS_TSV WF_INSTALL_GLOBAL_RULES WF_INSTALL_DEV WF_INSTALLED_REV"
-WF_ENV_SETTINGS="WF_COMMENT_CAP WF_ISSUE_LOG_DIR WF_PORTS WF_PROTO_PORTS" # an exported value wins over both files (WF_REPO is read where used)
+WF_SETTINGS="WF_MODEL_DEFAULT WF_MODEL_STRONG WF_MODEL_FAST WF_MODEL_HEAVY WF_MAX_WORKERS WF_DIGEST_CAP WF_COMMENT_CAP WF_ISSUE_LOG_DIR WF_NO_WAIT_CI WF_PREP_SKIP_DISJOINT WF_PORTS WF_PROTO_PORTS WF_PROTO_CMD WF_RISK_GLOBS WF_IGNORE_GLOBS WF_DIRTY_OK_GLOBS WF_REGEN_GLOBS WF_REVIEW_LINES WF_HOLD_LABELS WF_PHASE_LABELS WF_PR_ATTRIBUTION WF_SPRINT WF_REQUIRED_CHECKS WF_CHECKS_TSV WF_INSTALL_GLOBAL_RULES WF_INSTALL_DEV WF_INSTALLED_REV"
+WF_ENV_SETTINGS="WF_COMMENT_CAP WF_ISSUE_LOG_DIR WF_PORTS WF_PROTO_PORTS WF_PROTO_CMD" # an exported value wins over both files (WF_REPO is read where used)
 
 # The hold label that stops everything: no stage starts (decide.sh resume prints `held`) and no merge (merge-pr.sh prep).
 # The other WF_HOLD_LABELS hold a merge only. A fixed name, not a setting: board clients write it (docs/contract.md).
@@ -29,6 +29,7 @@ wf_defaults() {
   WF_PREP_SKIP_DISJOINT=1
   WF_PORTS=3101-3105
   WF_PROTO_PORTS=3111-3119
+  WF_PROTO_CMD="npm run dev" # how a prototype preview starts (proto-serve.sh); {port} is replaced by the preview port
   WF_RISK_GLOBS=()
   WF_IGNORE_GLOBS=(package-lock.json)
   WF_DIRTY_OK_GLOBS=(package-lock.json)
