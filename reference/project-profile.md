@@ -128,7 +128,7 @@
 <!-- Optional: only a project that sprints (reference/sprint.md). WF_SPRINT sets the coordinator's default, a run's
      "als Sprint" / "ohne Sprint" overrides it; without this section no run sprints. /aw-setup drafts it. -->
 - integration branch: <e.g. next; never deployed; created from the default branch at each sprint start>
-- light checks: <what a sprint build runs, e.g. lint, typecheck, unit tests for logic and risk areas, one smoke E2E; how hooks and the gate recognise a PR into the integration branch>
+- light checks: <what a sprint build runs, e.g. lint, typecheck, unit tests for logic and risk areas, one smoke E2E; how hooks and the gate recognise a PR into the integration branch; optionally the design-quality gate (rendered scan, design review/critique): it then runs per sprint build and hardening runs one final pass>
 - deferred: <what waits for hardening, e.g. visual baselines, other viewports, the design gate, the copy pass, the review>
 - test build: <one command that builds origin/<integration branch> in a worktree of its own and installs the test app; how long it takes>
 - hardening checklist: <the project's steps beyond its full Verification, e.g. a migration or backward-compatible read for a changed persisted shape>
