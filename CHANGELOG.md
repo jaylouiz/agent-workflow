@@ -19,6 +19,12 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
   build, bug fixes in hardening may change visible state when named, a clear bug fix with nothing to taste goes classic,
   and hardening runs the full E2E gate once on its final head.
 
+### Fixed
+
+- The scripts find their siblings when called through the skill link (#131): `plan.sh` said "round state unreadable",
+  `spec.sh design` found no preview port and `proto-serve.sh` was not found whenever a `bin/` sat next to the link root
+  (`~/.claude/bin`). Every script now resolves its own directory physically.
+
 ## [2.2.0] - 2026-11-29
 
 ### Added

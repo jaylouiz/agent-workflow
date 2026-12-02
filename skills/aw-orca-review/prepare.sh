@@ -6,7 +6,7 @@
 # Sections: releases in range, release-note lines matching the touchpoints, guide diff and --help diffs against
 # snapshot/ (taken by snapshot.sh at the last review), touchpoint locations. Written atomically (tmp + mv).
 set -uo pipefail
-DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$DIR/lib.sh"
 
 from="" to="" out=""

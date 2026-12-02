@@ -63,7 +63,7 @@
 #        `gh repo view` there. -R and -C together must name the same repo. File arguments stay relative to the caller's directory.
 # Project facts: <repo>/.claude/issue-workflow.sh (template: agent-workflow reference/project-config.sh).
 set -uo pipefail
-DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=lib.sh
 . "$DIR/lib.sh"
 die() { echo "merge-pr.sh: $*" >&2; exit 64; }
