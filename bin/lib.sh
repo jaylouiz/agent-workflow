@@ -92,7 +92,7 @@ wf_seconds() { # wf_seconds <2h | 90m | 300s | 300>: seconds; fails (quietly) on
 # ORCA_MIN: below it install.sh --check and the /aw-coordinate preflight warn (they never block).
 # ORCA_TESTED: the Orca version the workflow was last reviewed against, read from the snapshot /aw-orca-review
 # commits (empty when the file cannot be reached).
-# GH_MIN: the gh release that added `--attach` to `gh issue comment` (screenshots in Design rounds and Look comments).
+# GH_MIN: below it install.sh --check, the /aw-coordinate preflight and `settings.sh profile` (UI profiles) warn (wf_gh_note); the gh release that added `--attach` to `gh issue comment` (screenshots in Design rounds and Look comments).
 ORCA_MIN=1.4.269
 GH_MIN=2.99.0
 ORCA_TESTED=""
@@ -127,6 +127,14 @@ wf_orca_note() { # one line when the installed Orca is older than ORCA_MIN; noth
   [ -n "$v" ] || return 0
   wf_version_lt "$v" "$ORCA_MIN" || return 0
   echo "Orca $v is older than the supported minimum $ORCA_MIN (tested with ${ORCA_TESTED:-a newer version}): update Orca, /aw-coordinate relies on commands and messages of $ORCA_MIN."
+}
+
+wf_gh_note() { # one line when the installed gh is older than GH_MIN; nothing otherwise (no gh, no readable version)
+  local v
+  v=$(wf_tool_version gh)
+  [ -n "$v" ] || return 0
+  wf_version_lt "$v" "$GH_MIN" || return 0
+  echo "gh $v is older than $GH_MIN: \`gh issue comment --attach\` (screenshots in design rounds and Look comments) needs $GH_MIN; update gh (the skills name a fallback without --attach)."
 }
 
 wf_main_root() { # the main checkout (first worktree), wherever the script runs from

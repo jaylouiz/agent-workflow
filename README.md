@@ -33,7 +33,7 @@ A question only you can answer **parks** the issue as a comment. Answer there an
 - macOS: `brew install gh jq python`; the system `bash` and `git` do.
 - Linux: `sudo apt install jq python3 lsof`, and `gh` from [GitHub's apt/rpm repository](https://github.com/cli/cli/blob/trunk/docs/install_linux.md) (distribution packages are older than `GH_MIN`); `lsof` is only for prototype previews.
 - `bash install.sh --check` (in your clone) checks all of it and changes nothing. CI runs the test suite on macOS and Ubuntu.
-- Optional, not shipped here: `/ui-canvas`, `harvesting-session-knowledge` and the Impeccable plugin. `/code-review` is built into Claude Code. A step whose tool is missing is skipped or reported, or takes the fallback its skill names.
+- Optional, not shipped here: `/ui-canvas`, `prototype`, `harvesting-session-knowledge` and the Impeccable plugin. `/code-review` is built into Claude Code. A step whose tool is missing is skipped, reported or falls back as its skill says.
 
 ## Without and with Orca
 

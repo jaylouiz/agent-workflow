@@ -56,6 +56,14 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
   `bin/lib.sh` (line-leading `Closes`/`Fixes`/`Resolves`, `No-issue:` or `Part of`) used by the guard, `prep` and
   `plan.sh`. A `Closes #<n>` in the middle of a line no longer passes the guard (it already failed `prep`).
 
+### Changed
+
+- New-repo onboarding fails early instead of stalling (#137): `settings.sh profile` names the UI sections a UI profile
+  lacks and warns when `gh` is older than `GH_MIN` (also in the `/aw-coordinate` preflight); the skills name a fallback
+  without `gh issue comment --attach`; `install.sh --check` lists the `prototype` skill; `merge-pr.sh prep` refuses a
+  space-separated `WF_REQUIRED_CHECKS` (it is comma-separated) instead of waiting; `preflight.sh --repo <owner/name>`
+  stops a session in another repo than the input names and subagent mode prints the session repo.
+
 ## [2.2.0] - 2026-11-29
 
 ### Added

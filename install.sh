@@ -109,16 +109,14 @@ requirements() {
   need lsof optional "prototype preview servers: brew install lsof or sudo apt install lsof"
   need shellcheck optional "lint for changed scripts: brew install shellcheck or sudo apt install shellcheck"
   if command -v gh >/dev/null 2>&1 && ! gh auth status >/dev/null 2>&1; then say "  warn     gh is not logged in: gh auth login"; fi
-  local note v
-  v=$(wf_tool_version gh)
-  if [ -n "$v" ] && wf_version_lt "$v" "$GH_MIN"; then
-    say "  warn     gh $v is older than $GH_MIN: \`gh issue comment --attach\` (screenshots in design rounds and Look comments) needs $GH_MIN; update gh"
-  fi
+  local note
+  note=$(wf_gh_note); [ -z "$note" ] || say "  warn     $note"
   note=$(wf_orca_note); [ -z "$note" ] || say "  warn     $note"
   note=$(config_dir_note); [ -z "$note" ] || say "  warn     $note"
   say "External skills (not shipped here; a step whose tool is missing is skipped or reported)"
   external code-review "the review step; built into current Claude Code (type /code-review to see it), else a plugin"
   external ui-canvas "canvas sketches in /aw-ui-design (optional)"
+  external prototype "the coded prototype of design rounds in /aw-ui-design (optional; UI projects)"
   external impeccable "the design gate of UI projects (optional)"
 }
 external() { # external <name> <what for>: found / not found in the config dir's skills/ and plugins/; a note, never a failure

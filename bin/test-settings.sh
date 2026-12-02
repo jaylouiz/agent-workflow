@@ -61,6 +61,7 @@ check "broken global: one stderr line naming the file" '[ "$(wc -l <"$T/err" | t
 reset
 bash "$S" get WF_NOPE >/dev/null 2>&1; eq "unknown name exits 1" "$?" 1
 bash "$S" frob >/dev/null 2>&1; eq "usage exits 64" "$?" 64
+check "usage prints the whole header (ends with the show/exit-64 line)" 'bash "$S" frob 2>&1 | grep -q "Exit 64: usage"'
 
 # wf_seconds: the digest cap as seconds
 . "$DIR/lib.sh"
@@ -135,6 +136,33 @@ printf '# p\n\n<!-- profile-template: %s -->\n\n## Big\n\nFull text: .claude/iss
 rm -f "$R/.claude/issue-workflow/big.md"
 eq "pointer without suffix, quoted convention: silent" "$(bash "$S" profile "$P")" ""
 rm -rf "$R/.claude/issue-workflow"
+# #137: a UI profile names the non-optional UI sections it lacks; a non-UI profile stays silent; gh note for UI profiles only
+mkdir -p "$T/ghold" "$T/ghnew"
+printf '#!/bin/sh\necho "gh version 2.50.0 (2026-01-01)"\n' >"$T/ghold/gh"; printf '#!/bin/sh\necho "gh version 2.200.0 (2026-01-01)"\n' >"$T/ghnew/gh"; chmod +x "$T/ghold/gh" "$T/ghnew/gh"
+GH_MIN=$(sed -n 's/^GH_MIN=//p' "$DIR/lib.sh")
+printf '# p\n\n<!-- profile-template: %s -->\n\n## Labels\n\n- a\n' "$want" >"$P"
+eq "non-UI profile (no UI section, detect says no): silent, also with an old gh" "$(PATH="$T/ghold:$PATH" bash "$S" profile "$P")" ""
+printf '# p\n\n<!-- profile-template: %s -->\n\n## Labels\n\n- a\n\n## Design quality\n<!-- ui -->\n\n- brief: x\n\n## Screenshots\n<!-- ui -->\n\n- tool: y\n' "$want" >"$P"
+out=$(PATH="$T/ghnew:$PATH" bash "$S" profile "$P")
+check "UI profile missing Components and Prototype: one line naming them" '[ "$(printf "%s\n" "$out" | wc -l | tr -d " ")" = 1 ] && printf "%s" "$out" | grep -q "^UI profile without the section(s) Components, Prototype: .*run /aw-setup update"'
+check "optional UI sections (Copy, Pattern check, Design feedback, Canvas) are not reported" '! printf "%s" "$out" | grep -q -e Copy -e "Pattern check" -e Canvas -e "Design feedback"'
+out=$(PATH="$T/ghold:$PATH" bash "$S" profile "$P")
+check "UI profile with an old gh: the gh note too, naming both versions" 'printf "%s\n" "$out" | grep -q "^gh 2.50.0 is older than $GH_MIN: .*--attach"'
+printf '# p\n\n<!-- profile-template: %s -->\n\n## Design quality\n<!-- ui -->\n\n## Components\n<!-- ui -->\n\n## Screenshots\n<!-- ui -->\n\n## Prototype\n\nFull text: .claude/issue-workflow/proto.md (read when: design)\n' "$want" >"$P"
+mkdir -p "$R/.claude/issue-workflow"; : >"$R/.claude/issue-workflow/proto.md"
+eq "UI profile with every non-optional section (a pointer section counts): silent with a new gh" "$(PATH="$T/ghnew:$PATH" bash "$S" profile "$P")" ""
+rm -rf "$R/.claude/issue-workflow"
+printf '# p\n\n<!-- profile-template: %s -->\n\n## Labels\n\n- a\n' "$want" >"$P"
+printf '{"dependencies":{"react":"1"}}\n' >"$R/package.json"
+check "detect says ui: yes and the profile has no UI section: reported" 'bash "$S" profile "$P" | grep -q "^UI profile without the section(s) Design quality, Components, Screenshots, Prototype"'
+rm -f "$R/package.json"
+# wf_gh_note: older, equal, newer, missing
+gn() { PATH="$1:$PATH" bash -c ". \"$DIR/lib.sh\"; wf_gh_note"; }
+check "wf_gh_note: older names both versions" 'gn "$T/ghold" | grep -q "^gh 2.50.0 is older than $GH_MIN:"'
+eq "wf_gh_note: newer is silent" "$(gn "$T/ghnew")" ""
+mkdir -p "$T/ghmin"; printf '#!/bin/sh\necho "gh version %s"\n' "$GH_MIN" >"$T/ghmin/gh"; chmod +x "$T/ghmin/gh"
+eq "wf_gh_note: equal to GH_MIN is silent" "$(gn "$T/ghmin")" ""
+eq "wf_gh_note: no gh is silent" "$(PATH="/usr/bin:/bin" bash -c ". \"$DIR/lib.sh\"; command -v gh >/dev/null && exit 0; wf_gh_note")" ""
 # show ends with the check for the repo's own profile
 printf '# p\n\n## Labels\n' >"$R/.claude/issue-workflow.md"
 check "show prints the version line" 'bash "$S" show | grep -q "^profile older than the template"'

@@ -96,6 +96,19 @@ eq "several names, trimmed, glob chars literal, trailing comma" "$rc:$(printf '%
 ck '[{"name":"CI / quality","bucket":"pass"}]'
 eq "second required name missing waits" "$rc:$(printf '%s' "$out" | grep -c 'build \[linux\](not reported)')" "2:1"
 sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; rm -f "$R/main/.claude/issue-workflow.sh.bak" "$R/main/build l"; rmdir "$R/main/b"
+# #137: a space-separated list is one name no check reports, but its parts are reported names: refused, not waited on
+echo 'WF_REQUIRED_CHECKS="lint e2e"' >>"$R/main/.claude/issue-workflow.sh"
+ck '[{"name":"lint","bucket":"pass"},{"name":"e2e","bucket":"pending"}]'
+eq "space-separated list: NOT READY naming the comma form, no WAIT" "$rc:$(printf '%s' "$out" | grep -c 'NOT READY #7'):$(printf '%s' "$out" | grep -c 'names `lint e2e`.*comma-separated (e.g. `lint,e2e`)'):$(printf '%s' "$out" | grep -c WAIT)" "1:1:1:0"
+ck '[{"name":"lint","bucket":"pass"}]'
+eq "space-separated list, one part unreported: still waits (names appear with the checks)" "$rc:$(printf '%s' "$out" | grep -c 'WAIT #7')" "2:1"
+sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; rm -f "$R/main/.claude/issue-workflow.sh.bak"
+echo 'WF_REQUIRED_CHECKS="CI / quality"' >>"$R/main/.claude/issue-workflow.sh"
+ck '[{"name":"CI","bucket":"pass"},{"name":"/","bucket":"pass"},{"name":"quality","bucket":"pass"}]'
+eq "a name with spaces whose parts are reported checks but that is not itself reported: refused" "$rc" 1
+ck '[{"name":"CI / quality","bucket":"pass"},{"name":"CI","bucket":"pass"},{"name":"quality","bucket":"pass"}]'
+eq "a name with spaces that is reported: fine" "$rc:$(printf '%s' "$out" | grep -c '^ready:')" "0:1"
+sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; rm -f "$R/main/.claude/issue-workflow.sh.bak"
 ck 'not json'
 eq "unreadable output fails closed" "$rc" 64
 sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; rm -f "$R/main/.claude/issue-workflow.sh.bak"

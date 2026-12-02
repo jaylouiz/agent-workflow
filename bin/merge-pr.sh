@@ -44,7 +44,8 @@
 #        WAIT); then reads the checks of the head it leaves (WF_REQUIRED_CHECKS): failed or cancelled = NOT READY (exit 1; a
 #        failed check of a head prep replaced is not read), pending or a required check not reported yet, or (without
 #        WF_REQUIRED_CHECKS) a workflow run of the head not completed = "WAIT #<pr>: CI pending: <names>" (exit 2, rerun
-#        prep later). Prints "ready: gh pr merge <pr> --merge".
+#        prep later); a required name no check reports whose space-separated parts are all reported checks (a space-separated list:
+#        the names are comma-separated) = NOT READY (exit 1), naming the comma form. Prints "ready: gh pr merge <pr> --merge".
 #        Warns when the cwd is inside the PR's worktree (cleanup after the merge removes it).
 #   merge-pr.sh after <pr> "<summary>"
 #        PR must be merged: print its gate row (WF_CHECKS_TSV), wf_after_merge (none defined: fast-forward the main
@@ -196,8 +197,21 @@ review_check() { # review_check <body file> [route]
 
 issues_of() { wf_pr_closes "$1"; } # every issue a line-leading Closes/Fixes/Resolves reference closes (the rule: lib.sh)
 
-ci_state() { # ci_state <pr>: "pass" | "fail: <names>" | "pending: <names>"; fails closed (returns 1) on unreadable output
-  local pr=$1 out err rows failed pending reported n name
+space_list_of_reported() { # space_list_of_reported <name> <rows>: success when <name> splits on whitespace into 2 or more
+  # parts that are all names of a reported check (rows: "<name>\t<bucket>")
+  local part k=0 IFS=$' \t\n'
+  set -f
+  for part in $1; do # no globbing: the parts stay literal
+    k=$((k + 1))
+    printf '%s\n' "$2" | CK=$part awk -F'\t' '$1==ENVIRON["CK"]{f=1} END{exit !f}' || { set +f; return 1; }
+  done
+  set +f
+  [ "$k" -ge 2 ]
+}
+
+ci_state() { # ci_state <pr>: "pass" | "fail: <names>" | "pending: <names>" | "invalid: <WF_REQUIRED_CHECKS name>" (a required
+  # name no check reports whose space-separated parts all are reported names: the list is comma-separated); fails closed (returns 1) on unreadable output
+  local pr=$1 out err rows failed pending invalid reported n name
   err=$(mktemp)
   out=$(gh pr checks "$pr" --json name,bucket 2>"$err")
   if ! printf '%s' "$out" | jq -e 'type == "array"' >/dev/null 2>&1; then
@@ -206,7 +220,7 @@ ci_state() { # ci_state <pr>: "pass" | "fail: <names>" | "pending: <names>"; fai
   fi
   rm -f "$err"
   rows=$(jq -r '.[] | "\(.name)\t\(.bucket)"' <<<"$out")
-  failed=""; pending=""
+  failed=""; pending=""; invalid=""
   if [ -n "${WF_REQUIRED_CHECKS:-}" ]; then
     local IFS=,
     set -f # comma-separated names; no globbing: "build [linux]" stays literal
@@ -216,7 +230,8 @@ ci_state() { # ci_state <pr>: "pass" | "fail: <names>" | "pending: <names>"; fai
       case " $name" in
         *" fail "*|*" cancel "*) failed="$failed $n" ;;
         *" pending "*) pending="$pending $n" ;;
-        " ") pending="$pending $n(not reported)" ;;
+        " ") pending="$pending $n(not reported)"
+             if [ -z "$invalid" ] && space_list_of_reported "$n" "$rows"; then invalid=$n; fi ;;
       esac
     done
     set +f
@@ -224,7 +239,7 @@ ci_state() { # ci_state <pr>: "pass" | "fail: <names>" | "pending: <names>"; fai
     failed=$(printf '%s\n' "$rows" | awk -F'\t' '$2=="fail"||$2=="cancel"{printf " %s", $1}')
     pending=$(printf '%s\n' "$rows" | awk -F'\t' '$2=="pending"{printf " %s", $1}')
   fi
-  if [ -n "$failed" ]; then echo "fail:$failed"; elif [ -n "$pending" ]; then echo "pending:$pending"; else echo pass; fi
+  if [ -n "$invalid" ]; then echo "invalid: $invalid"; elif [ -n "$failed" ]; then echo "fail:$failed"; elif [ -n "$pending" ]; then echo "pending:$pending"; else echo pass; fi
 }
 
 check_rows() { # check_rows <pr>: "<workflow>\t<name>" per check GitHub reports on the PR head (workflow empty for checks of
@@ -861,6 +876,7 @@ case "$cmd" in
     fi
     ci=$(ci_state "$pr") || die "cannot read CI checks of PR #$pr after the push"
     case "$ci" in
+      invalid:*) printf 'NOT READY #%s:\nWF_REQUIRED_CHECKS names `%s`, which no check of this PR reports, but its parts are reported checks: the names are comma-separated (e.g. `%s`); fix .claude/issue-workflow.sh\n' "$pr" "${ci#invalid: }" "$(printf '%s' "${ci#invalid: }" | sed 's/  */,/g')"; exit 1 ;;
       fail:*) printf 'NOT READY #%s:\nCI: failed check(s):%s\n' "$pr" "${ci#fail:}"; exit 1 ;;
       pending:*) if [ "${WF_NO_WAIT_CI:-0}" = 1 ]; then printf 'note: CI pending:%s, not waited for (WF_NO_WAIT_CI=1)\n' "${ci#pending:}"
                  else printf 'WAIT #%s: CI pending:%s (rerun prep when it is done)\n' "$pr" "${ci#pending:}"; exit 2; fi ;;
