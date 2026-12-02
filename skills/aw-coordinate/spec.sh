@@ -102,6 +102,7 @@ repo=$repo_arg
 [ -n "$repo" ] || repo=$(cd "$ledger" && wf_repo_slug 2>/dev/null) || repo=$(wf_repo_slug) || repo=""
 title=$(gh issue view "$n" ${repo:+-R "$repo"} --json title -q .title 2>/dev/null) || title="(title unavailable)"
 decide="~/.claude/agent-workflow/bin/decide.sh"
+repoarg=""; [ -z "$repo_arg" ] || repoarg=" --repo $repo_arg" # the helper briefs of a cross-repo issue carry it on
 [ -z "$repo" ] || decide="WF_REPO=$repo $decide"
 if [ $interactive = 1 ]; then
   if [ "$runner" = subagent ]; then
@@ -115,7 +116,7 @@ fi
 
 TITLE=$title N=$n STAGE=$stage TIER=$tier MODEL=$model BRANCH=$branch PR=${pr:-"(see issue)"} WT=${wt:-"(this worktree)"} \
 PROTO_PORT=${proto:-none} MODEL_STRONG=$WF_MODEL_STRONG MODEL_FAST=$WF_MODEL_FAST PORT=${port:-"(none: no dev server for this stage)"} LEDGER=$ledger BINDIR="~/.claude/agent-workflow/bin" DECIDE="$decide" \
-QUESTIONS=$questions STAGEKEY=$stage RUNNER=$runner PHRASES=$phrases SKILLDIR="~/.claude/skills/aw-coordinate" python3 -I -c '
+REPOARG=$repoarg QUESTIONS=$questions STAGEKEY=$stage RUNNER=$runner PHRASES=$phrases SKILLDIR="~/.claude/skills/aw-coordinate" python3 -I -c '
 import os, re, sys
 t = open(sys.argv[1], encoding="utf-8").read()
 def block(name):

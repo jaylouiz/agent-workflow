@@ -34,6 +34,9 @@ check "decide.sh calls carry WF_REPO (workers run them outside a checkout)" 'pri
 oc=$(bash "$DIR/spec.sh" fix 9 --repo other/repo --no-port --ledger "$T/ledger" 2>&1)
 check "--repo reaches the title lookup" 'printf "%s" "$oc" | head -1 | grep -qF "Issue #9: Title of other/repo."'
 check "--repo beats origin for decide.sh" 'printf "%s" "$oc" | grep -qF "WF_REPO=other/repo ~/.claude/agent-workflow/bin/decide.sh" && ! printf "%s" "$oc" | grep -qF "WF_REPO=acme/widgets"'
+lr=$(bash "$DIR/spec.sh" lead 9 --repo other/repo --no-port --ledger "$T/ledger" 2>&1)
+check "--repo reaches the lead's helper briefs (review and delta-review)" 'printf "%s" "$lr" | grep -qF -- "/ledger --repo other/repo --pr <pr> --wt" && printf "%s" "$lr" | grep -qF -- "spec.sh delta-review … --repo other/repo"'
+check "no --repo in helper briefs when the issue is in the run repo" '! printf "%s" "$out" | grep -qF -- " --repo "'
 check "no unfilled placeholder" '! printf "%s" "$out" | grep -Eq "\{\{[A-Z_]+\}\}"'
 p1=$(printf '%s' "$out" | sed -n 's/^PORT=//p')
 check "port assigned" '[ -n "$p1" ]'
