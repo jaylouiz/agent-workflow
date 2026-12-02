@@ -92,6 +92,16 @@ echo 'WF_DIRTY_OK_GLOBS=(lock.txt)' >>"$CFG"; echo 'wf_setup() { echo setup3 >>"
 prep
 eq "... inside WF_DIRTY_OK_GLOBS: passes" "$rc:$(has '^setup: wf_setup'):$(has '^ready:')" "0:1:1"
 git -C "$R/wt" checkout -q -- lock.txt
+# review round 1: the setup rewrote an allowed file the base also changes: restored before the merge (git would refuse to
+# start it), a file the setup did not change and one the base leaves alone stay as they are
+echo 'wf_setup() { echo setup4 >>"$T/setup.log"; echo rewritten >>lock.txt; echo own >>a.lock; }' >>"$CFG"
+echo 'WF_DIRTY_OK_GLOBS=(lock.txt a.lock)' >>"$CFG"
+(cd "$R/wt" && echo x >a.lock && q add a.lock && q commit -qm alock && q push -q 2>/dev/null)
+(cd "$R/main" && git pull -q --ff-only origin main 2>/dev/null; echo "base lock" >lock.txt && q commit -qam "base lock" && q push -q origin main 2>/dev/null)
+prep
+eq "setup rewrote an allowed file the base changes: restored, merged, ready" "$rc:$(has '^setup: wf_setup'):$(has '^setup: restored lock.txt (the base changes it)'):$(has '^ready:'):$(git -C "$R/wt" show HEAD:lock.txt)" "0:1:1:1:base lock"
+eq "... the setup's change to a file the base leaves alone stays" "$(git -C "$R/wt" diff --name-only HEAD | tr '\n' ' ')" "a.lock "
+git -C "$R/wt" checkout -q -- a.lock lock.txt
 
 # lib.sh directly: twice in a row is a no-op; no hook writes no marker
 lib() { (cd "$1" && . "$DIR/lib.sh" && wf_load && eval "$2" && wf_setup_worktree "$1"; echo "rc=$?"); }

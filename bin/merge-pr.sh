@@ -633,6 +633,7 @@ case "$cmd" in
     if [ $ffwd = 1 ]; then git -C "$wt" merge -q --ff-only "origin/$head" || die "cannot fast-forward $wt to origin/$head (local changes?)"; fi
     # a worktree nobody set up (a harness or hand-made one) has no dependencies, interpreter or links: its verify would fail
     # as if the code were wrong (#132). Once per worktree (lib.sh marker), before the merge, so wf_regen has them too.
+    pre_setup=$(git -C "$wt" diff --name-only --no-renames HEAD | LC_ALL=C sort)
     wf_setup_worktree "$wt"; src=$?
     if [ $src = 1 ]; then die "worktree setup ($(wf_setup_hook)) failed in $wt (nothing merged or pushed)"
     elif [ $src = 0 ]; then
@@ -641,6 +642,17 @@ case "$cmd" in
       if [ -n "$inst" ]; then
         printf 'NOT READY #%s:\n%s changed tracked files in %s: %s: commit them, or name a setup-made path in WF_DIRTY_OK_GLOBS, then rerun prep (nothing merged or pushed)\n' "$pr" "$(wf_setup_hook)" "$wt" "$(short_list <<<"$inst")"
         exit 1
+      fi
+      # an allowed file the setup rewrote (a lockfile) that the base also changes would make git refuse the merge: back to
+      # HEAD's version; the install after the merge (a package.json change) follows the merged one
+      if ! git -C "$wt" merge-base --is-ancestor "$bref" HEAD; then
+        made=$(git -C "$wt" diff --name-only --no-renames HEAD | LC_ALL=C sort | LC_ALL=C comm -13 <(printf '%s\n' "$pre_setup") -)
+        mb=$(git -C "$wt" merge-base HEAD "$bref")
+        both=$(git -C "$wt" diff --name-only --no-renames "$mb" "$bref" | LC_ALL=C sort | LC_ALL=C comm -12 <(printf '%s\n' "$made") -)
+        if [ -n "$both" ]; then
+          while IFS= read -r p; do git -C "$wt" checkout -q HEAD -- "$p"; done <<<"$both"
+          echo "setup: restored $(short_list <<<"$both") (the base changes it)"
+        fi
       fi
     fi
     behind=0; git -C "$wt" merge-base --is-ancestor "$bref" HEAD || behind=1
