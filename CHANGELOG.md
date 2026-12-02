@@ -29,6 +29,20 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
   (#133), so reruns say "verified before by prep" again; changed output there is NOT READY with a pointer to `wf_regen`.
 - Subagent mode (#134): the sweep keeps Claude Code's locked agent worktrees with an unlock hint instead of failing,
   and `merge-pr.sh after` fast-forwards the main checkout itself when the project has no `wf_after_merge`.
+- Preview start command (#138): `WF_PROTO_CMD` in `.claude/issue-workflow.sh` says how `proto-serve.sh start` launches a
+  preview (`{port}` is replaced by the port, `PORT` stays exported, default `npm run dev`), so a dev server in a
+  subfolder or one that ignores `PORT` gets one preview per issue. A server that comes up on another port than the
+  registered one is stopped with an error naming both, instead of a registry line that says `down`.
+- Design gate by size (#138): the profile's "Design quality" has an optional `gate (light)` for a state, style or
+  content change of an existing component, `gate` stays the full tier for a new or restructured surface. The PR body
+  names the tier (`Design gate: <full|light> · <why> · <result>`); the worker brief no longer names a tool, so the
+  profile's slot decides.
+
+### Fixed
+
+- The scripts find their siblings when called through the skill link (#131): `plan.sh` said "round state unreadable",
+  `spec.sh design` found no preview port and `proto-serve.sh` was not found whenever a `bin/` sat next to the link root
+  (`~/.claude/bin`). Every script now resolves its own directory physically.
 
 ## [2.2.0] - 2026-11-29
 

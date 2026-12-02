@@ -22,7 +22,7 @@
 # a removed proto branch also loses its hosted preview (`proto-serve.sh unhost`).
 # Exit: 0 clean run, 1 something could not be checked or removed (the output says what), 64 usage.
 set -uo pipefail
-DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=lib.sh
 . "$DIR/lib.sh"
 die() { echo "sweep.sh: $*" >&2; exit 64; }

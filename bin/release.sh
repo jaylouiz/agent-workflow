@@ -25,7 +25,7 @@
 # RELEASE_CI_GRACE (seconds the release commit may show no CI run, 300).
 # Exit: 0 released (or a dry run that would), 1 refused or a step failed, 64 usage.
 set -u
-DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=lib.sh
 . "$DIR/lib.sh"
 
