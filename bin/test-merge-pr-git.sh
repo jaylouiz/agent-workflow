@@ -615,6 +615,8 @@ eq "Part of owner/repo#<n> is accepted" "$(noclose 'Part of acme/widgets#29 (sli
 eq "Part of in the middle of a line is refused" "$(noclose 'This is Part of #29.\n')" 1
 eq "an indented or quoted Part of is refused" "$(noclose '  Part of #29\n> Part of #29\n')" 1
 eq "Part of without an issue number is refused" "$(noclose 'Part of the epic\nPart of #x\n')" 1
+eq "Closes in the middle of a line is refused (guard.sh refuses it too: one rule, lib.sh)" "$(noclose 'This closes #29 once merged.\n')" 1
+eq "a bulleted Closes is accepted (as guard.sh)" "$(noclose '- Closes #29\n')" 0
 eq "No-issue: <reason> is accepted" "$(noclose 'No-issue: an own PR of the user\n')" 0
 eq "No-issue: without a reason is refused" "$(noclose 'No-issue: \n')" 1
 

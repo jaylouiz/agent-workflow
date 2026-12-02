@@ -199,6 +199,16 @@ wf_repo_slug() { # owner/repo: $WF_REPO, else the checkout's remotes as gh reads
 
 wf_has() { declare -F "$1" >/dev/null; }
 
+# The PR-body link to an issue: one rule for guard.sh (gh pr create / edit), merge-pr.sh prep and plan.sh, so the checks
+# cannot drift apart. Every form is line-leading (a bullet marker and indent allowed for Closes), `[owner/repo]` optional.
+wf_pr_closes() { # wf_pr_closes <body file>: the number of every issue a line-leading Closes/Fixes/Resolves reference closes
+  grep -Eio '^[[:space:]-]*(closes|fixes|resolves) +([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+' "$1" | grep -Eo '[0-9]+$'
+}
+wf_pr_links_issue() { # wf_pr_links_issue <body file>: 0 when the body ties the PR to an issue: Closes #<n>, `No-issue: <reason>`
+  # (an ad-hoc PR) or `Part of #<n>` (a partial PR: it closes nothing)
+  [ -n "$(wf_pr_closes "$1")" ] || grep -Eq '^(No-issue: [^[:space:]]|Part of +([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+)' "$1"
+}
+
 wf_run() { # wf_run <fn> [args]: run a project step, or say it does not apply
   local fn=$1; shift
   if wf_has "$fn"; then "$fn" "$@"; else echo "skip: $fn not defined"; fi

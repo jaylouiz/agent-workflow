@@ -44,6 +44,18 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
   `spec.sh design` found no preview port and `proto-serve.sh` was not found whenever a `bin/` sat next to the link root
   (`~/.claude/bin`). Every script now resolves its own directory physically.
 
+### Fixed
+
+- Subagent mode (#136): the generated brief tells a Claude Code subagent from the start to run one simple command per
+  Bash call (no chains, `cd <path> &&`, heredocs or variables across calls), to write bodies and scripts with the Write
+  tool, to keep its scratch files in its own `w<issue>-<stage>/` folder (the scratchpad is shared by every subagent), to
+  stop its background jobs and send one final message; the coordinator ignores a repeat of a settled worker. Every brief
+  names the missing `workflow` token scope for a `.github/workflows/` push, and says `wf_pr_body_check` applies only
+  when the project defines it.
+- `Part of #<n>` is accepted by `guard.sh` as it is by `merge-pr.sh prep` (#135): the PR-issue link is one rule in
+  `bin/lib.sh` (line-leading `Closes`/`Fixes`/`Resolves`, `No-issue:` or `Part of`) used by the guard, `prep` and
+  `plan.sh`. A `Closes #<n>` in the middle of a line no longer passes the guard (it already failed `prep`).
+
 ## [2.2.0] - 2026-11-29
 
 ### Added

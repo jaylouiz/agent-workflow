@@ -64,7 +64,7 @@ review_state() { # review_state <body file>: none | unreviewed | open | complete
   ' "$1"
 }
 closes() { # closes <body file> <n>: 0 when a line-leading Closes/Fixes/Resolves names #<n> of this repo
-  grep -Eiq "^[[:space:]-]*(closes|fixes|resolves) +([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#$2([^0-9]|\$)" "$1" # as merge-pr.sh issues_of
+  wf_pr_closes "$1" | grep -qx "$2" # the one rule, lib.sh (as merge-pr.sh issues_of)
 }
 branch_of() { # branch_of <n>: a stage branch of the issue without a PR (local first, then origin), or nothing
   git for-each-ref --format='%(refname:short)' refs/heads refs/remotes/origin 2>/dev/null |

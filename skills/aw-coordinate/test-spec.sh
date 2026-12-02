@@ -201,6 +201,35 @@ ohs=$(bash "$DIR/spec.sh" harden 31 --branch next --runner subagent --no-port --
 check "subagent harden starts on the integration branch" 'printf "%s" "$ohs" | grep -qF "wt.sh init next\`"'
 check "subagent sprint ends with a final message" 'bash "$DIR/spec.sh" sprint 31 --runner subagent --branch feat/31-x --no-port --ledger "$T/ledger" | grep -qF "End with a final message starting \`READY #31 PR <url> route=sprint\`"'
 
+# subagent mode: shell rules, per-worker scratch folder, one result (field report: refused chains, shared scratchpad, repeated READY)
+sa=$(bash "$DIR/spec.sh" lead 21 --runner subagent --branch fix/21-x --no-port --ledger "$T/ledger" 2>&1)
+oa=$(bash "$DIR/spec.sh" lead 21 --no-port --ledger "$T/ledger" 2>&1)
+ha=$(bash "$DIR/spec.sh" review 21 --helper --runner subagent --wt /w --pr 42 --ledger "$T/ledger" 2>&1)
+hd=$(bash "$DIR/spec.sh" delta-review 21 --helper --runner subagent --wt /w --pr 42 --ledger "$T/ledger" 2>&1)
+ho=$(bash "$DIR/spec.sh" review 21 --helper --runner orca --wt /w --pr 42 --ledger "$T/ledger" 2>&1)
+for who in sa ha hd; do
+  b=${!who}
+  check "$who: one simple command per Bash call, no chain, no cd, no heredoc, no variable across calls" 'printf "%s" "$b" | grep -qF "One simple command per Bash call: no \`&&\`/\`;\`/\`|\` chain, no \`cd <path> && …\`, no heredoc, no variable set in one call and used in another"'
+  check "$who: bodies and scripts through the Write tool, literal absolute --body-file path" 'printf "%s" "$b" | grep -qF "with the Write tool and pass its literal absolute path (\`gh pr edit <n> --body-file /abs/path\`)"'
+  check "$who: never into another worker's folder or the scratchpad root" 'printf "%s" "$b" | grep -qF "never into another worker'"'"'s folder or the scratchpad root"'
+  check "$who: stops its background jobs and sends nothing after the final message (settled)" 'printf "%s" "$b" | grep -qF "stop every background job you started" && printf "%s" "$b" | grep -qF "one line starting \`settled\`"'
+done
+check "subagent lead: scratch folder w<n>-<stage> under the scratchpad, ledger fallback" 'printf "%s" "$sa" | grep -qF "<your scratchpad directory>/w21-lead/" && printf "%s" "$sa" | grep -qF "$T/ledger/w21-lead/"'
+check "subagent review helper: its own scratch folder (lead and helper share a scratchpad)" 'printf "%s" "$ha" | grep -qF "<your scratchpad directory>/w21-review/" && printf "%s" "$hd" | grep -qF "<your scratchpad directory>/w21-delta-review/"'
+check "orca briefs carry no shell-rule, scratch-folder or settled text (Orca mode unchanged)" '! printf "%s\n%s" "$oa" "$ho" | grep -Eq "One simple command per Bash call|scratchpad directory|starting \`settled\`|w21-"'
+for who in sa oa ha ho; do
+  b=${!who}
+  check "$who: names the workflow token scope and the PR-body diff" 'printf "%s" "$b" | grep -qF "refused when the token lacks the \`workflow\` scope" && printf "%s" "$b" | grep -qF "Workflow change (needs a token with the workflow scope)" && printf "%s" "$b" | grep -qF "Check \`gh auth status\` before you commit such a file" && printf "%s" "$b" | grep -qF "take the file out of your unpushed commits"'
+  check "$who: no unfilled placeholder" '! printf "%s" "$b" | grep -Eq "\{\{[A-Z_]+\}\}"'
+done
+# wf_pr_body_check is named only as "when defined": no brief line demands it unconditionally
+for b in "$oa" "$ho" "$(bash "$DIR/spec.sh" fix 21 --no-port --pr 42 --ledger "$T/ledger" 2>&1)"; do
+  check "every wf_pr_body_check line says when the project defines it" '[ "$(printf "%s\n" "$b" | grep -F "wf_pr_body_check" | grep -vcE "defines|(when|if) it defines|when the project defines")" = 0 ]'
+done
+check "the lead review step and the reviewer stage skip wf_pr_body_check when undefined" '[ "$(printf "%s\n" "$oa" "$ho" | grep -cF "none: skip this, do not search for it")" = 2 ]'
+check "spec-template: the E2E-at-risk line names wf_pr_body_check only when defined" 'grep -F "wf_pr_body_check" "$DIR/../aw-specify/spec-template.md" | grep -qF "only when \`.claude/issue-workflow.sh\` defines one"'
+check "subagent-mode.md: a repeat of a settled worker is no result" 'grep -qF "A repeat is no result." "$DIR/subagent-mode.md" && grep -qF "settle nothing twice, start no retry" "$DIR/subagent-mode.md"'
+
 # the kinds the template's Ledger line lists are exactly those of ledger.sh kinds (#27)
 want=$(bash "$DIR/../aw-retro/ledger.sh" kinds | awk 'NF{print $1}' | paste -sd, - | sed 's/,/, /g')
 check "task-template lists the ledger kinds (in sync with ledger.sh kinds)" 'grep -qF "(kinds: $want;" "$DIR/task-template.md"'
