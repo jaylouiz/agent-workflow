@@ -126,6 +126,8 @@ prep >/dev/null
 
 # 9. a reset that cannot keep a local change (an install rewrote an allowed lockfile the base changed): the push path
 echo 'wf_install() { echo rewritten >>package-lock.json; }' >>"$R/main/.claude/issue-workflow.sh"
+# the worktree was set up before (#132: once per worktree), so this case is the install after a base change only
+(cd "$R/main" && . "$DIR/lib.sh" && wf_load && wf_setup_worktree "$R/wt" >/dev/null); rm -f "$R/wt/package-lock.json"
 main_commit eval 'echo l1 >package-lock.json; echo g >g'
 prep
 eq "reset fails: falls back to the push" "$(has '^no CI skip: reset to .* failed'):$(git -C "$R/origin.git" merge-base --is-ancestor main feat/7-x && echo pushed)" "1:pushed"

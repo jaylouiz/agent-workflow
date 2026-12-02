@@ -177,7 +177,7 @@ has "other naming kept" "kept .*scratch_14-other-name .*: branch name is not"
 eq "other naming: intact" "$(exists scratch/14-other-name):$(branch scratch/14-other-name)" "yes:yes"
 has "no PR kept" "kept .*feat_15-no-pr .*: no PR for this branch yet"
 has "proto with unpushed commits kept" "kept .*proto_20-local-only .*: 1 commit\(s\) on no remote branch"
-has "locked worktree kept" "kept .*fix_21-locked .*: git worktree remove failed"
+has "locked worktree kept with the unlock hint" "kept .*fix_21-locked \(fix/21-locked\): locked: git worktree unlock .*fix_21-locked once its agent has ended; the next sweep removes it"
 has "detached kept" "kept .*feat_22-detached \(detached\): detached HEAD"
 has "orca rm failure kept" "kept .*fix_23-orca-rmfail .*: orca worktree rm failed: orca: boom"
 has "main checkout kept" "kept $MAIN \(main\): main checkout"
@@ -198,6 +198,29 @@ mkdir "$T/noorca"; ln -s "$T/bin/gh" "$T/noorca/gh"
 OUT=$(cd "$MAIN" && PATH="$T/noorca:$GIT:$JQ:/usr/bin:/bin" bash "$DIR/sweep.sh" 2>&1); RC=$?
 eq "no orca: rc" "$RC" 0
 has "no orca: removed" "removed worktree .*feat_1-m \(PR #1 MERGED\)"
+
+# --- locked worktrees (#134: Claude Code locks its agents' worktrees): kept with the reason, no failure; the unlocked
+# finished one next to them is removed; --dry-run says the same; a locked unfinished one keeps its own reason
+fixture; wt feat/1-m; prs feat/1-m MERGED 1; wt fix/2-agent; prs fix/2-agent MERGED 2; wt fix/3-bare; prs fix/3-bare MERGED 3
+wt feat/4-open; prs feat/4-open OPEN 4
+git -C "$MAIN" worktree lock --reason "claude agent agent-a1b2 (pid 4242)" "$(dirof fix/2-agent)"
+git -C "$MAIN" worktree lock "$(dirof fix/3-bare)"; git -C "$MAIN" worktree lock --reason busy "$(dirof feat/4-open)"
+sweep --dry-run
+has "locked dry run: same kept line" "kept .*fix_2-agent \(fix/2-agent\): locked \(claude agent agent-a1b2 \(pid 4242\)\): git worktree unlock"
+OUT=$(cd "$MAIN" && PATH="$T/noorca:$GIT:$JQ:/usr/bin:/bin" bash "$DIR/sweep.sh" 2>&1); RC=$?
+eq "locked: rc 0 (a lock is no failure)" "$RC" 0
+has "locked with a reason: kept, reason named" "kept .*fix_2-agent \(fix/2-agent\): locked \(claude agent agent-a1b2 \(pid 4242\)\): git worktree unlock .*fix_2-agent once its agent has ended"
+has "locked without a reason: kept" "kept .*fix_3-bare \(fix/3-bare\): locked: git worktree unlock"
+has "locked, PR open: the open PR is the reason" "kept .*feat_4-open .*: PR #4 is open"
+has "unlocked finished worktree next to them: removed" "removed worktree .*feat_1-m \\(PR #1 MERGED\\)"
+eq "locked worktrees and branches intact" "$(exists fix/2-agent):$(branch fix/2-agent):$(exists fix/3-bare)" "yes:yes:yes"
+git -C "$MAIN" worktree unlock "$(dirof fix/2-agent)"
+OUT=$(cd "$MAIN" && PATH="$T/noorca:$GIT:$JQ:/usr/bin:/bin" bash "$DIR/sweep.sh" 2>&1); RC=$?
+eq "unlocked later: the next sweep removes it" "$RC:$(exists fix/2-agent):$(branch fix/2-agent)" "0:no:no"
+# a detached HEAD with a lock: still "detached HEAD" (the empty branch field is not swallowed by the lock flag)
+wt feat/5-det; prs feat/5-det MERGED 5; git -C "$(dirof feat/5-det)" checkout -q --detach; git -C "$MAIN" worktree lock "$(dirof feat/5-det)"
+sweep --dry-run
+has "locked detached HEAD: kept as detached" "kept .*feat_5-det \(detached\): detached HEAD"
 
 # --- gh down: nothing removed, rc 1
 fixture; wt feat/1-m; prs feat/1-m MERGED 1; touch "$STUB/gh/fail"

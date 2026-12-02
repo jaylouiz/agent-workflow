@@ -54,7 +54,7 @@ fx_gh_stub <<'EOF' # PR-specific arms; repo view, actions/runs and the unhandled
   "pr checks 7 --json name,bucket") [ -f "$T/checks" ] || { echo "no checks reported on the 'x' branch" >&2; exit 1; }; cat "$T/checks" ;;
   "pr view 7 --json files"*) printf 'b\t1\t0\n' ;;
   "pr view 7 --json headRefOid"*) if [ -f "$T/stalehead" ]; then echo 0000stale; else git -C "$R/origin.git" rev-parse refs/heads/feat/7-x; fi ;;
-  "pr view 7 --json state,headRefOid") printf '{"state":"MERGED","headRefOid":"abc"}' ;;
+  "pr view 7 --json state,headRefOid,baseRefName") printf '{"state":"MERGED","headRefOid":"abc","baseRefName":"main"}' ;;
   "pr view 7 --json state,headRefName,headRefOid,isCrossRepository") printf '{"state":"MERGED","headRefName":"feat/7-x","headRefOid":"%s"}' "$(cat "$OIDFILE")" ;;
   "pr list --state all --head feat/7-x"*) [ ! -f "$T/ghfail" ] || exit 1; printf '[{"number":7,"state":"MERGED","headRefOid":"%s"}]' "$(cat "$OIDFILE")" ;;
   "pr list --state open --base"*) : ;;
@@ -423,6 +423,8 @@ eq "regen off: conflict aborts as today" "$rc:$(clean_state):$(printf '%s' "$out
 unpushed_reset
 
 regen_cfg
+# the worktree was set up before (#132: once per worktree): the installs below are the ones a base change brings
+(cd "$R/main" && . "$DIR/lib.sh" && wf_load && wf_setup_worktree "$R/wt" >/dev/null)
 conflict snap/a.png snap/b.png; rp
 eq "regen: prep goes on and is ready" "$rc:$(printf '%s' "$out" | grep -c '^ready:')" "0:1"
 eq "regen: names the regenerated files" "$(printf '%s' "$out" | grep -c '^regenerated after a conflict limited to WF_REGEN_GLOBS: snap/a.png snap/b.png$')" 1

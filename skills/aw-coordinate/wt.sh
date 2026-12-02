@@ -12,6 +12,9 @@
 #   - a local branch, or only origin/<branch>: switched to (fast-forwarded to origin/<branch> when behind)
 #   - nowhere: created from the fetched default branch (origin/HEAD, else origin/main)
 # The branch the harness made is deleted when it has no commits of its own.
+# Then the project's one-time worktree setup (wf_setup, else wf_install; lib.sh wf_setup_worktree, the marker prep reads
+# too), since the harness installs nothing: `setup: <hook> (ran | already done | failed: <its last line>)`. A failed setup
+# does not change the exit code (the branch is in place; the next wt.sh or merge-pr.sh prep tries again).
 # Refuses (exit 1, nothing changed): the main checkout, a worktree with uncommitted or untracked changes, a failed fetch.
 # Prints `worktree: <path>` and `branch: <branch> (<where it came from>)`.
 # Exit: 0 ok, 1 refused, 3 the branch's other worktree has uncommitted or unpushed work, 64 usage.
@@ -19,7 +22,22 @@ set -uo pipefail
 die() { echo "wt.sh: $*" >&2; exit "${2:-1}"; }
 [ "${1:-}" = init ] && [ -n "${2:-}" ] && [ $# = 2 ] || { sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 b=$2
+SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 git check-ref-format --branch "$b" >/dev/null 2>&1 || die "not a branch name: $b" 64
+
+setup() { # the project's one-time worktree setup, after the branch is in place
+  local hook log src
+  # shellcheck source=../../bin/lib.sh
+  . "$SRC/../../bin/lib.sh" 2>/dev/null && wf_load || { echo "setup: skipped (lib.sh not found next to wt.sh)"; return 0; }
+  hook=$(wf_setup_hook); [ -n "$hook" ] || return 0
+  log=$(mktemp); wf_setup_worktree "$top" >"$log" 2>&1; src=$?
+  case $src in
+    0) echo "setup: $hook (ran)" ;;
+    2) echo "setup: $hook (already done)" ;;
+    *) echo "setup: $hook (failed: $(grep . "$log" | tail -1 | cut -c1-300))" ;;
+  esac
+  rm -f "$log"
+}
 
 top=$(git rev-parse --show-toplevel 2>/dev/null) || die "not in a git repository"
 rp() { (cd "$1" 2>/dev/null && pwd -P) || printf '%s\n' "$1"; }
@@ -27,7 +45,7 @@ gd=$(rp "$(git rev-parse --git-dir)"); cd_=$(rp "$(git rev-parse --git-common-di
 [ "$gd" != "$cd_" ] || die "refusing: $top is the main checkout, not a worktree of its own (start the subagent with isolation: worktree)"
 cd "$top" || die "cd $top failed"
 old=$(git branch --show-current)
-if [ "$old" = "$b" ]; then echo "worktree: $top"; echo "branch: $b (already here)"; exit 0; fi
+if [ "$old" = "$b" ]; then echo "worktree: $top"; echo "branch: $b (already here)"; setup; exit 0; fi
 [ -z "$(git status --porcelain)" ] || die "refusing: $top has uncommitted or untracked changes"
 git fetch -q --prune origin 2>/dev/null || die "git fetch origin failed: nothing changed"
 
@@ -67,3 +85,4 @@ if [ -n "$old" ] && [ "$old" != "$def" ] && git merge-base --is-ancestor "$old" 
 fi
 echo "worktree: $top"
 echo "branch: $b ($from)"
+setup

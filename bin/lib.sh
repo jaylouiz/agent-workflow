@@ -203,6 +203,23 @@ wf_run() { # wf_run <fn> [args]: run a project step, or say it does not apply
   if wf_has "$fn"; then "$fn" "$@"; else echo "skip: $fn not defined"; fi
 }
 
+wf_setup_hook() { # the project's one-time worktree setup: wf_setup, else wf_install; nothing when it defines neither
+  if wf_has wf_setup; then echo wf_setup; elif wf_has wf_install; then echo wf_install; fi
+}
+
+wf_setup_worktree() { # wf_setup_worktree <dir>: run the setup hook once per worktree, cwd <dir> (#132: a fresh worktree has
+  # no dependencies, interpreter or links, and its first verify fails as if the code were wrong). Marker: `wf-setup` in
+  # <dir>'s own git dir, "<hook> <hash of its definition>": a changed hook runs again, a missing or other marker too;
+  # written only after a pass. 0 = it ran and passed, 1 = it failed (no marker), 2 = nothing to do (no hook, or done).
+  local hook gd want
+  hook=$(wf_setup_hook); [ -n "$hook" ] || return 2
+  gd=$(cd "$1" 2>/dev/null && git rev-parse --absolute-git-dir 2>/dev/null) && [ -n "$gd" ] || return 1
+  want="$hook $(declare -f "$hook" | git hash-object --stdin)"
+  [ "$(cat "$gd/wf-setup" 2>/dev/null)" != "$want" ] || return 2
+  (cd "$1" && "$hook") || return 1
+  printf '%s\n' "$want" >"$gd/wf-setup"
+}
+
 wf_match() { # wf_match <path> <glob>...: 0 if any glob matches (** = *, so a/** matches a/b/c)
   local path=$1 g; shift
   for g in "$@"; do

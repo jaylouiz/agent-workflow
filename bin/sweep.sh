@@ -10,7 +10,8 @@
 # does not manage it), and the remote head branch of a merged PR is deleted when it still sits on the PR's head.
 # One line per removal; every worktree kept gets a `kept <path> (<branch>): <reason>` line.
 # Never removed: the main checkout, the current directory (--cwd, default $PWD), a worktree with uncommitted or
-# untracked changes, commits that are on no remote branch and not in a merged PR, a worktree an unfinished Orca
+# untracked changes, commits that are on no remote branch and not in a merged PR, a locked worktree (Claude Code locks
+# its agents' worktrees: kept with an unlock hint, no failure), a worktree an unfinished Orca
 # worker uses (`orca orchestration worker-list`), an open PR, a branch that matches no finished-work pattern and is not
 # the head of the --pr PR.
 # Whatever cannot be proven (gh, fetch, run-list or worker-list failing or unreadable) keeps the worktree.
@@ -127,8 +128,8 @@ delete_branch() { # delete_branch <branch> <why>: local branch, only called once
 }
 
 handled=""
-sweep_one() { # sweep_one <path> <branch ref or empty> <flags>
-  local wt=$1 ref=$2 flags=$3 b n kind st pn oid head unpushed why wtp info err
+sweep_one() { # sweep_one <path> <branch ref or empty> <flags> [<lock reason>]
+  local wt=$1 ref=$2 flags=$3 lockwhy=${4:-} b n kind st pn oid head unpushed why wtp info err
   b=${ref#refs/heads/}
   [ "$wt" = "$main" ] && { say_kept "$wt" "$b" "main checkout"; return; }
   case "$flags" in *prunable*) say_kept "$wt" "$b" "directory missing (git worktree prune)"; return ;; esac
@@ -169,6 +170,12 @@ sweep_one() { # sweep_one <path> <branch ref or empty> <flags>
     ! in_list "$wt" "$busy" || { say_kept "$wt" "$b" "an Orca worker is still using it"; return; }
   fi
 
+  # a lock says "in use": Claude Code locks the worktree of every agent it starts and releases it only in a later
+  # session's stale-lock sweep (code.claude.com/docs/en/worktrees.md, "Worktree locks and manual removal"); no failure (#134)
+  case "$flags" in *locked*)
+    say_kept "$wt" "$b" "locked${lockwhy:+ ($lockwhy)}: git worktree unlock $wt once its agent has ended; the next sweep removes it"; return ;;
+  esac
+
   # 3. remove
   if [ $kind = pr ]; then why="PR #$pn ${st}"; else why="issue #$n closed"; fi
   [ "$st" = MERGED ] && handled="$handled $b "
@@ -198,12 +205,14 @@ sweep_one() { # sweep_one <path> <branch ref or empty> <flags>
 }
 
 list=$(mktemp); trap 'rm -f "$list"' EXIT
+# fields split on \037, not a tab: IFS collapses empty tab-separated fields (a detached HEAD's empty branch)
 git worktree list --porcelain | awk '
-  /^worktree /{ if (p != "") print p "\t" b "\t" f; p = substr($0, 10); b = ""; f = "" }
+  /^worktree /{ if (p != "") print p "\037" b "\037" f "\037" l; p = substr($0, 10); b = ""; f = ""; l = "" }
   /^branch /{ b = substr($0, 8) }
   /^prunable/{ f = f " prunable" }
-  END { if (p != "") print p "\t" b "\t" f }' >"$list"
-while IFS=$'\t' read -r p ref fl; do sweep_one "$p" "$ref" "$fl"; done <"$list"
+  /^locked( |$)/{ f = f " locked"; l = substr($0, 8); gsub(/\037/, " ", l) }
+  END { if (p != "") print p "\037" b "\037" f "\037" l }' >"$list"
+while IFS=$'\037' read -r p ref fl lk; do sweep_one "$p" "$ref" "$fl" "$lk"; done <"$list"
 
 # --pr <n>: the merged PR's branch even when no worktree is left (branch without worktree, remote head branch)
 if [ -n "$prn" ]; then
