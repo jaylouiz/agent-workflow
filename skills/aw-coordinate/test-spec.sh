@@ -212,7 +212,7 @@ check "subagent review helper: its own scratch folder (lead and helper share a s
 check "orca briefs carry no shell-rule, scratch-folder or settled text (Orca mode unchanged)" '! printf "%s\n%s" "$oa" "$ho" | grep -Eq "One simple command per Bash call|scratchpad directory|starting \`settled\`|w21-"'
 for who in sa oa ha ho; do
   b=${!who}
-  check "$who: names the workflow token scope and the PR-body diff" 'printf "%s" "$b" | grep -qF "refused when the token lacks the \`workflow\` scope" && printf "%s" "$b" | grep -qF "Workflow change (needs a token with the workflow scope)"'
+  check "$who: names the workflow token scope and the PR-body diff" 'printf "%s" "$b" | grep -qF "refused when the token lacks the \`workflow\` scope" && printf "%s" "$b" | grep -qF "Workflow change (needs a token with the workflow scope)" && printf "%s" "$b" | grep -qF "Check \`gh auth status\` before you commit such a file" && printf "%s" "$b" | grep -qF "take the file out of your unpushed commits"'
   check "$who: no unfilled placeholder" '! printf "%s" "$b" | grep -Eq "\{\{[A-Z_]+\}\}"'
 done
 # wf_pr_body_check is named only as "when defined": no brief line demands it unconditionally
