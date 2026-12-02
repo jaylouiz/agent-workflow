@@ -13,7 +13,8 @@
 #   - nowhere: created from the fetched default branch (origin/HEAD, else origin/main)
 # The branch the harness made is deleted when it has no commits of its own.
 # Then the project's one-time worktree setup (wf_setup, else wf_install; lib.sh wf_setup_worktree, the marker prep reads
-# too), since the harness installs nothing: `setup: <hook> (ran | already done | failed: <its last line>)`. A failed setup
+# too), since the harness installs nothing: `setup: <hook> (ran | already done | failed: <its last line>)`; a tracked file
+# the setup rewrote goes back to HEAD's version (`setup: restored …`), so the next stage can take the worktree over. A failed setup
 # does not change the exit code (the branch is in place; the next wt.sh or merge-pr.sh prep tries again).
 # Refuses (exit 1, nothing changed): the main checkout, a worktree with uncommitted or untracked changes, a failed fetch.
 # Prints `worktree: <path>` and `branch: <branch> (<where it came from>)`.
@@ -26,10 +27,11 @@ DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P) # physical: ../../bin th
 git check-ref-format --branch "$b" >/dev/null 2>&1 || die "not a branch name: $b" 64
 
 setup() { # the project's one-time worktree setup, after the branch is in place
-  local hook log src
+  local hook log src pre made p
   # shellcheck source=../../bin/lib.sh
   . "$DIR/../../bin/lib.sh" 2>/dev/null && wf_load || { echo "setup: skipped (lib.sh not found next to wt.sh)"; return 0; }
   hook=$(wf_setup_hook); [ -n "$hook" ] || return 0
+  pre=$(git diff --name-only --no-renames HEAD | LC_ALL=C sort)
   log=$(mktemp); wf_setup_worktree "$top" >"$log" 2>&1; src=$?
   case $src in
     0) echo "setup: $hook (ran)" ;;
@@ -37,6 +39,13 @@ setup() { # the project's one-time worktree setup, after the branch is in place
     *) echo "setup: $hook (failed: $(grep . "$log" | tail -1 | cut -c1-300))" ;;
   esac
   rm -f "$log"
+  # a tracked file the setup rewrote (npm install and its lockfile) would make the next stage's takeover refuse this
+  # worktree and the base merge refuse the file: back to HEAD's version; the worker's own changes stay
+  made=$(git diff --name-only --no-renames HEAD | LC_ALL=C sort | LC_ALL=C comm -13 <(printf '%s\n' "$pre") -)
+  if [ -n "$made" ]; then
+    while IFS= read -r p; do git checkout -q HEAD -- "$p"; done <<<"$made"
+    echo "setup: restored $(printf '%s\n' "$made" | paste -sd, - | sed 's/,/, /g') (the setup changed it; the worktree stays clean for the next stage)"
+  fi
 }
 
 top=$(git rev-parse --show-toplevel 2>/dev/null) || die "not in a git repository"

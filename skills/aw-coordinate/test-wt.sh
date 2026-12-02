@@ -126,5 +126,21 @@ eq "setup fails: exit 0, branch in place" "$rc:$(git -C "$T/wts/a7" branch --sho
 has "setup fails: names the hook and its last line" "setup: wf_setup (failed: venv: no python 3.10)"
 eq "setup fails: no marker" "$([ -f "$(git -C "$T/wts/a7" rev-parse --absolute-git-dir)/wf-setup" ] && echo yes || echo no)" no
 
+# review round 2: a setup that rewrites a tracked file (npm install and its lockfile) leaves the worktree clean, so the
+# next stage can take the branch over; the worker's own changes on a rerun stay
+(cd "$T/other" && q checkout -q -b feat/33-lock && echo l >lock.txt &&
+  printf '%s\n' 'wf_setup() { echo rewritten >>lock.txt; mkdir -p deps; }' >>.claude/issue-workflow.sh &&
+  q add -A && q commit -q -m lock && q push -q origin feat/33-lock)
+agent a8
+out=$(T=$T wt "$T/wts/a8" init feat/33-lock); rc=$?
+has "setup rewrote a tracked file: restored and said so" "setup: restored lock.txt (the setup changed it; the worktree stays clean for the next stage)"
+eq "setup rewrote a tracked file: worktree clean, exit 0" "$rc:$(git -C "$T/wts/a8" status --porcelain | wc -l | tr -d ' ')" "0:0"
+rm -f "$(git -C "$T/wts/a8" rev-parse --absolute-git-dir)/wf-setup"; echo mine >>"$T/wts/a8/z8"; (cd "$T/wts/a8" && git add z8)
+out=$(T=$T wt "$T/wts/a8" init feat/33-lock)
+eq "rerun with the worker's own change: it stays, the setup's change is restored" "$(git -C "$T/wts/a8" status --porcelain | tr '\n' ' ')" "A  z8 "
+agent a9
+out=$(T=$T wt "$T/wts/a9" init feat/33-lock); rc=$?
+eq "next stage takes over: refused while the worker's change is there (exit 3)" "$rc" 3
+
 echo "wt: $((n - fail))/$n passed"
 [ $fail = 0 ]

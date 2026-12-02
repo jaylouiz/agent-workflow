@@ -99,9 +99,16 @@ echo 'WF_DIRTY_OK_GLOBS=(lock.txt a.lock)' >>"$CFG"
 (cd "$R/wt" && echo x >a.lock && q add a.lock && q commit -qm alock && q push -q 2>/dev/null)
 (cd "$R/main" && git pull -q --ff-only origin main 2>/dev/null; echo "base lock" >lock.txt && q commit -qam "base lock" && q push -q origin main 2>/dev/null)
 prep
-eq "setup rewrote an allowed file the base changes: restored, merged, ready" "$rc:$(has '^setup: wf_setup'):$(has '^setup: restored lock.txt (the base changes it)'):$(has '^ready:'):$(git -C "$R/wt" show HEAD:lock.txt)" "0:1:1:1:base lock"
+eq "setup rewrote an allowed file the base changes: restored, merged, ready" "$rc:$(has '^setup: wf_setup'):$(has '^restored lock.txt before the merge (allowed local change; the base changes it)'):$(has '^ready:'):$(git -C "$R/wt" show HEAD:lock.txt)" "0:1:1:1:base lock"
 eq "... the setup's change to a file the base leaves alone stays" "$(git -C "$R/wt" diff --name-only HEAD | tr '\n' ' ')" "a.lock "
 git -C "$R/wt" checkout -q -- a.lock lock.txt
+# review round 2: the same when an earlier setup (wt.sh init, a hand-run install) left the allowed file dirty and prep
+# runs no setup itself (marker current)
+echo rewritten-before >>"$R/wt/lock.txt"
+(cd "$R/main" && git pull -q --ff-only origin main 2>/dev/null; echo "base lock 2" >lock.txt && q commit -qam "base lock 2" && q push -q origin main 2>/dev/null)
+prep
+eq "allowed file dirty from an earlier setup, base changes it: restored, merged, ready" "$rc:$(has '^setup: wf_setup in'):$(has '^restored lock.txt before the merge (allowed local change; the base changes it)'):$(has '^ready:'):$(git -C "$R/wt" show HEAD:lock.txt)" "0:0:1:1:base lock 2"
+git -C "$R/wt" checkout -q -- a.lock lock.txt 2>/dev/null
 
 # lib.sh directly: twice in a row is a no-op; no hook writes no marker
 lib() { (cd "$1" && . "$DIR/lib.sh" && wf_load && eval "$2" && wf_setup_worktree "$1"; echo "rc=$?"); }

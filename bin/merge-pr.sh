@@ -26,6 +26,7 @@
 #        under a released `## ` heading (only an addition alone: a replaced line or the preamble passes; a deliberate one
 #        passes with the line-leading PR-body line `Changelog: released-edit`); then, in the PR's worktree (the one-time setup
 #        first: wf_setup, else wf_install, once per worktree (lib.sh wf_setup_worktree, #132; failed = exit 64, nothing merged);
+#        a WF_DIRTY_OK_GLOBS local change the base also changes is restored before the merge, which git would refuse;
 #        wf_install again after the merge when the base brought a package.json change),
 #        fast-forward to a remote head that moved ahead (gh pr update-branch; diverged = exit 64, nothing pushed),
 #        merge the base branch in when behind (fetched from the remote that names the PR's repo, on a fork checkout upstream, not the fork's origin, #109; no rebase, no force-push; a conflict only in WF_REGEN_GLOBS: regen_conflict), wf_verify (+ wf_build when
@@ -633,7 +634,6 @@ case "$cmd" in
     if [ $ffwd = 1 ]; then git -C "$wt" merge -q --ff-only "origin/$head" || die "cannot fast-forward $wt to origin/$head (local changes?)"; fi
     # a worktree nobody set up (a harness or hand-made one) has no dependencies, interpreter or links: its verify would fail
     # as if the code were wrong (#132). Once per worktree (lib.sh marker), before the merge, so wf_regen has them too.
-    pre_setup=$(git -C "$wt" diff --name-only --no-renames HEAD | LC_ALL=C sort)
     wf_setup_worktree "$wt"; src=$?
     if [ $src = 1 ]; then die "worktree setup ($(wf_setup_hook)) failed in $wt (nothing merged or pushed)"
     elif [ $src = 0 ]; then
@@ -643,16 +643,17 @@ case "$cmd" in
         printf 'NOT READY #%s:\n%s changed tracked files in %s: %s: commit them, or name a setup-made path in WF_DIRTY_OK_GLOBS, then rerun prep (nothing merged or pushed)\n' "$pr" "$(wf_setup_hook)" "$wt" "$(short_list <<<"$inst")"
         exit 1
       fi
-      # an allowed file the setup rewrote (a lockfile) that the base also changes would make git refuse the merge: back to
-      # HEAD's version; the install after the merge (a package.json change) follows the merged one
-      if ! git -C "$wt" merge-base --is-ancestor "$bref" HEAD; then
-        made=$(git -C "$wt" diff --name-only --no-renames HEAD | LC_ALL=C sort | LC_ALL=C comm -13 <(printf '%s\n' "$pre_setup") -)
-        mb=$(git -C "$wt" merge-base HEAD "$bref")
-        both=$(git -C "$wt" diff --name-only --no-renames "$mb" "$bref" | LC_ALL=C sort | LC_ALL=C comm -12 <(printf '%s\n' "$made") -)
-        if [ -n "$both" ]; then
-          while IFS= read -r p; do git -C "$wt" checkout -q HEAD -- "$p"; done <<<"$both"
-          echo "setup: restored $(short_list <<<"$both") (the base changes it)"
-        fi
+    fi
+    # an allowed local change (WF_DIRTY_OK_GLOBS: a lockfile this or an earlier setup rewrote) that the base also changes would
+    # make git refuse the merge: back to HEAD's version; the install after the merge (a package.json change) follows the merged one
+    if [ ${#WF_DIRTY_OK_GLOBS[@]} -gt 0 ] && ! git -C "$wt" merge-base --is-ancestor "$bref" HEAD; then
+      mb=$(git -C "$wt" merge-base HEAD "$bref")
+      both=$(git -C "$wt" diff --name-only --no-renames "$mb" "$bref" | LC_ALL=C sort |
+        LC_ALL=C comm -12 <(git -C "$wt" diff --name-only --no-renames HEAD | LC_ALL=C sort) - |
+        while IFS= read -r p; do ! wf_match "$p" "${WF_DIRTY_OK_GLOBS[@]}" || printf '%s\n' "$p"; done)
+      if [ -n "$both" ]; then
+        while IFS= read -r p; do git -C "$wt" checkout -q HEAD -- "$p"; done <<<"$both"
+        echo "restored $(short_list <<<"$both") before the merge (allowed local change; the base changes it)"
       fi
     fi
     behind=0; git -C "$wt" merge-base --is-ancestor "$bref" HEAD || behind=1
