@@ -10,6 +10,7 @@ mkdir -p "$T/bin" "$T/repo/.claude" "$T/ledger"; git -C "$T/repo" init -q
 cat >"$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in
+  "issue view"*"-R other/repo"*) echo "Title of other/repo" ;;
   "issue view"*) if [ -f "$TITLE_FILE" ]; then cat "$TITLE_FILE"; else echo "Fix the thing"; fi ;;
   *) exit 1 ;;
 esac
@@ -30,6 +31,9 @@ for want in "/aw-specify 7" "/aw-build 7" "merge-pr.sh route" "## Review" "READY
   check "lead contains $want" 'printf "%s" "$out" | grep -qF -- "$want"'
 done
 check "decide.sh calls carry WF_REPO (workers run them outside a checkout)" 'printf "%s" "$out" | grep -qF "\`WF_REPO=acme/widgets ~/.claude/agent-workflow/bin/decide.sh record 7 <file>\`" && printf "%s" "$out" | grep -qF "\$(WF_REPO=acme/widgets ~/.claude/agent-workflow/bin/decide.sh log --path 7)"'
+oc=$(bash "$DIR/spec.sh" fix 9 --repo other/repo --no-port --ledger "$T/ledger" 2>&1)
+check "--repo reaches the title lookup" 'printf "%s" "$oc" | head -1 | grep -qF "Issue #9: Title of other/repo."'
+check "--repo beats origin for decide.sh" 'printf "%s" "$oc" | grep -qF "WF_REPO=other/repo ~/.claude/agent-workflow/bin/decide.sh" && ! printf "%s" "$oc" | grep -qF "WF_REPO=acme/widgets"'
 check "no unfilled placeholder" '! printf "%s" "$out" | grep -Eq "\{\{[A-Z_]+\}\}"'
 p1=$(printf '%s' "$out" | sed -n 's/^PORT=//p')
 check "port assigned" '[ -n "$p1" ]'

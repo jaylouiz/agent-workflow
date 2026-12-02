@@ -24,7 +24,7 @@ BIN="$DIR/../../bin" # the shared scripts (lib.sh, decide.sh, proto-serve.sh)
 die() { echo "spec.sh: $*" >&2; exit 64; }
 
 stage=${1:-}; n=${2:-}
-[ -n "$stage" ] && [ -n "$n" ] || { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 64; }
+[ -n "$stage" ] && [ -n "$n" ] || { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 64; }
 shift 2
 tier="Standard - default"; model=""; branch=""; pr=""; wt=""; ledger=""; extra=""; want_port=1; interactive=0; batch=""; runner=orca; helper=0; given_port=""; repo_arg=""
 while [ $# -gt 0 ]; do
@@ -90,7 +90,6 @@ proto=""
 if [ "$stage" = design ]; then # the preview port the coordinator serves the proto worktree on while the decision waits
   proto=$(bash "$BIN/proto-serve.sh" port "$n") || { proto=""; echo "spec.sh: no free preview port in $WF_PROTO_PORTS: the worker links its own dev server" >&2; }
 fi
-title=$(gh issue view "$n" --json title -q .title 2>/dev/null) || title="(title unavailable)"
 if [ -z "$branch" ]; then
   case "$stage" in
     design) branch="proto/$n-<slug>" ;;
@@ -101,6 +100,7 @@ fi
 # from the ledger dir (inside the run repo's .git), not the caller's cwd: a cwd in the skill dir read agent-workflow's origin
 repo=$repo_arg
 [ -n "$repo" ] || repo=$(cd "$ledger" && wf_repo_slug 2>/dev/null) || repo=$(wf_repo_slug) || repo=""
+title=$(gh issue view "$n" ${repo:+-R "$repo"} --json title -q .title 2>/dev/null) || title="(title unavailable)"
 decide="~/.claude/agent-workflow/bin/decide.sh"
 [ -z "$repo" ] || decide="WF_REPO=$repo $decide"
 if [ $interactive = 1 ]; then
