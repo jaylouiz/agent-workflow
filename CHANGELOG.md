@@ -18,6 +18,17 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 - Sprint, after the pilot (#127, #129): an AC self-check before `READY`, the profile's design-quality gate per sprint
   build, bug fixes in hardening may change visible state when named, a clear bug fix with nothing to taste goes classic,
   and hardening runs the full E2E gate once on its final head.
+- One-time worktree setup (#132): a new optional config hook `wf_setup` (dependencies, interpreter or venv,
+  per-worktree links; without it `wf_install` serves). `merge-pr.sh prep` runs it once per worktree before the base
+  merge and verify, and in subagent mode `wt.sh init` runs it right after the branch switch, so a fresh worktree no
+  longer fails its first verify as if the code were wrong.
+
+### Fixed
+
+- `merge-pr.sh prep` records a verify that rebuilds committed output under `WF_REGEN_GLOBS` with the same bytes
+  (#133), so reruns say "verified before by prep" again; changed output there is NOT READY with a pointer to `wf_regen`.
+- Subagent mode (#134): the sweep keeps Claude Code's locked agent worktrees with an unlock hint instead of failing,
+  and `merge-pr.sh after` fast-forwards the main checkout itself when the project has no `wf_after_merge`.
 - Preview start command (#138): `WF_PROTO_CMD` in `.claude/issue-workflow.sh` says how `proto-serve.sh start` launches a
   preview (`{port}` is replaced by the port, `PORT` stays exported, default `npm run dev`), so a dev server in a
   subfolder or one that ignores `PORT` gets one preview per issue. A server that comes up on another port than the

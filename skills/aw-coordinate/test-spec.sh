@@ -105,6 +105,7 @@ for st in lead sprint harden design review delta-review fix; do
   check "subagent $st: no unfilled placeholder" '! printf "%s" "$o" | grep -Eq "\{\{[A-Z_]+\}\}"'
   check "subagent $st: names neither the orca CLI, worker_done nor ask" '! printf "%s" "$o" | grep -Eq "(^|[^A-Za-z])orca([^A-Za-z]|$)|worker_done|\`ask\`|--outcome|Stop hook|--report-path"'
   check "subagent $st: starts with wt.sh init on its branch" 'printf "%s" "$o" | grep -qF "Your first command: \`~/.claude/skills/aw-coordinate/wt.sh init feat/21-x\`"'
+  check "subagent $st: wt.sh init gets a timeout for the worktree setup" 'printf "%s" "$o" | grep -qF "wt.sh init feat/21-x\`, with the Bash tool'"'"'s \`timeout: 600000\`"'
   check "subagent $st: pushes before its final message" 'printf "%s" "$o" | grep -qF "commit and push the branch"'
   check "subagent $st: parks with a final message" 'printf "%s" "$o" | grep -qF "end with a final message starting \`PARKED #21 D<k>\`"'
   # the stage rules are the same text for both runners: every line that holds no runner phrase is identical

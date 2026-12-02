@@ -39,7 +39,7 @@
 ## Branches
 
 - name: <type>/<n>-<slug>, types fix|feat|test|docs|chore
-- worktree notes: <dependency symlinks, setup quirks>
+- worktree notes: <setup quirks in prose; what a script can run belongs in the config's wf_setup>
 
 ## Verification
 

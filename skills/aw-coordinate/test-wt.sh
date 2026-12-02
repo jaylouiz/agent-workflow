@@ -4,6 +4,7 @@ set -u
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 T=$(cd "$T" && pwd -P)
+export WF_GLOBAL_SETTINGS="$T/no-global-settings.sh" # never the user's settings file
 fail=0; n=0
 eq() { n=$((n + 1)); [ "$2" = "$3" ] || { fail=$((fail + 1)); echo "FAIL [$1] want '$3' got '$2'"; }; }
 has() { n=$((n + 1)); printf '%s\n' "$out" | grep -qF -- "$2" || { fail=$((fail + 1)); echo "FAIL [$1] no '$2' in: $out"; }; }
@@ -95,6 +96,51 @@ agent a5
 out=$(wt "$T/wts/a5" init docs/5-m); rc=$?
 eq "branch in the main checkout: refused" "$rc" 1
 eq "branch in the main checkout: it is still there" "$(git -C "$T/main" branch --show-current)" docs/5-m
+
+# no setup hook in the project: no setup line (every case above)
+has_not() { n=$((n + 1)); ! printf '%s\n' "$out" | grep -qF -- "$2" || { fail=$((fail + 1)); echo "FAIL [$1] '$2' in: $out"; }; }
+has_not "no setup hook: no setup line" "setup:"
+
+# #132: the project's one-time setup (the harness installs nothing): wf_install as the fallback, once per worktree
+q -C "$T/main" checkout -q main
+(cd "$T/other" && q checkout -q main && q pull -q origin main && q checkout -q -b feat/31-setup && mkdir -p .claude &&
+  printf 'deps/\n' >.gitignore &&
+  printf '%s\n' 'wf_install() { echo install >>"$T/setup.log"; mkdir -p deps; echo 1 >deps/ok; }' >.claude/issue-workflow.sh &&
+  q add -A && q commit -q -m cfg && q push -q origin feat/31-setup)
+agent a6
+out=$(T=$T wt "$T/wts/a6" init feat/31-setup); rc=$?
+eq "setup: exit 0" "$rc" 0
+has "setup: ran, after the branch line" "setup: wf_install (ran)"
+eq "setup: the hook ran in the worktree, once" "$([ -f "$T/wts/a6/deps/ok" ] && echo yes):$(grep -c . "$T/setup.log")" "yes:1"
+eq "setup: marker in the worktree's git dir" "$(cut -d' ' -f1 "$(git -C "$T/wts/a6" rev-parse --absolute-git-dir)/wf-setup")" wf_install
+out=$(T=$T wt "$T/wts/a6" init feat/31-setup); rc=$?
+has "setup rerun (branch already here): already done" "setup: wf_install (already done)"
+eq "setup rerun: the hook did not run again" "$rc:$(grep -c . "$T/setup.log")" "0:1"
+# a failing setup (wf_setup wins over wf_install): its last line, exit 0, no marker
+(cd "$T/other" && q checkout -q -b feat/32-fail &&
+  printf '%s\n' 'wf_setup() { echo "creating venv"; echo "venv: no python 3.10" >&2; return 1; }' >>.claude/issue-workflow.sh &&
+  q add -A && q commit -q -m fail && q push -q origin feat/32-fail)
+agent a7
+out=$(T=$T wt "$T/wts/a7" init feat/32-fail); rc=$?
+eq "setup fails: exit 0, branch in place" "$rc:$(git -C "$T/wts/a7" branch --show-current)" "0:feat/32-fail"
+has "setup fails: names the hook and its last line" "setup: wf_setup (failed: venv: no python 3.10)"
+eq "setup fails: no marker" "$([ -f "$(git -C "$T/wts/a7" rev-parse --absolute-git-dir)/wf-setup" ] && echo yes || echo no)" no
+
+# review round 2: a setup that rewrites a tracked file (npm install and its lockfile) leaves the worktree clean, so the
+# next stage can take the branch over; the worker's own changes on a rerun stay
+(cd "$T/other" && q checkout -q -b feat/33-lock && echo l >lock.txt &&
+  printf '%s\n' 'wf_setup() { echo rewritten >>lock.txt; mkdir -p deps; }' >>.claude/issue-workflow.sh &&
+  q add -A && q commit -q -m lock && q push -q origin feat/33-lock)
+agent a8
+out=$(T=$T wt "$T/wts/a8" init feat/33-lock); rc=$?
+has "setup rewrote a tracked file: restored and said so" "setup: restored lock.txt (the setup changed it; the worktree stays clean for the next stage)"
+eq "setup rewrote a tracked file: worktree clean, exit 0" "$rc:$(git -C "$T/wts/a8" status --porcelain | wc -l | tr -d ' ')" "0:0"
+rm -f "$(git -C "$T/wts/a8" rev-parse --absolute-git-dir)/wf-setup"; echo mine >>"$T/wts/a8/z8"; (cd "$T/wts/a8" && git add z8)
+out=$(T=$T wt "$T/wts/a8" init feat/33-lock)
+eq "rerun with the worker's own change: it stays, the setup's change is restored" "$(git -C "$T/wts/a8" status --porcelain | tr '\n' ' ')" "A  z8 "
+agent a9
+out=$(T=$T wt "$T/wts/a9" init feat/33-lock); rc=$?
+eq "next stage takes over: refused while the worker's change is there (exit 3)" "$rc" 3
 
 echo "wt: $((n - fail))/$n passed"
 [ $fail = 0 ]
