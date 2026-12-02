@@ -5,6 +5,7 @@
 #   spec.sh <lead|sprint|harden|design|review|delta-review|fix> <issue> --ledger <run ledger dir>
 #           [--runner <orca|subagent>: default orca; subagent = a brief for a Claude Code subagent (subagent-mode.md), needs --branch]
 #           [--tier <text>] [--model <alias>: default the settings' WF_MODEL_STRONG for review and delta-review, else WF_MODEL_DEFAULT] [--branch <b>] [--pr <n>] [--wt <path>] [--extra <file>] [--batch <n,m,...>: lead and sprint only, the other issues of a batch] [--no-port] [--interactive]
+#           [--repo <owner/name>: the issue's repo when it is not the run repo (a cross-repo issue); default the run repo]
 #           [--helper: review and delta-review only, needs --wt: the brief of a reviewer helper a lead starts itself (Orca worker or subagent
 #            of the lead, in the lead's worktree, reporting to the lead); reserves no port] [--port <p>: use the lead's port, reserve nothing]
 #           sprint = a sprint build of <issue> into the integration branch; harden = the hardening run of sprint tracker <issue>,
@@ -23,9 +24,9 @@ BIN="$DIR/../../bin" # the shared scripts (lib.sh, decide.sh, proto-serve.sh)
 die() { echo "spec.sh: $*" >&2; exit 64; }
 
 stage=${1:-}; n=${2:-}
-[ -n "$stage" ] && [ -n "$n" ] || { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 64; }
+[ -n "$stage" ] && [ -n "$n" ] || { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 64; }
 shift 2
-tier="Standard - default"; model=""; branch=""; pr=""; wt=""; ledger=""; extra=""; want_port=1; interactive=0; batch=""; runner=orca; helper=0; given_port=""
+tier="Standard - default"; model=""; branch=""; pr=""; wt=""; ledger=""; extra=""; want_port=1; interactive=0; batch=""; runner=orca; helper=0; given_port=""; repo_arg=""
 while [ $# -gt 0 ]; do
   case "$1" in --no-port|--interactive|--helper) ;; --*) case "${2-}" in ""|--*) die "$1 needs a value, got '${2-}' (an empty unquoted variable is dropped by zsh)" ;; esac ;; esac
   case "$1" in
@@ -41,6 +42,7 @@ while [ $# -gt 0 ]; do
     --no-port) want_port=0; shift ;;
     --helper) helper=1; want_port=0; shift ;;
     --port) given_port=${2:?}; shift 2 ;;
+    --repo) repo_arg=${2:?}; shift 2 ;;
     --interactive) interactive=1; shift ;;
     *) die "unknown flag $1" ;;
   esac
@@ -88,7 +90,6 @@ proto=""
 if [ "$stage" = design ]; then # the preview port the coordinator serves the proto worktree on while the decision waits
   proto=$(bash "$BIN/proto-serve.sh" port "$n") || { proto=""; echo "spec.sh: no free preview port in $WF_PROTO_PORTS: the worker links its own dev server" >&2; }
 fi
-title=$(gh issue view "$n" --json title -q .title 2>/dev/null) || title="(title unavailable)"
 if [ -z "$branch" ]; then
   case "$stage" in
     design) branch="proto/$n-<slug>" ;;
@@ -97,8 +98,11 @@ if [ -z "$branch" ]; then
 fi
 # decide.sh gets the repo from WF_REPO, so a worker running it from /tmp or a scratch dir still posts to the right issue
 # from the ledger dir (inside the run repo's .git), not the caller's cwd: a cwd in the skill dir read agent-workflow's origin
-repo=$(cd "$ledger" && wf_repo_slug 2>/dev/null) || repo=$(wf_repo_slug) || repo=""
+repo=$repo_arg
+[ -n "$repo" ] || repo=$(cd "$ledger" && wf_repo_slug 2>/dev/null) || repo=$(wf_repo_slug) || repo=""
+title=$(gh issue view "$n" ${repo:+-R "$repo"} --json title -q .title 2>/dev/null) || title="(title unavailable)"
 decide="~/.claude/agent-workflow/bin/decide.sh"
+repoarg=""; [ -z "$repo_arg" ] || repoarg=" --repo $repo_arg" # the helper briefs of a cross-repo issue carry it on
 [ -z "$repo" ] || decide="WF_REPO=$repo $decide"
 if [ $interactive = 1 ]; then
   if [ "$runner" = subagent ]; then
@@ -112,7 +116,7 @@ fi
 
 TITLE=$title N=$n STAGE=$stage TIER=$tier MODEL=$model BRANCH=$branch PR=${pr:-"(see issue)"} WT=${wt:-"(this worktree)"} \
 PROTO_PORT=${proto:-none} MODEL_STRONG=$WF_MODEL_STRONG MODEL_FAST=$WF_MODEL_FAST PORT=${port:-"(none: no dev server for this stage)"} LEDGER=$ledger BINDIR="~/.claude/agent-workflow/bin" DECIDE="$decide" \
-QUESTIONS=$questions STAGEKEY=$stage RUNNER=$runner PHRASES=$phrases SKILLDIR="~/.claude/skills/aw-coordinate" python3 -I -c '
+REPOARG=$repoarg QUESTIONS=$questions STAGEKEY=$stage RUNNER=$runner PHRASES=$phrases SKILLDIR="~/.claude/skills/aw-coordinate" python3 -I -c '
 import os, re, sys
 t = open(sys.argv[1], encoding="utf-8").read()
 def block(name):
