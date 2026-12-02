@@ -53,6 +53,10 @@ reg_put() { # reg_put <issues> <repo> <port> <worktree> <pid>: replace the entry
 }
 reg_drop() { [ -f "$REG" ] || return 0; awk -F'\t' -v p="$1" '$3 != p' "$REG" >"$REG.$$" && mv "$REG.$$" "$REG"; } # <port>
 
+unreg() { # unreg <port> <registry line that was there before the start>: drop the failed server; a port reserved by `port` stays reserved
+  if [ -n "$2" ] && [ "$(echo "$2" | cut -f4)" = - ]; then reg_put "$(echo "$2" | cut -f1)" "$(echo "$2" | cut -f2)" "$1" - 0; else reg_drop "$1"; fi
+}
+
 launch() { # launch <issues> <worktree> <port> <command>: print the pid of a server detached from this session (macOS has no setsid)
   mkdir -p "$STATE"
   python3 -I -c '
@@ -135,11 +139,11 @@ cmd_start() {
   await_up "$pid" "$port"
   case $? in
     0) echo "serving #$issues on port $port (pid $pid, log $STATE/${issues%%,*}.log)" ;;
-    1) reg_drop "$port"; echo "proto-serve: server for #$issues died at once; log tail:" >&2; tail -n 15 "$STATE/${issues%%,*}.log" >&2; return 1 ;;
+    1) unreg "$port" "$cur"; echo "proto-serve: server for #$issues died at once; log tail:" >&2; tail -n 15 "$STATE/${issues%%,*}.log" >&2; return 1 ;;
     *) other=$(foreign_ports "$pid" "$port")
        if [ -n "$other" ]; then
-         stop_group "$pid"; reg_drop "$port"
-         echo "proto-serve: the server for #$issues listens on port ${other% } but not on $port (its start command ignores the port; stopped, not registered). Pass the port in WF_PROTO_CMD (\`{port}\` is replaced, PORT is exported): $cmd" >&2
+         stop_group "$pid"; unreg "$port" "$cur"
+         echo "proto-serve: the server for #$issues listens on port ${other% } but not on $port (its start command ignores the port, or it is slower than WF_PROTO_WAIT=${WAIT}s; stopped, not registered). Pass the port in WF_PROTO_CMD (\`{port}\` is replaced, PORT is exported): $cmd" >&2
          return 1
        fi
        echo "serving #$issues on port $port (pid $pid, still starting after ${WAIT}s: it must come up on port $port, so the start command has to take it, \`{port}\` or PORT; check the log $STATE/${issues%%,*}.log)" ;;

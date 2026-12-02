@@ -137,6 +137,15 @@ grep -q "still starting" "$T/out"; eq "still starting: says so" $? 0
 grep -q "has to take it" "$T/out"; eq "still starting: names the start command's job" $? 0
 eq "still starting: registered" "$(count)" 1
 bash "$P" stop 1005 >/dev/null 2>&1; eq "still starting: stop ends it and unregisters" "$(count)" 0
+# a failed start gives a port reserved by `port` back as a reservation (the user's preview link must not change)
+export WF_PROTO_PORTS="$D-$((D + 0))"; bash "$P" port 1007 >/dev/null 2>&1
+export WF_PROTO_CMD='python3 "$DUMMY_SERVER" '"$G"
+WF_PROTO_WAIT=2 bash "$P" start 1007 "$T/wt-a" "$D" >/dev/null 2>&1
+eq "failed start keeps the reservation" "$(grep -c "^1007	.*	$D	-	0$" "$REG")" 1
+WF_PROTO_CMD=false bash "$P" start 1007 "$T/wt-a" "$D" >/dev/null 2>&1
+eq "a start that died at once keeps the reservation too" "$(grep -c "^1007	.*	$D	-	0$" "$REG")" 1
+bash "$P" stop 1007 >/dev/null 2>&1; unset WF_PROTO_PORTS
+export WF_PROTO_CMD='python3 "$DUMMY_SERVER" "$PORT"'
 # without the env var the project's config decides
 export WF_PROTO_CMD='python3 "$DUMMY_SERVER" "$PORT"'
 R=$T/cfg-repo; mkdir -p "$R/.claude"; git init -q "$R"
