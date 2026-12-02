@@ -7,6 +7,8 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-02
+
 ### Added
 
 - Sprint mode, opt-in (#122): with `WF_SPRINT=on` (default `off`; a run's "als Sprint" / "ohne Sprint" overrides it)
@@ -37,15 +39,9 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
   content change of an existing component, `gate` stays the full tier for a new or restructured surface. The PR body
   names the tier (`Design gate: <full|light> · <why> · <result>`); the worker brief no longer names a tool, so the
   profile's slot decides.
-
-### Fixed
-
 - The scripts find their siblings when called through the skill link (#131): `plan.sh` said "round state unreadable",
   `spec.sh design` found no preview port and `proto-serve.sh` was not found whenever a `bin/` sat next to the link root
   (`~/.claude/bin`). Every script now resolves its own directory physically.
-
-### Fixed
-
 - Subagent mode (#136): the generated brief tells a Claude Code subagent from the start to run one simple command per
   Bash call (no chains, `cd <path> &&`, heredocs or variables across calls), to write bodies and scripts with the Write
   tool, to keep its scratch files in its own `w<issue>-<stage>/` folder (the scratchpad is shared by every subagent), to
