@@ -62,6 +62,15 @@ issue 42 OPEN ready sprint do-not-merge; pr 42 420 feat/42-t 'Closes #42\nSprint
 issue 44 OPEN ready sprint;            q branch feat/44-v
 issue 45 OPEN ready sprint;            jq -n '[{number: 450, headRefName: "feat/45-w", body: "Closes #45\nSprint: next\n", labels: [{name: "do-not-merge"}]}]' >"$FIX/prs-45.json"
 issue 46 OPEN needs-design sprint
+issue 90 OPEN ready sprint;            pr 90 900 feat/90-b 'Closes #90\nCloses #91\nSprint: next\n'
+issue 91 OPEN ready on-hold
+issue 97 OPEN ready sprint;            pr 97 970 feat/97-b 'Closes #97\nCloses #98\nCloses #99\nSprint: next\n'
+issue 98 OPEN
+issue 99 CLOSED ready on-hold
+issue 92 OPEN ready sprint;            pr 92 920 feat/92-b 'Closes #92\nCloses #93\nSprint: next\n'
+issue 93 OPEN ready
+issue 94 OPEN ready sprint;            pr 94 940 feat/94-b 'Closes #94\nCloses #95\nSprint: next\n'
+issue 96 OPEN ready sprint;            jq -n '[{number: 960, headRefName: "feat/96-w", body: "Closes #96\nSprint: next\n", labels: [{name: "needs-decision"}]}]' >"$FIX/prs-96.json"
 issue 43 OPEN ready;                   pr 43 430 feat/43-u 'Closes #43\n\nNot a marker: Sprint: next\n'
 issue 20 OPEN ready;                   pr 20 200 feat/20-i 'Closes #20\n\n## Review\nroute: lead · by: sonnet\n- [medium] y (a.sh:3) -> open\nlows: 0\n'
 issue 21 OPEN ready;                   pr 21 210 fix/21-j 'Closes #21\n\n## Review\nroute: reviewer · by: opus\n- [medium] y (a.sh:3) -> fixed abc\nlows: 0\n'
@@ -95,6 +104,11 @@ eq "a held sprint PR is skipped" "$(step 42)" "skip merge held: label do-not-mer
 eq "a sprint member without an open PR waits for its tracker, no classic lead" "$(step 44)" "skip in a sprint: the tracker decides (reference/sprint.md) lane=ready branch=feat/44-v"
 eq "a hold label on the sprint PR itself holds the sprint merge" "$(step 45)" "skip merge held: label do-not-merge lane=ready pr=450 branch=feat/45-w"
 eq "a sprint member routed to Design gets its design stage" "$(step 46)" "design lane=needs-design"
+eq "a batch sprint PR whose other issue is on hold is skipped" "$(step 90)" "skip merge held: label on-hold (#91) lane=ready pr=900 branch=feat/90-b"
+eq "a batch sprint PR whose other issues are clear is merged" "$(step 92)" "sprint lane=ready pr=920 branch=feat/92-b"
+eq "a batch sprint PR with an unreadable other issue is not merged" "$(step 94)" "skip merge held: could not read #95 lane=ready pr=940 branch=feat/94-b"
+eq "a batch with an unlabelled issue and a closed held one is merged" "$(step 97)" "sprint lane=ready pr=970 branch=feat/97-b"
+eq "needs-decision on the sprint PR itself holds the merge" "$(step 96)" "skip merge held: label needs-decision lane=ready pr=960 branch=feat/96-w"
 eq "Sprint: inside a line is no marker" "$(step 43)" "lead lane=ready pr=430 branch=feat/43-u"
 eq "route reviewer, not reviewed yet (CRLF body)" "$(step 8)" "review lane=ready pr=80 branch=fix/8-b"
 eq "an open finding, no marker: fix round 1" "$(step 9)" "fix lane=ready pr=90 branch=fix/9-c round=1"
