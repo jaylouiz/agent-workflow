@@ -62,7 +62,7 @@ The tiers per role: the coordination rules' "Models per role". All workers use `
 
 ## 4. Task specs
 
-Every spec comes from `<this skill's directory>/spec.sh <stage> <n> --ledger <run ledger dir> [--tier …] [--model …] [--branch …] [--pr …] [--wt …] [--extra <file>]` (template: `task-template.md`, the one home of the rules every worker gets). Issue-specific notes go into `--extra`; never hand-build or `sed` a spec. `next.sh queue` writes it to `<ledger>/<n>-<stage>.spec` (exit 3 = no free port: the task stays queued). The script assigns a free port from the project config and ends the spec with `PORT=<p>`; `next.sh settle --port <p>` frees it when that worker settles (also `PARKED` or `FAILED`).
+Every spec comes from `<this skill's directory>/spec.sh <stage> <n> --ledger <run ledger dir> [--tier …] [--model …] [--branch …] [--pr …] [--wt …] [--extra <file>] [--repo <owner/name>: a cross-repo issue, else decide.sh and the title lookup use the run repo]` (template: `task-template.md`, the one home of the rules every worker gets). Issue-specific notes go into `--extra`; never hand-build or `sed` a spec. `next.sh queue` writes it to `<ledger>/<n>-<stage>.spec` (exit 3 = no free port: the task stays queued). The script assigns a free port from the project config and ends the spec with `PORT=<p>`; `next.sh settle --port <p>` frees it when that worker settles (also `PARKED` or `FAILED`).
 
 ## 5. Decisions and the user
 
