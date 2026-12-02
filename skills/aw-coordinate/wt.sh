@@ -22,13 +22,13 @@ set -uo pipefail
 die() { echo "wt.sh: $*" >&2; exit "${2:-1}"; }
 [ "${1:-}" = init ] && [ -n "${2:-}" ] && [ $# = 2 ] || { sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 b=$2
-SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P) # physical: ../../bin through the skill link (#131)
 git check-ref-format --branch "$b" >/dev/null 2>&1 || die "not a branch name: $b" 64
 
 setup() { # the project's one-time worktree setup, after the branch is in place
   local hook log src
   # shellcheck source=../../bin/lib.sh
-  . "$SRC/../../bin/lib.sh" 2>/dev/null && wf_load || { echo "setup: skipped (lib.sh not found next to wt.sh)"; return 0; }
+  . "$DIR/../../bin/lib.sh" 2>/dev/null && wf_load || { echo "setup: skipped (lib.sh not found next to wt.sh)"; return 0; }
   hook=$(wf_setup_hook); [ -n "$hook" ] || return 0
   log=$(mktemp); wf_setup_worktree "$top" >"$log" 2>&1; src=$?
   case $src in
