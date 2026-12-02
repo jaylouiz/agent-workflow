@@ -15,6 +15,9 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
   dropped, one hardening run per sprint verifies the whole sprint and opens one PR into the default branch. The loop:
   `reference/sprint.md`; project facts: the new optional profile section "Sprint" (`/aw-setup` offers it);
   `spec.sh` stages `sprint` and `harden`; `plan.sh` shows an open sprint PR as step `sprint`.
+- Sprint, after the pilot (#127, #129): an AC self-check before `READY`, the profile's design-quality gate per sprint
+  build, bug fixes in hardening may change visible state when named, a clear bug fix with nothing to taste goes classic,
+  and hardening runs the full E2E gate once on its final head.
 
 ## [2.2.0] - 2026-11-29
 
