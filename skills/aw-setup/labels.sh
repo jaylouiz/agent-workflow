@@ -5,7 +5,7 @@
 #
 #   labels.sh [--dry-run]    --dry-run prints the gh commands instead of running them
 set -uo pipefail
-DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=../../bin/lib.sh
 . "$DIR/../../bin/lib.sh"
 DRY=0

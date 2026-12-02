@@ -25,7 +25,7 @@
 # Exit: 0 ok, 1 a server did not start or could not be stopped, 64 usage.
 set -uo pipefail
 PATH=$PATH:/usr/sbin:/usr/bin:/bin # lsof lives in /usr/sbin; a minimal PATH (tests) lacks it
-DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=lib.sh
 . "$DIR/lib.sh"
 die() { echo "proto-serve.sh: $*" >&2; exit 64; }

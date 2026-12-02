@@ -7,7 +7,7 @@
 set -uo pipefail
 # -P: called through the ~/.claude/skills/<skill> symlink (as a session runs the skill), a logical path makes ROOT ~/.claude,
 # whose skills/ holds only symlinks grep -r does not follow: an empty scan that reads as "all unchanged".
-DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 ROOT=$(cd "$DIR/../.." && pwd -P)
 
 dirs=("$ROOT/skills" "$ROOT/bin" "$ROOT/reference")

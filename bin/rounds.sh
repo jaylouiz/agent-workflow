@@ -33,7 +33,7 @@
 # `settled` when round F has its settled marker, else `started`. No log on this machine counts as no round.
 # Every write prints `round=<k> <what happened>`. Exit: 0 done, 1 refused or unreadable (nothing written), 64 usage.
 set -uo pipefail
-DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 MAX=2 # fix rounds per PR (reference/coordination.md, "Review route")
 usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 num() { case "${1:-}" in '' | *[!0-9]*) return 1 ;; esac; }
