@@ -72,7 +72,7 @@ comments() { gh issue view "$1" --json comments --jq '.comments'; }
 decision_id() { # <issue> [D<k>]: the id a write command targets (number only); default the newest, a given one must exist
   local id
   case "${2:-}" in
-    "") id=$(( $(next_id "$1") - 1 )); [ "$id" -ge 1 ] || die "issue $1 has no decision request or record" ;;
+    "") id=$(last_id "$1"); [ "$id" -ge 1 ] || die "issue $1 has no decision request or record" ;;
     D[0-9]*[!0-9]*|D) die "not a decision id: $2" ;;
     D[0-9]*) id=${2#D}
       comments "$1" | jq -e --arg re "<!-- decision-(request|record) D$id -->" 'any(.[]; .body | test($re))' >/dev/null \
@@ -82,8 +82,20 @@ decision_id() { # <issue> [D<k>]: the id a write command targets (number only); 
   echo "$id"
 }
 
-next_id() {
-  comments "$1" | jq -r '[.[].body | scan("<!-- decision-(?:request|record) D([0-9]+) -->") | .[0] | tonumber] | (max // 0) + 1'
+last_id() { # the highest D<k> of a request/record comment (0: none)
+  comments "$1" | jq -r '[.[].body | scan("<!-- decision-(?:request|record) D([0-9]+) -->") | .[0] | tonumber] | (max // 0)'
+}
+
+next_id() { # a new decision's number: above the comments' and the issue body's `## Decisions` (D1-D5 from specify)
+  local c b
+  c=$(last_id "$1")
+  b=$(gh issue view "$1" --json body --jq '.body') || die "cannot read issue $1"
+  b=$(printf '%s' "$b" | python3 -I -c '
+import re, sys
+t = sys.stdin.read()
+m = re.search(r"(?ms)^##\s+Decisions\b.*?(?=^##\s|\Z)", t)
+print(max([int(k) for k in re.findall(r"(?m)^\s*(?:[-*+]\s+|#+\s+|\|\s*)?\**D(\d+)\b", m.group(0))] or [0]) if m else 0)')
+  echo $(( (c > b ? c : b) + 1 ))
 }
 
 post() { gh issue comment "$1" --body-file "$2" >/dev/null; } # <n> <body file>

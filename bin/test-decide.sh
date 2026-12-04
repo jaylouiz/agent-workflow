@@ -19,7 +19,7 @@ cat >"$T/bin/gh" <<'STUB'
 T=$(dirname "$(dirname "$0")")
 case "$1 $2" in
   "issue list") case "$*" in *--label*on-hold*) [ ! -f "$T/held" ] || cat "$T/held" ;; *agent-decided*comments*) cat "$T/agent.json" ;; *--label*needs-decision*) [ -e "$T/nolabel" ] && echo '[]' || cat "$T/needs.json" ;; *comments*) cat "$T/needs.json" ;; *--jq*) echo 0 ;; *) echo '[]' ;; esac ;;
-  "issue view") case "$*" in *"--json comments"*) jq '.[0].comments' "$T/needs.json" ;; *"--json number,url,comments"*) [ ! -e "$T/viewjunk" ] || { echo "<html>"; exit 0; }; [ ! -e "$T/viewfail" ] || { echo "gh: could not read the issue" >&2; exit 1; }; jq '.[0]' "$T/needs.json" ;; *) cat "$T/state-$3" 2>/dev/null || echo OPEN ;; esac ;;
+  "issue view") case "$*" in *"--json body"*) cat "$T/body" 2>/dev/null; true ;; *"--json comments"*) jq '.[0].comments' "$T/needs.json" ;; *"--json number,url,comments"*) [ ! -e "$T/viewjunk" ] || { echo "<html>"; exit 0; }; [ ! -e "$T/viewfail" ] || { echo "gh: could not read the issue" >&2; exit 1; }; jq '.[0]' "$T/needs.json" ;; *) cat "$T/state-$3" 2>/dev/null || echo OPEN ;; esac ;;
   "issue comment") while [ $# -gt 0 ]; do [ "$1" = --body-file ] && cat "$2" >>"$T/posted"; shift; done ;;
   "issue edit") echo "$*" >>"$T/edits" ;;
   "label create") ;;
@@ -159,6 +159,15 @@ eq "nothing is posted for a refused id" "$(: >"$T/posted"; bash "$D" resolve 7 g
 thread "$T/needs.json" 'plain comment'
 eq "no decision on the issue: default id is refused" "$(rc bash "$D" resolve 7 go)" 64
 
+# a new number is above the issue body's `## Decisions` too (D1-D5 come from specify)
+thread "$T/needs.json" 'rec D1'
+printf 'intro\n\n## Decisions\n- D1: a\n- D6: b\n\n## Next\n- D9: not a decision\n' >"$T/body"
+printf 'Pick?\n1 Layout: A (list, today) · B ★ (grid)\n' >"$T/q.md"
+eq "request numbers above the body's decisions" "$(bash "$D" request 7 "$T/q.md" 2>&1)" "D7"
+printf '## Decisions\n\n### D3: x\n' >"$T/body"
+eq "a decision heading in the body counts" "$(bash "$D" request 7 "$T/q.md" 2>&1)" "D4"
+rm -f "$T/body"
+
 # footers name the D<k>: prefix (the only way for a GitHub user to reach an older decision)
 thread "$T/needs.json" 'rec D1'
 printf 'Pick?\n1 Layout: A (list, today) · B ★ (grid)\n' >"$T/q.md"
@@ -221,10 +230,20 @@ eq "a body --- (Tandem stops reading there) is refused" "$(bad 'Pick?' '1 Shell:
 # a request without a round carries its overview itself
 inline() { bad 'Hold the merge?' '1 Merge: A ★ (merge now) · B (hold, today)' '' "$1" '' '| | Option | In short |' '|---|---|---|' '| **A ★** | Merge now | CI is green |' '| B | Hold (today) | wait for the review |' '' "$2"; }
 eq "inline overview passes" "$(inline '### 1. Merge: now or after the review' '★ Why A: nothing is open.' | cut -d/ -f1)" 0
-eq "inline overview: 'above in this comment'" "$(grep -c '^Options with screenshots: above in this comment$' "$T/posted")" 1
+eq "inline overview without an image: no screenshots claim" "$(grep -c '^Options with screenshots:' "$T/posted")" 0
 eq "inline overview does not change what Tandem reads" "$(tandem "$T/posted" | sed -n '1p;3p;5p' | tr '\n' ';')" "question=Hold the merge?;keys=A,B;recommended=A;"
 eq "inline overview that disagrees with the question lines is refused" "$(inline '### 1. Ship: now or after the review' '★ Why A: nothing is open.')" "65/0"
 eq "inline overview without the why line is refused" "$(inline '### 1. Merge: now or after the review' 'Because.')" "65/0"
+inline_img() { bad 'Hold the merge?' '1 Merge: A ★ (merge now) · B (hold, today)' '' '### 1. Merge: now or after the review' '' '![R1 · 1. Merge · desktop](https://x/a.png)' '' '| | Option | In short |' '|---|---|---|' '| **A ★** | Merge now | CI is green |' '| B | Hold (today) | wait for the review |' '' '★ Why A: nothing is open.'; }
+inline_img >/dev/null
+eq "inline overview with an image: 'above in this comment'" "$(grep -c '^Options with screenshots: above in this comment$' "$T/posted")" 1
+# a look choice must carry something to look at
+look() { bad 'Which focus ring look?' '1 Look: A ★ (thin) · B (thick, today)' '' "$@"; }
+eq "a look choice without an image or link is refused" "$(look '### 1. Look: how strong' '' '| | Option | In short |' '|---|---|---|' '| **A ★** | Thin | quiet |' '| B | Thick (today) | loud |' '' '★ Why A: calm.' | cut -d/ -f1)" 65
+eq "a look choice without any overview is refused" "$(bad 'Which focus ring?' '1 Look: A ★ (thin) · B (thick, today)' | cut -d/ -f1)" 65
+eq "a non-visual question mentioning look is not a look choice" "$(bad 'Should we look into dropping the API?' '1 Scope: A ★ (drop) · B (keep, today)' | cut -d/ -f1)" 0
+eq "a look choice with an Overview link passes" "$(bad 'Which focus ring look?' '1 Look: A ★ (thin) · B (thick, today)' 'Overview: https://github.com/acme/widgets/issues/7#issuecomment-1' | cut -d/ -f1)" 0
+eq "a look choice with a Preview link passes" "$(bad 'Which focus ring look?' '1 Look: A ★ (thin) · B (thick, today)' 'Preview: https://p/x' | cut -d/ -f1)" 0
 
 # check: the overview shape of a round or options note
 round() { printf '%s\n' '<!-- decision-note round R1 -->' '## Design round 1: Setup shell' 'Preview: https://p/x' "$@" >"$T/round.md"; rc bash "$D" check "$T/round.md"; }

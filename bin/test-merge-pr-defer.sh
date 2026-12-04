@@ -121,6 +121,12 @@ has "filed issue message" "#9 is not an open issue"
 reset "$BODY"
 eq "defer to the issue the PR closes" "$(defer 7 70 5 D2)" 1
 has "closed-by-PR message" "closes #70"
+# #145: `Fixes other/lib#9` closes another repo's #9, not this repo's: deferring to local #9 is fine; `acme/widgets#9` is ours
+X='Closes #70\nFixes other/lib#9'; reset "${BODY/Closes #70/$X}"
+eq "defer to a number the PR closes only in another repo" "$(WF_REPO=acme/widgets defer 7 9 5 D2)" 0
+X='Closes #70\nFixes ACME/widgets#9'; reset "${BODY/Closes #70/$X}"
+eq "defer to an issue the PR closes as owner/repo#n of its own repo" "$(WF_REPO=acme/widgets defer 7 9 5 D2)" 1
+has "closed-by-PR message (qualified)" "closes #9"
 reset "$BODY"; printf '%s' '["<!-- decision-request D2 -->\nMerge with it deferred?"]' >"$T/comments"
 eq "decision not answered" "$(defer 7 9 5 D2)" 1
 has "decision message" "D2 on #5 is not answered"

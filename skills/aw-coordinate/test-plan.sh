@@ -58,6 +58,8 @@ issue 16 OPEN needs-design;            q branch proto/16-sheet
 issue 17 OPEN ready needs-decision;    pr 17 170 feat/17-g 'Closes #17\n\n## Review\nroute: lead · by: sonnet\nlows: 0\n'
 issue 18 OPEN ready;                   pr 18 180 feat/18-h '- Fixes acme/widgets#18\n- closes #19\n'
 issue 19 OPEN ready
+issue 60 OPEN ready;                   pr 60 600 feat/600-q 'Fixes other/lib#60\nFixes OTHER/widgets#60\n'
+issue 61 OPEN ready;                   pr 61 610 feat/61-r 'Fixes other/lib#60\nCloses ACME/Widgets#61\n'
 issue 41 OPEN ready sprint;            pr 41 410 feat/41-s 'Closes #41\nSprint: next\n\n## Try this\n- open the board\n'
 issue 42 OPEN ready sprint do-not-merge; pr 42 420 feat/42-t 'Closes #42\nSprint: next\n'
 issue 44 OPEN ready sprint;            q branch feat/44-v
@@ -122,6 +124,8 @@ eq "a stage branch without a PR is named" "$(step 16)" "design lane=needs-design
 eq "a held merge waits for its decision" "$(step 17)" "skip waiting for a decision (decide.sh status) lane=ready pr=170 branch=feat/17-g"
 eq "Fixes owner/repo#n in a list closes" "$(step 18)" "lead lane=ready pr=180 branch=feat/18-h"
 eq "a batch PR closes its second issue too" "$(step 19)" "lead lane=ready pr=180 branch=feat/18-h"
+eq "#145: Fixes other/repo#n is not the PR of local #n" "$(step 60)" "lead lane=ready"
+eq "#145: own repo in another case closes, the other repo's ref beside it does not" "$(step 61)" "lead lane=ready pr=610 branch=feat/61-r"
 eq "a partial PR (Part of #n) is not a Closes: the issue still needs its own PR" "$(step 77)" "lead lane=ready"
 eq "route lead, finding still open after the lead's rounds: hold, no third fix round" "$(step 20)" "hold fix rounds used (lead: 2, used: 0) lane=ready pr=200 branch=feat/20-i"
 eq "AC11 a settled marker without a started one (a log from before): delta-review, never merge" "$(step 21)" "delta-review lane=ready pr=210 branch=fix/21-j round=1"
