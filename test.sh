@@ -38,16 +38,21 @@ jobs=${TEST_JOBS:-1}
 case "$jobs" in '' | *[!0-9]* | 0) jobs=1 ;; esac
 [ "$fail_fast" = 0 ] || jobs=1
 
-n=0; failed=""
-if [ "$jobs" -gt 1 ]; then
+n=0; failed=""; xpid=""
+if [ "$jobs" -gt 1 ]; then  # workers in the background; the loop below prints each suite as soon as it and its predecessors are done
   i=0
-  for f in $suites; do i=$((i + 1)); printf '%s %s\n' "$i" "$f"; done |
-    TEST_REPO=$PWD xargs -P "$jobs" -L 1 sh -c 'TEST_OUT="$0/$1" TEST_ONE="$2" exec bash "$TEST_REPO/test.sh"' "$R" >/dev/null 2>&1
+  for f in $suites; do i=$((i + 1)); printf '%s %s\n' "$i" "$f"; done >"$R/list"
+  TEST_REPO=$PWD xargs -P "$jobs" -L 1 sh -c 'TEST_OUT="$0/$1" TEST_ONE="$2" exec bash "$TEST_REPO/test.sh"' "$R" <"$R/list" >/dev/null &
+  xpid=$!
+  trap 'kill "$xpid" 2>/dev/null; rm -rf "$R"; exit 130' INT TERM
 fi
 for f in $suites; do
   n=$((n + 1))
   if [ "$jobs" -gt 1 ]; then
-    out=$(cat "$R/$n.out" 2>/dev/null); rc=$(cat "$R/$n.rc" 2>/dev/null || echo 1); sec=$(cat "$R/$n.sec" 2>/dev/null || echo 0)
+    while [ ! -f "$R/$n.sec" ] && kill -0 "$xpid" 2>/dev/null; do sleep 1; done
+    if [ -f "$R/$n.sec" ]; then
+      out=$(cat "$R/$n.out"); rc=$(cat "$R/$n.rc"); sec=$(cat "$R/$n.sec")
+    else out="test.sh: the worker for this suite did not run (TEST_JOBS=$jobs)"; rc=1; sec=0; fi
   else
     s=$SECONDS; out=$(bash "$f" 2>&1); rc=$?; sec=$((SECONDS - s))
   fi
