@@ -159,7 +159,7 @@ settle() {
   orca_o release worker-release --dispatch "$dispatch" --json
   echo "released: $dispatch ($(grep -oE 'already_released|release_pending|release_unknown|released|retained' "$TMP/out" | head -1))"
   if [ -n "$port" ]; then
-    freed=$(bash "$DIR/spec.sh" release-port "$port" --ledger "$ledger") || fail port "spec.sh release-port $port"
+    freed=$(bash "$DIR/spec.sh" release-port "$port" --ledger "$ledger" 2>/dev/null) || fail port "spec.sh release-port $port"
     if [ -n "$freed" ]; then echo "port freed: $port"; else echo "port: no reservation for $port in $ledger/ports (nothing freed; is this the run's ledger?)"; fi
   fi
 }

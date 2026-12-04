@@ -57,21 +57,23 @@ ledger=$(cd "$ledger" && pwd -P)
 
 # Every read-modify-write of <ledger>/ports runs under one lock (#146): a coordinator settles several workers in one turn,
 # and parallel releases (shared tmp, last mv wins) left stale entries; parallel reserves could pick the same port.
-# mkdir is the portable atomic lock. A holder that is gone (its pid file) is taken over by renaming its lock away first
-# (one waiter wins the rename); after ~10 s a waiter goes on without the lock and warns, and then never removes it.
+# mkdir is the portable atomic lock. A dead holder's lock (its pid file) is removed by one waiter at a time, under a second
+# mkdir guard (ports.lock.take): only that guard holder removes a lock, so a live holder's lock is never taken away, and
+# a dead lock stays in place until it is removed. After ~10 s (WF_LOCK_TRIES x 0.1 s) a waiter goes on without the lock,
+# warns, and never removes it.
 LOCK="$ledger/ports.lock"; HELD=0; PTMP=""
 ports_cleanup() { [ -z "$PTMP" ] || rm -f "$PTMP"; [ $HELD = 0 ] || rm -rf "$LOCK"; }
 trap ports_cleanup EXIT
 lock_ports() {
-  local i=0 pid dead=$ledger/ports.dead.$$
+  local i=0 pid
   while ! mkdir "$LOCK" 2>/dev/null; do
     pid=$(cat "$LOCK/pid" 2>/dev/null)
-    if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null && mv "$LOCK" "$dead" 2>/dev/null; then
-      if [ "$(cat "$dead/pid" 2>/dev/null)" = "$pid" ]; then rm -rf "$dead"; else mv "$dead" "$LOCK" 2>/dev/null || rm -rf "$dead"; fi # moved a live holder's lock: put it back
-      continue
+    if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null && mkdir "$LOCK.take" 2>/dev/null; then
+      [ "$(cat "$LOCK/pid" 2>/dev/null)" != "$pid" ] || rm -rf "$LOCK"
+      rmdir "$LOCK.take" 2>/dev/null; continue
     fi
     i=$((i + 1))
-    if [ $i -gt 100 ]; then echo "spec.sh: ports lock $LOCK still held after 10 s: going on without it" >&2; return 0; fi
+    if [ $i -gt "${WF_LOCK_TRIES:-100}" ]; then echo "spec.sh: ports lock $LOCK still held after $((i / 10)) s: going on without it" >&2; return 0; fi
     sleep 0.1
   done
   HELD=1; echo $$ >"$LOCK/pid"

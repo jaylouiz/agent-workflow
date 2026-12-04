@@ -70,9 +70,18 @@ check "release against a missing ledger dir: exit 64, no dir created" '[ $rc = 6
 mkdir -p "$PL/ports.lock"; echo 999999 >"$PL/ports.lock/pid"
 SECONDS=0; bash "$DIR/spec.sh" release-port 39301 --ledger "$PL" 2>/dev/null; rc=$?
 check "a lock left by a dead process does not block" '[ $rc = 0 ] && [ $SECONDS -lt 5 ] && [ ! -s "$PL/ports" ]'
+# several waiters against one dead holder's lock: one takes it over at a time, every entry is freed
+bad=0
+for round in 1 2 3 4 5; do
+  rm -rf "$PL/ports.lock" "$PL/ports.lock.take"; mkdir "$PL/ports.lock"; echo 999999 >"$PL/ports.lock/pid"
+  : >"$PL/ports"; for p in 39301 39302 39303 39304 39305 39306; do echo "$p #1 lead" >>"$PL/ports"; done
+  for p in 39301 39302 39303 39304 39305 39306; do bash "$DIR/spec.sh" release-port $p --ledger "$PL" 2>>"$PL/err" >/dev/null & done; wait
+  [ ! -s "$PL/ports" ] && [ ! -s "$PL/err" ] && [ ! -e "$PL/ports.lock" ] || bad=$((bad + 1)); : >"$PL/err"
+done
+check "parallel waiters against a dead holder's lock: all freed, no error, lock gone" '[ $bad = 0 ]'
 # a waiter that gives up after the timeout goes on without the lock and never removes the live holder's lock
 sleep 30 & holder=$!; mkdir "$PL/ports.lock"; echo $holder >"$PL/ports.lock/pid"; printf '39301 #1 lead\n' >"$PL/ports"
-err=$(bash "$DIR/spec.sh" release-port 39301 --ledger "$PL" 2>&1 >/dev/null); rc=$?
+err=$(WF_LOCK_TRIES=10 bash "$DIR/spec.sh" release-port 39301 --ledger "$PL" 2>&1 >/dev/null); rc=$?
 check "lock timeout: warns, frees, and leaves the live holder's lock alone" '[ $rc = 0 ] && printf "%s" "$err" | grep -q "going on without it" && [ -d "$PL/ports.lock" ] && [ ! -s "$PL/ports" ]'
 kill $holder 2>/dev/null; rm -rf "$PL/ports.lock"
 
