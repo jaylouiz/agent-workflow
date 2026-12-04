@@ -901,6 +901,147 @@ expect 2 "nohup env -i zsh -c" "nohup env -i zsh -c '$E'"
 expect 0 "nohup alone" "nohup"
 expect 0 "env mentions only" "env | grep 'gh pr create'"
 
+# #160: wrappers with their own option grammar (nice, timeout, sudo, xargs, stdbuf, setsid, caffeinate, exec, command, time;
+# busybox <applet>, g-prefixed coreutils) are stripped like env, so the command after them is checked like a direct one
+realw() { # realw <yes|no> <cmd> <args…>: S becomes the words of a printf that marks a run; measures where the wrapper finds its command
+  local want=$1 a=() w out got; shift
+  command -v "$1" >/dev/null || return 0
+  for w in "$@"; do if [ "$w" = S ]; then a+=(printf %s:%s RA N); else a+=("$w"); fi; done
+  out=$(cd "$T" && printf 'a\n' | "${a[@]}" 2>&1); n=$((n + 1))
+  case $out in *RA:N*) got=yes ;; *) got=no ;; esac
+  [ "$got" = "$want" ] || { fail=$((fail + 1)); echo "FAIL [realw: $*] want runs=$want: $out"; }
+}
+realw yes nice -n 5 S; realw yes nice -5 S; realw yes nice -n5 S; realw yes stdbuf -o L S; realw yes stdbuf -oL -eL S
+realw yes caffeinate -i -t 1 S; realw yes xargs S; realw yes xargs -n 1 -P 2 S; realw yes xargs -I{} S; realw yes xargs -0 S
+realw yes timeout 60 S; realw yes timeout -s KILL -k 5 60 S; realw yes timeout --signal=INT 60 S; realw yes setsid -f S
+G="gh issue edit 1 --body-file $T/plain.md"
+for w in "nice -n 5" "nice -5" "nice -n5" "nice --adjustment=5" "nice --adj 5" "timeout 60" "timeout -s KILL -k 5 60" \
+  "timeout --signal=INT 60" "timeout --foreground 60" "timeout -- 60" "gtimeout 60" "sudo -u x" "sudo -E -u x FOO=1" \
+  "sudo --user=x" "sudo --user x" "sudo -nu x" "sudo -g staff --" "xargs" "xargs -0 -n 1 -I{}" "xargs -P 4" "xargs -i" \
+  "xargs --max-args=1" "xargs --replace" "xargs -L 1 -r" "exec -a name" "exec -cl" "exec" "command -p" "command" "time -p" \
+  "time" "stdbuf -o L" "stdbuf -oL -eL" "stdbuf --output=L" "setsid -f" "setsid --wait" "caffeinate -i -t 60" "caffeinate" \
+  "nohup" "busybox env" "busybox nohup" "busybox timeout 60" "busybox nice -n 5" "/usr/bin/nice -n 5" "gnice -n 5" \
+  "genv -i" "gxargs" "gstdbuf -o L" "sudo nice -n 5 timeout 60" "env nohup xargs" "command exec -a x"; do
+  expect 2 "$w gh issue edit" "$w $E"
+  expect 0 "$w good body" "$w $G"
+  expect 2 "$w merge chain" "$w gh pr merge 5 && echo x"
+done
+expect 2 "sudo bash -c" "sudo bash -c '$E'"
+expect 2 "nice zsh -c" "nice -n 5 zsh -c '$E'"
+expect 2 "xargs sh -c" "xargs sh -c '$E'"
+expect 2 "timeout ksh -c" "timeout 60 ksh -c '$E'"
+expect 0 "a lone wrapped merge" "timeout 60 gh pr merge 5"
+expect 0 "a lone sudo merge" "sudo -u x gh pr merge 5"
+expect 0 "a lone nohup timeout merge" "nohup timeout 60 gh pr merge 5"
+# a wrapper with nothing after its own words is itself the command
+for w in "nice" "nice -n 5" "timeout 60" "sudo -u x" "xargs" "setsid" "caffeinate -t 5" "stdbuf -o L"; do
+  expect 2 "merge && $w alone: a chain" "gh pr merge 5 && $w"
+  expect 0 "$w alone" "$w"
+done
+expect 0 "timeout with a missing value: no crash" "timeout -s"
+expect 0 "sudo with a missing value: no crash" "sudo -u"
+# a word after the command is never read as a wrapper option
+expect 0 "nice echo gh pr merge; ls" "nice echo gh pr merge 5; ls"
+expect 0 "xargs -n 1 echo gh pr create" "xargs -n 1 echo gh pr create --title x"
+expect 0 "timeout 60 echo gh pr create" "timeout 60 echo gh pr create --title x"
+expect 2 "command -v gh pr merge chained: fail closed (accepted trade-off)" "command -v gh pr merge 5 && echo x"
+# sudo -D DIR moves the call like env -C; sudo -i makes the cwd unknown
+expect 2 "sudo -D DIR: relative body file in DIR" "sudo -D $T/sub gh issue edit 1 --body-file rel.md" /
+expect 0 "sudo -D DIR: good relative body file" "sudo -D $T/sub gh issue edit 1 --body-file good.md" /
+expect 2 "sudo --chdir=DIR" "sudo --chdir=$T/sub gh issue edit 1 --body-file rel.md" /
+expect 2 "sudo -DDIR" "sudo -D$T/sub gh issue edit 1 --body-file rel.md" /
+expect 2 "sudo -i: relative body file blocks" "sudo -i gh issue edit 1 --body-file plain.md"
+expect 2 "sudo -iu x: relative body file blocks" "sudo -iu x gh issue edit 1 --body-file plain.md"
+expect 2 "sudo --login: relative body file blocks" "sudo --login gh issue edit 1 --body-file plain.md"
+expect 0 "sudo -i: absolute good body file" "sudo -i gh issue edit 1 --body-file $T/plain.md"
+expect 2 "sudo -i: absolute empty body file" "sudo -i gh issue edit 1 --body-file $T/empty.md"
+# command, exec and time run in the current shell: a cd behind them moves later commands; nice, sudo and timeout do not
+expect 2 "command cd DIR moves the cwd" "command cd $T/sub; gh issue edit 1 --body-file rel.md" /
+expect 0 "command cd DIR: good file there" "command cd $T/sub; gh issue edit 1 --body-file good.md" /
+expect 2 "time cd DIR moves the cwd" "time cd $T/sub; gh issue edit 1 --body-file rel.md" /
+expect 0 "nice cd DIR moves no cwd" "nice cd $T/sub; gh issue edit 1 --body-file rel.md" "$T"
+expect 0 "sudo cd DIR moves no cwd" "sudo cd $T/sub; gh issue edit 1 --body-file rel.md" "$T"
+expect 2 "nice cd DIR: rel.md still read in the session cwd" "nice cd $T; gh issue edit 1 --body-file rel.md" "$T/sub"
+# GH_REPO after sudo targets another repo, as for env
+expect 0 "sudo GH_REPO= another repo: project check skipped" "sudo GH_REPO=other/repo gh pr create --title x --body-file $T/no-e2e.md"
+# review of #167: sudo --host takes a value (as --user does); a path-qualified time, command or exec is an external binary
+for o in "--host h" "--host=h" "--ho h" "-hh"; do
+  expect 2 "sudo $o gh issue edit" "sudo $o $E"
+  expect 2 "sudo $o merge chain" "sudo $o gh pr merge 5 && echo x"
+done
+expect 0 "/usr/bin/time cd DIR moves no cwd" "/usr/bin/time cd $T/sub; gh issue edit 1 --body-file rel.md" "$T"
+expect 0 "/usr/bin/command cd DIR moves no cwd" "/usr/bin/command cd $T/sub; gh issue edit 1 --body-file rel.md" "$T"
+expect 0 "gtime cd DIR moves no cwd (GNU time is a binary)" "gtime cd $T/sub; gh issue edit 1 --body-file rel.md" "$T"
+expect 2 "gtime -p" "gtime -p $E"
+expect 2 "gtime -o f" "gtime -o f $E"
+
+# #160: rbash (bash model), lksh and pwsh/powershell (fail-closed scan, case-insensitive -c) are shells
+real yes rbash -c S; real yes rbash -c -O extglob S; real no rbash -c -O S
+expect 2 "rbash -c" "rbash -c '$E'"
+expect 2 "rbash -c -O extglob" "rbash -c -O extglob '$E'"
+expect 2 "rbash --norc -c" "rbash --norc -c '$E'"
+expect 0 "good body in rbash -c" "rbash -c '$G'"
+expect 2 "merge in rbash -c, chained" "rbash -c 'gh pr merge 5; echo x'"
+expect 2 "lksh -c" "lksh -c '$E'"
+for o in "-c" "-Command" "-command" "-co" "-CommandWithArgs" "-cwa" "-NoProfile -c" "--command" "-NonInteractive -Command"; do
+  expect 2 "pwsh $o" "pwsh $o '$E'"
+done
+expect 2 "powershell -c" "powershell -c '$E'"
+expect 2 "/usr/local/bin/pwsh -c" "/usr/local/bin/pwsh -c '$E'"
+expect 0 "good body in pwsh -c" "pwsh -c '$G'"
+expect 2 "merge in pwsh -c, chained" "pwsh -c 'gh pr merge 5; echo x'"
+expect 0 "pwsh -File runs a file" "pwsh -File x.ps1 '$E'"
+expect 0 "pwsh without a command option runs a file" "pwsh script.ps1 '$E'"
+expect 2 "busybox env bash -c" "busybox env bash -c '$E'"
+# review of #167: pwsh joins every word after its command option into one script, so unquoted or split words are checked joined
+expect 2 "pwsh -c unquoted words" "pwsh -c $E"
+expect 2 "pwsh -Command unquoted words" "pwsh -Command $E"
+expect 2 "pwsh -c split merge chain" "pwsh -c 'gh pr merge 5;' echo x"
+expect 2 "pwsh -NoProfile -c split body" "pwsh -NoProfile -c gh issue edit 1 '--body-file' $T/empty.md"
+expect 0 "pwsh -c unquoted good body" "pwsh -c $G"
+expect 0 "pwsh -c a lone merge, unquoted" "pwsh -c gh pr merge 5"
+# delta review of #167: an earlier option containing a c (-NonInteractive, -ExecutionPolicy) does not move the join start
+expect 2 "pwsh -NonInteractive -c unquoted words" "pwsh -NonInteractive -c $E"
+expect 2 "pwsh -ExecutionPolicy Bypass -c split merge chain" "pwsh -ExecutionPolicy Bypass -c 'gh pr merge 5;' echo x"
+expect 2 "pwsh -NoProfile -NonInteractive -Command merge && echo" "pwsh -NoProfile -NonInteractive -Command gh pr merge 5 '&&' echo x"
+expect 2 "pwsh -WorkingDirectory d -Command unquoted words" "pwsh -WorkingDirectory d -Command $E"
+
+# #160: every \$(…) body, quoted or not, is checked as its own command placed just before the command it sits in; the word
+# keeps a placeholder, so an unquoted \$(…) no longer splits its command
+expect 2 "env -C \$(mktemp -d): cwd unknown, relative path blocks" "env -C \$(mktemp -d) gh issue edit 1 --body-file plain.md"
+expect 0 "env -C \$(mktemp -d), absolute good body" "env -C \$(mktemp -d) gh issue edit 1 --body-file $T/plain.md"
+expect 2 "sudo -D \$(mktemp -d): relative path blocks" "sudo -D \$(mktemp -d) gh issue edit 1 --body-file plain.md"
+expect 2 "cd \$(…) && relative path blocks" "cd \$(mktemp -d) && gh issue edit 1 --body-file plain.md"
+expect 2 "-R \$(…) then an empty body" "gh issue edit 1 -R \$(echo a/b) --body-file $T/empty.md"
+expect 2 "echo \"\$(E)\"" "echo \"\$($E)\""
+expect 2 "echo \$(E)" "echo \$($E)"
+expect 2 "x=\$(unmarked issue comment)" "x=\$(gh issue comment 5 --body-file $T/plain.md)"
+expect 2 "x=\"\$(unmarked issue comment)\"" "x=\"\$(gh issue comment 5 --body-file $T/plain.md)\""
+expect 2 "nested \$(\$(E))" "echo \"\$(echo \$($E))\""
+expect 0 "a title from \$(git log) with a good body" "gh pr create --title \"\$(git log -1 --pretty=%s)\" --body-file good.md"
+expect 0 "an unquoted title substitution with a good body" "gh pr create --title \$(date) --body-file good.md"
+expect 2 "an unquoted title substitution, no body" "gh pr create --title \$(date) --fill"
+expect 2 "merge in an unquoted substitution, echo consumes it" "echo \$(gh pr merge 5)"
+expect 2 "merge in a quoted substitution, echo consumes it" "echo \"\$(gh pr merge 5)\""
+expect 2 "merge in a substitution in an if" "if true; then echo \$(gh pr merge 5); fi"
+expect 0 "x=\$(merge) alone" "x=\$(gh pr merge 5)"
+expect 0 "x=\"\$(merge)\" alone" "x=\"\$(gh pr merge 5)\""
+expect 0 "merge of a number from a substitution" "gh pr merge \"\$(gh pr list --json number -q .[0].number)\""
+expect 0 "merge of a number from an unquoted substitution" "gh pr merge \$(gh pr list --json number -q .[0].number)"
+expect 0 "merge with a redirect and a substitution" "gh pr merge 5 2>&1 --subject \$(date)"
+expect 2 "S=dir; x=\$(E with \$S)" "S=$T; x=\$(gh issue edit 1 --body-file \$S/empty.md)"
+expect 2 "cd dir && echo \$(relative empty)" "cd $T && echo \$(gh issue edit 1 --body-file empty.md)" /
+expect 0 "cd dir && echo \$(relative good)" "cd $T && echo \$(gh issue edit 1 --body-file plain.md)" /
+expect 2 "substitution after a pipe" "true | echo \$($E)"
+expect 2 "two substitutions in one command" "echo \$(true) \"\$($E)\""
+expect 2 "substitution in a heredoc line, then the body" "cat <<EOF >\$(mktemp)
+\$(gh pr create --fill)
+EOF
+$E"
+expect 0 "substitution text in a quoted heredoc body is no command" "cat <<'EOF'
+\$($E)
+EOF"
+
 # #97: an inline body that is one $(cat file) / $(<file) is checked like --body-file, failing closed
 expect 2 "issue edit \$(cat empty)" "gh issue edit 1 --body \"\$(cat $T/empty.md)\""
 expect 2 "issue edit \$(cat blank)" "gh issue edit 1 --body \"\$(cat $T/blank.md)\""
