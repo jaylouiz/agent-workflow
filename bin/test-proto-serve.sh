@@ -21,6 +21,18 @@ cleanup() { for p in ${PORTS:-}; do pids=$(lsof -nP -tiTCP:"$p" -sTCP:LISTEN 2>/
 trap cleanup EXIT
 A=$(free_port); B=$(free_port); C=$(free_port); PORTS="$A $B $C"
 
+# #184: a test run (WF_TEST_RUN) without its own WF_PROTO_DIR never falls back to the real registry, whatever the command
+mkdir -p "$T/home"
+for c in "port 5" "list" "stop 5" "prune" "start 5 $T/wt-a 1"; do
+  # shellcheck disable=SC2086 # the command words split on purpose
+  env -u WF_PROTO_DIR WF_TEST_RUN=1 HOME="$T/home" bash "$P" $c >"$T/out" 2>&1; rc=$?
+  eq "WF_TEST_RUN without WF_PROTO_DIR: '$c' exits 64 and names WF_PROTO_DIR" "$rc:$(grep -c WF_PROTO_DIR "$T/out")" "64:1"
+done
+eq "WF_TEST_RUN without WF_PROTO_DIR: no registry created under HOME" "$([ -e "$T/home/.claude" ] && echo created || echo none)" none
+WF_TEST_RUN=1 bash "$P" list >/dev/null 2>&1; eq "WF_TEST_RUN with WF_PROTO_DIR works" $? 0
+env -u WF_PROTO_DIR WF_TEST_RUN=0 HOME="$T/home" bash "$P" list >/dev/null 2>&1; eq "only WF_TEST_RUN=1 arms the guard" $? 0
+env -u WF_PROTO_DIR -u WF_TEST_RUN HOME="$T/home" bash "$P" port 5 >/dev/null 2>&1; eq "no WF_TEST_RUN: the default registry is used as before" "$?:$([ -s "$T/home/.claude/proto-serve/servers.tsv" ] && echo reg || echo none)" 0:reg
+
 # gh stub: `issue view <n> ... --json state,labels --jq` answers from $STUB/issue-<n> ("OPEN needs-decision", "CLOSED", "fail")
 cat >"$T/bin/gh" <<'STUB'
 #!/usr/bin/env bash

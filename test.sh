@@ -30,6 +30,10 @@ if [ "${TEST_ONE:-}" ]; then
 fi
 
 R=$(mktemp -d) || exit 1; trap 'rm -rf "$R"' EXIT
+# No suite touches the real prototype-server registry (~/.claude/proto-serve), whichever one forgets its own isolation:
+# every suite inherits a temp WF_PROTO_DIR (a suite's own export still wins) and WF_TEST_RUN, which makes proto-serve.sh
+# refuse the real registry when a suite unsets WF_PROTO_DIR (#184).
+export WF_PROTO_DIR="$R/proto-serve" WF_TEST_RUN=1
 suites=""
 for f in bin/test-*.sh skills/*/test-*.sh .claude/test-*.sh; do
   [ -f "$f" ] && suites="$suites $f"
