@@ -179,8 +179,8 @@ class Call:  # the command words of a segment with the keywords, NAME=value pref
             elif w in WRAP:
                 spec, r = WRAP[w], wrap_opts(WRAP[w], s[i + 1:])
                 if r is None or i + 1 + r[0] >= len(s): break  # nothing to run after its own words: the wrapper itself is the command
-                if w in ("flock", "script") and (s[i + 1 + r[0]] in ("-c", "--command") or any(n in ("-c", "--command") for n, v in r[1])):
-                    break  # flock FILE -c CMD, script -c CMD: a string for the shell, scanned by scripts()
+                if w in ("flock", "script") and any(cflag(t, w) for t in s[i + 1:]):
+                    break  # flock FILE -c CMD, script -c CMD, script FILE -qc CMD: a string for the shell, scanned by scripts()
                 # /usr/bin/time, gtime, busybox time: the external binary, never the shell keyword or builtin (review of #167); the
                 # time keyword takes only -p (time -f x runs -f, #166)
                 child = not spec[5] or s[i] != w or busy or w == "time" and any(n != "-p" for n, v in r[1])
@@ -219,6 +219,9 @@ class Call:  # the command words of a segment with the keywords, NAME=value pref
                 except ValueError: self.bad = True; return []
         while i < len(a) and assign(a[i]): self.pre.append(a[i]); i += 1
         return a[i:]
+def cflag(t, w):  # a word that gives flock or script its command string: -c, --command (any prefix, =value), a script bundle -qc
+    return t == "-c" or t.startswith("--") and long_opt(t.partition("=")[0], WRAP[w][3] + ("--command",)) == "--command" \
+        or w == "script" and re.fullmatch(r"-[A-Za-z]*c", t)
 def strip_env(s): return Call(s).words
 SQ, DQ, BS, NL = chr(39), chr(34), chr(92), chr(10)  # no literal quotes here: this whole block sits inside shell single quotes
 HEREDOC = re.compile(r"<<(-?)[ \t]*(?:" + SQ + "([^" + SQ + r"]*)" + SQ + r"|\"([^\"]*)\"|\\?([^\s;&|()<>`" + DQ + SQ + BS + BS + "]+))")
@@ -236,25 +239,31 @@ def prep(text):  # one quote-aware scan: comments, line continuations and heredo
     n, pending = len(text), []  # pending: heredocs whose body starts after the next newline: (delimiter, dash, quoted, put)
     def bodies(i):  # i: just after a newline; skip the bodies (and delimiter lines) of the pending heredocs. The shell expands
         # every substitution of an unquoted body before the command runs: each is hoisted before that command (#166)
+        nonlocal n
         while pending and i < n:
             d, dash, quoted, put = pending.pop(0)
-            rest = pending[:]; del pending[:]  # a substitution that spans lines must not take the next heredoc
-            start = True
-            while i < n:
-                if start:
-                    j = text.find(NL, i)
-                    j = n if j < 0 else j
-                    if (text[i:j].lstrip("\t") if dash else text[i:j]) == d: i = j + 1; break
-                    if quoted: i = j + 1; continue
-                    start = False
-                ch = text[i]
-                if ch == NL: i += 1; start = True
-                elif ch == BS: i += 2
-                elif ch == "`" or text.startswith("$(", i):
-                    try: i = subst(i, put)[1]
-                    except ValueError: i += 1  # unbalanced in a body (a lone backtick in Markdown): text, never a reason to skip the commands after it
-                else: i += 1
-            pending[:] = rest
+            k = i  # the delimiter line is found first, line by line (a backslash-newline joins nothing here, fail closed)
+            while k < n:
+                j = text.find(NL, k)
+                j = n if j < 0 else j
+                if (text[k:j].lstrip("\t") if dash else text[k:j]) == d: break
+                k = j + 1
+            end, after = min(k, n), min(j + 1, n) if k < n else n
+            if not quoted:  # every substitution ends inside the body: the scan sees no text past the delimiter line (review of #170)
+                rest, full = pending[:], n
+                del pending[:]  # a substitution that spans lines must not take the next heredoc
+                n = end
+                try:
+                    while i < n:
+                        if text[i] == BS: i += 2
+                        elif text[i] == "`" or text.startswith("$(", i):
+                            try: i = subst(i, put)[1]
+                            except ValueError: i += 1  # unclosed in the body (a lone backtick in Markdown): text
+                        else: i += 1
+                finally:
+                    n = full
+                pending[:] = rest
+            i = after
         pending.clear()  # an unterminated heredoc runs to the end of the text, as in the shell
         return i
     def arith(i, put):  # i at the first paren of `((`: index after the matching `))`; a substitution inside is hoisted through put (#166)
@@ -281,7 +290,9 @@ def prep(text):  # one quote-aware scan: comments, line continuations and heredo
         if text.startswith("$((", i):
             j = arith(i + 1, put); return text[i:j], j
         if text[i] == "`":
-            raw, j = tick(i); s = prep(raw)
+            try: raw, j = tick(i)
+            except ValueError: return "`", i + 1  # an unclosed backtick: text, as before #166 (bash runs the lines before it)
+            s = prep(raw)
         else:
             s, j = scan(i + 2, True); raw = text[i + 2:j - 1]
         c = cat_sub(raw)
@@ -472,7 +483,9 @@ def decode(v):  # the script of pwsh -EncodedCommand: base64 of UTF-16LE; None w
 def ps_dir(a):  # the -WorkingDirectory (-wd) value of a pwsh call, before its command option; None: none given
     for k in range(1, len(a) - 1):
         if a[k].lstrip("-").lower() == "wd" or ps_opt(a[k], "workingdirectory", 2): return a[k + 1]
-        if isc(a[k], "pwsh") or ps_enc(a[k]): break
+        t = a[k].lstrip("-").lower()
+        if ps_opt(a[k], "command", 1) or t == "cwa" or ps_opt(a[k], "commandwithargs", 8) or ps_enc(a[k]) or ps_opt(a[k], "file", 1):
+            break  # the script or file starts here: a -wd after it belongs to the script (review of #170)
     return None
 def scripts(a):  # the words a shell call may run as its script, the likeliest first ([]: not a shell, or nothing runs). bash, sh, dash
     # and zsh follow their measured models (script()); the shells in LOOSE (also busybox sh|ash|hush) are scanned fail closed: with
@@ -488,15 +501,12 @@ def scripts(a):  # the words a shell call may run as its script, the likeliest f
     if sh in STRING:  # watch: the words after its options, joined, go to sh -c
         r = wrap_opts(STRING[sh], a[1:])
         return [] if r is None or 1 + r[0] >= len(a) else [" ".join(a[1 + r[0]:])]
-    if sh in ("flock", "script"):  # flock FILE -c CMD, script -c CMD (also -qc, --command=CMD): the value of every -c may be the script
-        out, lall = [], WRAP[sh][3] + ("--command",)
-        for k in range(1, len(a)):
-            t = a[k]; n, eq, v = t.partition("=")
-            if t.startswith("--") and long_opt(n, lall) == "--command":
-                if eq: out.append(v)
-                elif k + 1 < len(a): out.append(a[k + 1])
-            elif (t == "-c" or sh == "script" and re.fullmatch(r"-[A-Za-z]*c", t)) and k + 1 < len(a): out.append(a[k + 1])
-        return out
+    if sh in ("flock", "script"):  # flock FILE -c CMD, script -c CMD (also FILE -qc CMD, --command=CMD): every -c value may be the script
+        # BSD script FILE CMD…: the words after the file run as a command, whose own -c (setsid -c) may be the one seen: checked too
+        r = wrap_opts(WRAP[sh], a[1:])
+        cmd = [" ".join(shlex.quote(w) for w in a[1 + r[0]:])] if r and 1 + r[0] < len(a) else []
+        return [t.partition("=")[2] if t.startswith("--") and "=" in t else a[k + 1]
+                for k, t in enumerate(a) if k and cflag(t, sh) and ("=" in t or k + 1 < len(a))] + cmd
     enc = [d for d in (decode(a[k + 1]) for k in range(1, len(a) - 1) if ps_enc(a[k])) if d is not None] if sh in PWSH else []
     if sh not in LOOSE or not any(isc(t, sh) for t in a[1:]): return enc
     words = [t.partition("=")[2] if t.startswith("--") else t for t in a[1:] if not t.startswith(("-", "+")) or t.startswith("--") and "=" in t]

@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Generated-option differential test for guard.sh (#168). Run through bin/test-guard-differential.sh.
 
 For every wrapper and shell guard.sh unwraps, every option the real tool accepts (REF below, written from the man pages,
@@ -255,9 +256,12 @@ SAFE = {"ionice", "chrt", "taskset", "flock", "unbuffer", "script", "/usr/bin/sc
         "/usr/bin/xargs", "/usr/bin/stdbuf", "/usr/bin/timeout", "/usr/bin/setsid", "/usr/bin/caffeinate"}  # never sudo, doas
 
 
-def realable(words):
-    n = words[0]
-    return n in BUILTIN or (n in SAFE and have(n))
+TOOLS = set(REF) | {w for r in REF.values() for n in r.names for w in n.split()} | {"busybox"}
+
+
+def realable(words):  # every tool name in the prefix is safe to run (nohup sudo …, nice watch …: never; review of #170)
+    tools = [w for w in words if w in TOOLS]
+    return tools[0] == words[0] and all(w in BUILTIN or (w in SAFE and have(w)) for w in tools)
 
 
 results, fails, oracles = [], [], {"real": 0, "reference": 0}
@@ -401,11 +405,14 @@ for name in ("pwsh", "powershell"):
         jobs.append(("%s %s split E" % (name, c), None, True, " ".join([name, c] + list(map(q, E))), " ".join(map(q, E))))
         jobs.append(("%s %s split M" % (name, c), None, True, " ".join([name, c] + list(map(q, M))) + " '&&' echo x",
                      " ".join(map(q, M)) + M_TAIL))
-    # -WorkingDirectory moves the script: a relative body file resolves in DIR
-    for o in ("-WorkingDirectory", "-wd"):
-        jobs.append(("%s %s dir" % (name, o), None, True,
-                     "%s %s %s -c %s" % (name, o, q(SUB), q("gh issue edit 1 --body-file rel.md")),
-                     "cd %s; gh issue edit 1 --body-file rel.md" % q(SUB)))
+    # -WorkingDirectory moves the script: a relative body file resolves in DIR, after any other parameter too (review of #170)
+    for o in ("-WorkingDirectory", "-wd", "-workingdir"):
+        for before in [[]] + [[f] for f in PWSH_FLAGS] + [[v, x] for v, x in PWSH_VALS if not v.startswith(("-wd", "-Working"))]:
+            for c in ("-c", "-Command", "-EncodedCommand"):
+                sc = "gh issue edit 1 --body-file rel.md"
+                jobs.append(("%s %s %s dir %s" % (name, " ".join(before), o, c), None, True,
+                             " ".join([name] + list(map(q, before)) + [o, q(SUB), c, q(script_word(name, c, sc))]),
+                             "cd %s; %s" % (q(SUB), sc)))
 
 
 # tools that hand a string to a shell (#166): flock FILE -c, script -c, watch; the real tool decides where installed and safe
@@ -417,6 +424,11 @@ for words in (["flock", L, "-c", "S"], ["flock", "-w", "5", L, "-c", "S"], ["flo
               ["watch", "-x", "S"], ["watch", "-d", "-n", "1", "S"], ["watch", "--differences=permanent", "S"],
               ["busybox", "watch", "S"]):
     add_shell(" ".join(words), words, True, words[0] in SAFE and have(words[0]))
+# util-linux script forms that BSD script refuses: judged by the reference on every machine (review of #170)
+for words in (["script", "-t", "-c", "S", "/dev/null"], ["script", "/dev/null", "-qc", "S"], ["script", "/dev/null", "-q", "-c", "S"],
+              ["script", "/dev/null", "--quiet", "--command", "S"], ["script", "-q", "/dev/null", "-c", "S"],
+              ["script", "-a", "-f", "/dev/null", "--command=S"]):
+    add_shell(" ".join(words) + " (util-linux)", words, True, False)
 
 
 def real_runs(job):

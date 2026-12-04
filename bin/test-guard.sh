@@ -1192,6 +1192,30 @@ done
 expect 0 "time S=DIR (keyword) sets S" "time S=$T; gh issue edit 1 --body-file \$S/plain.md"
 expect 0 "S=DIR alone sets S" "S=$T; gh issue edit 1 --body-file \$S/plain.md"
 
+# review of #170: a substitution in a heredoc body ends at the delimiter, a backslash-only body line does not hide the end,
+# an unclosed backtick is text, pwsh -wd after other options, util-linux script -c in any position
+for b in 'it`s' 'cost $(x' 'a `unclosed $(y' '\'; do
+  expect 2 "heredoc body line $b, then a call after EOF" "cat <<EOF
+$b
+EOF
+echo \`date\`; gh pr create --fill"
+done
+expect 2 "an unclosed backtick before a later line: the earlier call is checked" "gh pr create --fill
+echo \`x"
+expect 2 "an unclosed backtick after a call on the same line" "gh pr create --fill; echo \`x"
+expect 2 "an unclosed backtick in double quotes after a call" "gh pr create --fill; echo \"\`x\""
+for o in "-ExecutionPolicy Bypass" "-NonInteractive" "-ConfigurationName x" "-NoProfile -NonInteractive"; do
+  expect 2 "pwsh $o -wd DIR: relative body file in DIR" "pwsh $o -wd $T/sub -c 'gh issue edit 1 --body-file rel.md'" /
+  expect 0 "pwsh $o -wd DIR: good relative body file" "pwsh $o -wd $T/sub -c 'gh issue edit 1 --body-file good.md'" /
+done
+expect 2 "BSD script FILE with a -c of the wrapped command" "script -q /dev/null setsid -c $E"
+expect 2 "BSD script FILE bash -c merge chain" "script -q /dev/null bash -c 'gh pr merge 5; echo x'"
+for f in "script -t -c" "script /dev/null -qc" "script /dev/null -q -c" "script /dev/null --quiet --command" "script -q /dev/null -c"; do
+  expect 2 "$f 'E'" "$f '$E'"
+  expect 2 "$f 'merge; echo'" "$f 'gh pr merge 5; echo x'"
+  expect 0 "$f 'good'" "$f '$G'"
+done
+
 # mentions only
 expect 0 "commit message mentions pr create" "git commit -m \"gh pr create later\""
 expect 0 "echo mentions ask &" "echo \"orca orchestration ask &\""
