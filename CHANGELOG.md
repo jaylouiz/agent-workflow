@@ -7,11 +7,21 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ## [Unreleased]
 
+### Added
+
+- `bin/test-guard-differential.sh`: a generated test that checks every option of every wrapper and shell `guard.sh`
+  unwraps, in every form and position, against the bare call (#168).
+
 ### Fixed
 
 - `guard.sh` now sees a guarded `gh` call behind `nice`, `timeout`, `sudo`, `xargs`, `stdbuf`, `setsid`, `caffeinate`,
   `exec -a`, `command -p` and `time -p` (also behind `busybox` and as `gtimeout` & co), inside `rbash`, `lksh` and
   `pwsh -c`, and inside a `$(…)`, quoted or not (#160); `env -C $(mktemp -d) gh …` no longer splits into two calls.
+- `guard.sh` now also sees a guarded `gh` call in a backtick substitution, in a `$(…)` of an unquoted heredoc body or of
+  `$((…))`, behind `doas`, `ionice`, `chrt`, `taskset`, `flock`, `unbuffer` and `script`, in `watch`, `flock -c`, `script -c`,
+  `fish -C` and `pwsh -EncodedCommand`, and reads a relative body file of `pwsh -WorkingDirectory DIR` in DIR (#166).
+  `{ gh pr merge 5; } 2>"$(mktemp)"` is no longer blocked as a chain, and `nice S=/x` or `busybox time cd` no longer
+  change the variables or the directory the guard tracks.
 
 ## [2.4.0] - 2026-12-04
 

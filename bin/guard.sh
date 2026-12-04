@@ -43,9 +43,15 @@
 # is split), `nohup` and the wrappers in WRAP (nice, timeout, sudo, xargs, stdbuf, setsid, caffeinate, exec, command, time, each
 # read by its own option grammar; sudo -D moves the call, sudo -i makes its cwd unknown; also behind `busybox` and as gtimeout & co)
 # before a command are skipped like a NAME=value prefix; a wrapper with nothing after its own words stays a command (#155, #160).
-# A $(..) body, quoted or not, is checked as its own command placed just before the command it sits in; its word keeps a
+# WRAP also holds doas, ionice, chrt, taskset, flock, unbuffer and script (#166). A NAME=value behind a wrapper sets no shell
+# variable (only the bash `time` keyword runs it in this shell), and `busybox time` or `time` with an option but -p is a child.
+# Tools that hand a string to a shell are scanned like a loose shell: `watch` (its words joined), `flock FILE -c`, `script -c`,
+# `fish -C`; `pwsh -EncodedCommand` is decoded (base64 of UTF-16LE) and `pwsh -WorkingDirectory` moves the script (#166).
+# A $(..) or backtick body, quoted or not, also inside an unquoted heredoc body or an arithmetic $((..)), is checked as its own
+# command placed just before the command it sits in (a redirect of a group or compound: before the compound); its word keeps a
 # placeholder, so `env -C $(mktemp -d) gh ..` stays one call with an unknown cwd, and a merge in it is followed by that command
-# (#160). Exit 2 blocks.
+# (#160, #166). The generated-option differential test (test-guard-differential.sh, #168) checks every wrapper and shell option
+# against the bare call: a new wrapper or shell needs a reference entry there. Exit 2 blocks.
 set -uo pipefail
 DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 
@@ -58,7 +64,8 @@ cwd=$(printf '%s' "$input" | jq -r '.cwd // ""')
 
 # Cheap prefilter before parsing; loose on purpose: flags may sit before or after the command group (gh -R x pr create,
 # gh pr -R x create; #45) and across a backslash-newline continuation (newlines become spaces), the parse below decides.
-printf '%s' "$cmd" | tr '\n' ' ' | grep -Eq 'gh +.*(pr|issue) +.*(create|new|edit|comment|merge)|orca +orchestration' || exit 0
+# pwsh / powershell always pass: -EncodedCommand hides the gh call in base64 (#166).
+printf '%s' "$cmd" | tr '\n' ' ' | grep -Eq 'gh +.*(pr|issue) +.*(create|new|edit|comment|merge)|orca +orchestration|pwsh|powershell' || exit 0
 
 # Parse with shlex: one TSV line per finding: kind \t body-kind (file|inline|none) \t target repo (`-`: none given)
 # \t value (inline: base64). The value comes last: `read` merges empty tab fields.
@@ -84,12 +91,13 @@ ENV_ALL = ENV_LONG + ("--ignore-environment", "--null", "--block-signal", "--def
                       "--list-signal-handling", "--debug", "--help", "--version")  # every GNU env long option (BSD env has none)
 def long_opt(n, names):  # the long option a word names: getopt_long takes an exact name or any unique prefix (--spl, review of #163)
     if n in names: return n
-    m = [o for o in names if o.startswith(n)]
+    m = sorted({o for o in names if o.startswith(n)})  # a name listed twice is one option (script --com, review of #170)
     return m[0] if len(m) == 1 else None  # ambiguous or unknown: the tool errors out; read as a flag, so the words after it stay scanned
 def env_long(n): return long_opt(n, ENV_ALL)
 HV = ("--help", "--version")
 SUDO_VAL = ("--auth-type", "--close-from", "--chdir", "--group", "--prompt", "--chroot", "--role", "--type", "--command-timeout",
             "--other-user", "--user", "--login-class", "--host")  # --host takes a value (required_argument), -h only a glued one (review of #167)
+SCRIPT_VAL = ("--command", "--echo", "--log-in", "--log-out", "--log-io", "--log-timing", "--logging-format", "--output-limit")
 XARGS_VAL = ("--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars", "--process-slot-var")
 WRAP = {  # wrappers before a command and their option grammar (#160; sudo 1.9, GNU coreutils and findutils, BSD and macOS man pages):
     # (short letters that take a value, short letters whose value is glued only, long options that take a value, every long option,
@@ -108,7 +116,22 @@ WRAP = {  # wrappers before a command and their option grammar (#160; sudo 1.9, 
     "exec": ("a", "", (), (), 0, True),
     "command": ("", "", (), (), 0, True),
     "time": ("fo", "", ("--format", "--output"), ("--format", "--output", "--append", "--portability", "--verbose", "--quiet") + HV, 0, True),
+    # #166 (OpenBSD doas, util-linux 2.39, expect unbuffer, BSD and util-linux script); -1: an optional numeric positional (chrt priority)
+    "doas": ("Cu", "", (), (), 0, False),
+    "ionice": ("cnpPu", "", ("--class", "--classdata", "--pid", "--pgid", "--uid"),
+               ("--class", "--classdata", "--pid", "--pgid", "--uid", "--ignore") + HV, 0, False),
+    "chrt": ("TPD", "", ("--sched-runtime", "--sched-period", "--sched-deadline"), ("--sched-runtime", "--sched-period",
+             "--sched-deadline", "--all-tasks", "--batch", "--deadline", "--ext", "--fifo", "--idle", "--other", "--rr",
+             "--reset-on-fork", "--max", "--pid", "--verbose") + HV, -1, False),
+    "taskset": ("", "", (), ("--all-tasks", "--cpu-list", "--pid") + HV, 1, False),
+    "unbuffer": ("", "", (), (), 0, False),
+    "flock": ("wE", "", ("--wait", "--timeout", "--conflict-exit-code"), ("--wait", "--timeout", "--conflict-exit-code",
+              "--shared", "--exclusive", "--unlock", "--nonblock", "--nb", "--close", "--no-fork", "--verbose") + HV, 1, False),
+    "script": ("cEIOBTmot", "", SCRIPT_VAL, SCRIPT_VAL + ("--append", "--return", "--flush", "--force", "--quiet", "--timing") + HV, 1, False),
 }
+STRING = {"watch": ("nq", "d", ("--interval", "--equexit"), ("--interval", "--equexit", "--beep", "--color", "--no-color",
+          "--differences", "--errexit", "--chgexit", "--precise", "--no-rerun", "--no-title", "--no-wrap", "--exec") + HV, 0, False)}
+# watch joins the words after its options into one string for sh -c; flock FILE -c and script -c take one; both are scanned as scripts (#166)
 GNU = {"gtimeout": "timeout", "gstdbuf": "stdbuf", "gnice": "nice", "gnohup": "nohup", "genv": "env", "gxargs": "xargs", "gtime": "time"}  # Homebrew coreutils and findutils names
 def wname(t): w = os.path.basename(t); return GNU.get(w, w)
 def wrap_opts(spec, a):  # the own words of a wrapper skipped: (index of its command in a, [(option, value)]); None: a value is missing, nothing runs
@@ -135,26 +158,33 @@ def wrap_opts(spec, a):  # the own words of a wrapper skipped: (index of its com
                 got.append(("-" + c, rest)); break
             got.append(("-" + c, rest if c in glued else ""))
             if c in glued: break
+    if npos < 0: return i + (i < len(a) and a[i].isdigit()), got  # an optional priority (chrt): skipped only when it is a number
     return i + npos, got
 class Call:  # the command words of a segment with the keywords, NAME=value prefixes and wrappers (env, nohup, WRAP) stripped (#155, #160)
     def __init__(self, s):
         self.pre, self.dirs, self.bad, self.wrapped = [], [], False, False  # assignments, env -C / sudo -D dirs (in order, None: unknown), a -S string that did not split, a wrapper that runs the command in a child seen
-        i = 0
+        self.sets = True  # a NAME=value with no command sets a shell variable: not behind a wrapper (nice S=x runs S=x as a program), except the time keyword (#166)
+        i, busy = 0, False
         while True:
             while i < len(s) and (s[i] in KW or assign(s[i])):
                 if assign(s[i]): self.pre.append(s[i])
                 i += 1
             w = wname(s[i]) if i < len(s) else ""
             if w == "busybox" and i + 1 < len(s) and (wname(s[i + 1]) in WRAP or wname(s[i + 1]) == "env"):
-                i += 1; continue  # busybox env, busybox nohup, …: the applet is the wrapper
+                i += 1; busy = True; continue  # busybox env, busybox nohup, …: the applet is the wrapper, a child
             if w == "env":
                 rest = self.env(s[i + 1:])
                 if not rest: break  # a bare env (or one -S could not split): env itself is the command
-                s, i, self.wrapped = rest, 0, True
+                s, i, self.wrapped, self.sets = rest, 0, True, False
             elif w in WRAP:
                 spec, r = WRAP[w], wrap_opts(WRAP[w], s[i + 1:])
                 if r is None or i + 1 + r[0] >= len(s): break  # nothing to run after its own words: the wrapper itself is the command
-                child = not spec[5] or s[i] != w  # /usr/bin/time, gtime: the external binary, never the shell keyword or builtin (review of #167)
+                if w in ("flock", "script") and any(cflag(t, w) for t in s[i + 1:]):
+                    break  # flock FILE -c CMD, script -c CMD, script FILE -qc CMD: a string for the shell, scanned by scripts()
+                # /usr/bin/time, gtime, busybox time: the external binary, never the shell keyword or builtin (review of #167); the
+                # time keyword takes only -p (time -f x runs -f, #166)
+                child = not spec[5] or s[i] != w or busy or w == "time" and any(n != "-p" for n, v in r[1])
+                self.sets = self.sets and w == "time" and not child
                 for n, v in r[1]:
                     if w == "sudo" and n in ("-D", "--chdir"): self.dirs.append(v)
                     elif w == "sudo" and n in ("-i", "--login"): self.dirs.append(None)  # the login shell starts in the home of the target user
@@ -189,6 +219,9 @@ class Call:  # the command words of a segment with the keywords, NAME=value pref
                 except ValueError: self.bad = True; return []
         while i < len(a) and assign(a[i]): self.pre.append(a[i]); i += 1
         return a[i:]
+def cflag(t, w):  # a word that gives flock or script its command string: -c, --command (any prefix, =value), a script bundle -qc
+    return t == "-c" or t.startswith("--") and long_opt(t.partition("=")[0], WRAP[w][3] + ("--command",)) == "--command" \
+        or w == "script" and re.fullmatch(r"-[A-Za-z]*c", t)
 def strip_env(s): return Call(s).words
 SQ, DQ, BS, NL = chr(39), chr(34), chr(92), chr(10)  # no literal quotes here: this whole block sits inside shell single quotes
 HEREDOC = re.compile(r"<<(-?)[ \t]*(?:" + SQ + "([^" + SQ + r"]*)" + SQ + r"|\"([^\"]*)\"|\\?([^\s;&|()<>`" + DQ + SQ + BS + BS + "]+))")
@@ -203,27 +236,69 @@ def cat_sub(raw):  # the text of a $( .. ) that only reads one file (cat f, cat 
     except ValueError: return None
     return "$(cat:" + base64.b64encode(w[0].encode()).decode() + ")" if len(w) == 1 else None
 def prep(text):  # one quote-aware scan: comments, line continuations and heredoc bodies go, ANSI-C strings and quoted substitutions are normalised so shlex can lex the rest
-    n, pending = len(text), []  # pending: heredocs whose body starts after the next newline
-    def bodies(i):  # i: just after a newline; skip the bodies (and delimiter lines) of the pending heredocs
+    n, pending = len(text), []  # pending: heredocs whose body starts after the next newline: (delimiter, dash, quoted, put)
+    def bodies(i):  # i: just after a newline; skip the bodies (and delimiter lines) of the pending heredocs. The shell expands
+        # every substitution of an unquoted body before the command runs: each is hoisted before that command (#166)
+        nonlocal n
         while pending and i < n:
-            d, dash = pending.pop(0)
-            while i < n:
-                j = text.find(NL, i)
+            d, dash, quoted, put = pending.pop(0)
+            k = i  # the delimiter line is found first, line by line (a backslash-newline joins nothing here, fail closed)
+            while k < n:
+                j = text.find(NL, k)
                 j = n if j < 0 else j
-                line, i = text[i:j], j + 1
-                if (line.lstrip("\t") if dash else line) == d: break
+                if (text[k:j].lstrip("\t") if dash else text[k:j]) == d: break
+                k = j + 1
+            end, after = min(k, n), min(j + 1, n) if k < n else n
+            if not quoted:  # every substitution ends inside the body: the scan sees no text past the delimiter line (review of #170)
+                rest, full = pending[:], n
+                del pending[:]  # a substitution that spans lines must not take the next heredoc
+                n = end
+                try:
+                    while i < n:
+                        if text[i] == BS: i += 2
+                        elif text[i] == "`" or text.startswith("$(", i):
+                            try: i = subst(i, put)[1]
+                            except ValueError: i += 1  # unclosed in the body (a lone backtick in Markdown): text
+                        else: i += 1
+                finally:
+                    n = full
+                pending[:] = rest
+            i = after
         pending.clear()  # an unterminated heredoc runs to the end of the text, as in the shell
         return i
-    def arith(i):  # i at the first paren of `((`: index after the matching `))`
+    def arith(i, put):  # i at the first paren of `((`: index after the matching `))`; a substitution inside is hoisted through put (#166)
         depth = 0
         while i < n:
+            if text.startswith("$(", i) and not text.startswith("$((", i) or text[i] == "`":
+                i = subst(i, put)[1]; continue
             if text[i] == "(": depth += 1
             elif text[i] == ")":
                 depth -= 1
                 if depth == 0: return i + 1
             i += 1
         raise ValueError("unbalanced arithmetic")
-    def dq(i, hoist):  # after an opening double quote: (body with $(..) collapsed to $(), index after the closing quote); hoist takes each substitution body
+    def tick(i):  # i at an opening backtick: (body, index after the closing one); a backslash before $, a backtick or itself is dropped
+        body, j = [], i + 1
+        while j < n and text[j] != "`":
+            if text[j] == BS and j + 1 < n and text[j + 1] in "$`" + BS: body.append(text[j + 1]); j += 2
+            else: body.append(text[j]); j += 1
+        if j >= n: raise ValueError("unbalanced backtick")
+        return "".join(body), j + 1
+    def subst(i, put):  # i at `$((`, `$(` or a backtick: (the word that stays, index after it). A command substitution body is
+        # checked as its own command (put, #160; backticks #166) unless it only reads one file (#97). Arithmetic stays as written:
+        # unquoted, shlex still lexes `$((gh pr merge 5) && x)`, which bash runs as nested subshells when it is no arithmetic
+        if text.startswith("$((", i):
+            j = arith(i + 1, put); return text[i:j], j
+        if text[i] == "`":
+            try: raw, j = tick(i)
+            except ValueError: return "`", i + 1  # an unclosed backtick: text, as before #166 (bash runs the lines before it)
+            s = prep(raw)
+        else:
+            s, j = scan(i + 2, True); raw = text[i + 2:j - 1]
+        c = cat_sub(raw)
+        if not c: put(s)
+        return c or "$()", j  # never lexed as a command in a word, so its quotes must not reach shlex
+    def dq(i, hoist):  # after an opening double quote: (body with substitutions collapsed to $(), index after the closing quote); hoist takes each substitution body
         out = []
         while i < n:
             ch = text[i]
@@ -231,23 +306,26 @@ def prep(text):  # one quote-aware scan: comments, line continuations and heredo
             if ch == BS and i + 1 < n:
                 if text[i + 1] != NL: out.append(text[i:i + 2])  # backslash-newline: the shell deletes both
                 i += 2
-            elif text.startswith("$((", i):
-                j = arith(i + 1); out.append(text[i:j]); i = j
-            elif text.startswith("$(", i):
-                s, j = scan(i + 2, True); c = cat_sub(text[i + 2:j - 1]); i = j
-                if not c: hoist(s)  # the body is checked as its own command (#160)
-                out.append(c or "$()")  # never lexed as a command in a word, so its quotes must not reach shlex
-            elif ch == "`":
-                j = text.find("`", i + 1)
-                if j < 0: raise ValueError("unbalanced backtick")
-                out.append("``"); i = j + 1
+            elif ch == "`" or text.startswith("$(", i):
+                w, i = subst(i, hoist); out.append(w)
             else:
                 out.append(ch); i += 1
         raise ValueError("unbalanced double quote")
     def scan(i, closer):  # command text from i: (cleaned text, index after it); closer: stop after the `)` that ends a $( .. )
         out, depth, esc, at = [], 0, -2, [0]  # esc: index of the last backslash-escaped character; at: where the current command starts in out
-        def hoist(s):  # a $( .. ) body runs before the command it sits in: place it there as a command of its own, the word keeps a placeholder (#160)
-            if s.strip(): out.insert(at[0], s + NL); at[0] += 1
+        marks, stack = [at], []  # marks: positions in out kept valid across inserts; stack: (opener, position) of the open compound commands
+        def put_at(cell, s):  # place s as a command of its own at a marked position
+            if not s.strip(): return
+            p = cell[0]; out.insert(p, s + NL)
+            for c in marks:
+                if c is cell or c[0] > p: c[0] += 1
+        def hoist(s): put_at(at, s)  # a substitution body runs before the command it sits in (#160)
+        def mark():
+            c = [at[0]]; marks.append(c); return c
+        def head():  # nothing but reserved words since the current command started: a word here is in command position
+            return all(w in HEAD for w in "".join(out[at[0]:]).split())
+        def close(w):  # a closer ends the compound on top of the stack: its redirects run before that compound starts (#166)
+            if stack and stack[-1][0] in CLOSES[w]: at[0] = stack.pop()[1][0]
         while i < n:
             ch = text[i]
             if ch == BS and i + 1 < n:
@@ -264,18 +342,14 @@ def prep(text):  # one quote-aware scan: comments, line continuations and heredo
                 out.append("$" + SQ + text[i + 2:j].replace(SQ, "_") + SQ); i = j + 1  # keep the `$`: the word is built at run time (escapes undecoded here), so dyn() leaves it unchecked like "$VAR"
             elif ch == DQ:
                 s, i = dq(i + 1, hoist); out.append(DQ + s + DQ)
-            elif text.startswith("$((", i):
-                j = arith(i + 1); out.append(text[i:j]); i = j  # `<<` in here is a shift
-            elif text.startswith("((", i):
-                j = arith(i); out.append(text[i:j]); i = j
+            elif text.startswith("$((", i) or text.startswith("((", i):  # `<<` in here is a shift; kept as written (see subst)
+                j = arith(i + (ch == "$"), hoist); out.append(text[i:j]); i = j
+            elif ch == "`" or text.startswith("$(", i):  # a substitution is one word for shlex (the marker or the placeholder), so the command around it stays whole
+                w, i = subst(i, hoist); out.append(DQ + w + DQ)
             elif text.startswith("$[", i):  # legacy arithmetic: `<<` in here is a shift
                 j = text.find("]", i)
                 j = n if j < 0 else j + 1
                 out.append(text[i:j]); i = j
-            elif ch == "$" and text.startswith("(", i + 1):
-                s, j = scan(i + 2, True); c = cat_sub(text[i + 2:j - 1]); i = j
-                if not c: hoist(s)
-                out.append(DQ + (c or "$()") + DQ)  # quoted: the marker or the placeholder is one word for shlex, so the command around it stays whole
             elif ch == ")" and closer and depth == 0:
                 return "".join(out), i + 1
             elif ch == "#" and esc != i - 1 and (i == 0 or text[i - 1] in WORD_START):
@@ -285,7 +359,10 @@ def prep(text):  # one quote-aware scan: comments, line continuations and heredo
             elif text.startswith("<<", i):
                 m = HEREDOC.match(text, i)
                 if m:
-                    pending.append((m.group(2) or m.group(3) or m.group(4), m.group(1) == "-")); out.append(m.group(0)); i = m.end()
+                    quoted = m.group(4) is None or text[m.start(4) - 1] == BS  # <<EOF expands its body, <<"EOF" <<\EOF do not
+                    put = lambda s, c=mark(): put_at(c, s)
+                    pending.append(([g for g in m.group(2, 3, 4) if g is not None][0], m.group(1) == "-", quoted, put))
+                    out.append(m.group(0)); i = m.end()
                 else:
                     out.append("<<"); i += 2
             elif (ch.isdigit() or ch == "{") and (i == 0 or text[i - 1] in WORD_START) and FD.match(text, i):
@@ -294,14 +371,23 @@ def prep(text):  # one quote-aware scan: comments, line continuations and heredo
                 out.append(">|"); i += 2
             elif ch == NL:
                 out.append(NL); i = bodies(i + 1); at[0] = len(out)
+            elif (i == 0 or text[i - 1] in WORD_START) and RESERVED.match(text, i) and head():
+                w = RESERVED.match(text, i).group(1)
+                if w in CLOSES: close(w)
+                else: stack.append((w, mark()))
+                out.append(w); i += len(w)
             else:
-                if ch == "(": depth += 1
+                if ch == "(": depth += 1; stack.append(("(", mark()))
                 elif ch == ")": depth -= 1
                 out.append(ch); i += 1
                 if ch in ";&|()" and not (ch in "&|" and i > 1 and text[i - 2] in "<>" or ch == "&" and text.startswith(">", i)): at[0] = len(out)  # a separator, not a redirect (>&, >|, &>)
+                if ch == ")": close(")")
         if closer: raise ValueError("unbalanced command substitution")
         return "".join(out), i
     return scan(0, False)[0]
+RESERVED = re.compile(r"(\{|\}|if|while|until|for|select|case|fi|done|esac)(?=[\s;&|()<>]|\Z)")  # compound openers and closers
+CLOSES = {"}": ("{",), ")": ("(",), "fi": ("if",), "done": ("while", "until", "for", "select"), "esac": ("case",)}
+HEAD = ("then", "else", "elif", "do", "!", "{", "time", "-p")  # reserved words a compound may follow in command position
 def clean_split(text):  # the one lexing path: heredoc bodies and comments gone, newlines separate commands
     lex = shlex.shlex(prep(text), posix=True, punctuation_chars=";&|()<>\n")
     lex.whitespace_split = True
@@ -382,24 +468,55 @@ def script(a, sh):  # the script of a `<shell> -c` call, else None. Mirrors the 
         else: break
     return a[j] if c and j < len(a) else None  # a missing value or script: the shell errors out, nothing runs
 LOOSE = {"ksh", "ksh93", "rksh", "mksh", "lksh", "oksh", "pdksh", "ash", "yash", "posh", "hush", "csh", "tcsh", "fish", "pwsh", "powershell"}  # shells without a measured model (#155, #160)
+PWSH = ("pwsh", "powershell")
+def isc(t, sh):  # an option word that may start the script of a loose shell: a c in a short bundle, --c…; case-insensitive for
+    # PowerShell (-Command, -co, -cwa; #160) and fish (-C runs its value like -c), and fish --init-command (#166)
+    ci = re.I if sh in PWSH or sh == "fish" else 0
+    return re.fullmatch(r"[-+][A-Za-z0-9]*c[A-Za-z0-9]*", t, ci) or re.match(r"--c", t, ci) or sh == "fish" and t.startswith("--i")
+def ps_opt(t, name, least):  # a PowerShell parameter word naming `name`: any case, any prefix of at least `least` letters
+    k = re.sub(r"^--?", "", t).lower() if t.startswith("-") else ""
+    return len(k) >= least and name.startswith(k)
+def ps_enc(t): return ps_opt(t, "encodedcommand", 1) or t.lstrip("-").lower() == "ec"  # -e, -ec, -enc, -EncodedCommand
+def decode(v):  # the script of pwsh -EncodedCommand: base64 of UTF-16LE; None when it does not decode (pwsh refuses it, nothing runs)
+    try: return base64.b64decode(v, validate=True).decode("utf-16-le")
+    except (ValueError, UnicodeDecodeError): return None
+def ps_dir(a):  # the -WorkingDirectory (-wd) value of a pwsh call, before its command option; None: none given
+    for k in range(1, len(a) - 1):
+        if a[k].lstrip("-").lower() == "wd" or ps_opt(a[k], "workingdirectory", 2): return a[k + 1]
+        t = a[k].lstrip("-").lower()
+        if ps_opt(a[k], "command", 1) or t == "cwa" or ps_opt(a[k], "commandwithargs", 8) or ps_enc(a[k]) or ps_opt(a[k], "file", 1):
+            break  # the script or file starts here: a -wd after it belongs to the script (review of #170)
+    return None
 def scripts(a):  # the words a shell call may run as its script, the likeliest first ([]: not a shell, or nothing runs). bash, sh, dash
     # and zsh follow their measured models (script()); the shells in LOOSE (also busybox sh|ash|hush) are scanned fail closed: with
-    # a -c in an option word (or a long option starting --c: fish --command), every non-option word after the shell name and the
-    # value of every --name=value word may be the script, so no option grammar of theirs can hide it (#155, D1)
+    # a -c in an option word (isc), every non-option word after the shell name and the value of every --name=value word may be the
+    # script, so no option grammar of theirs can hide it (#155, D1). Tools that hand a string to a shell are scanned the same way (#166)
     if not a: return []
     sh = os.path.basename(a[0])
     if sh in SHELLS:
         s = script(a, sh)
         return [] if s is None else [s]
     if sh == "busybox" and len(a) > 1 and a[1] in ("sh", "ash", "hush"): sh, a = "ash", a[1:]  # busybox sh is ash, not bash
-    ci = re.I if sh in ("pwsh", "powershell") else 0  # PowerShell parameters ignore case and take any prefix: -Command, -command, -co, -cwa (#160)
-    isc = lambda t: re.fullmatch(r"[-+][A-Za-z0-9]*c[A-Za-z0-9]*", t, ci) or re.match(r"--c", t, ci)
-    if sh not in LOOSE or not any(isc(t) for t in a[1:]): return []
+    if sh == "busybox" and len(a) > 1 and a[1] in STRING: sh, a = a[1], a[1:]
+    if sh in STRING:  # watch: the words after its options, joined, go to sh -c
+        r = wrap_opts(STRING[sh], a[1:])
+        return [] if r is None or 1 + r[0] >= len(a) else [" ".join(a[1 + r[0]:])]
+    if sh in ("flock", "script"):  # flock FILE -c CMD, script -c CMD (also FILE -qc CMD, --command=CMD): every -c value may be the script
+        # BSD script FILE CMD…: the words after the file run as a command, whose own -c (setsid -c) may be the one seen: checked too
+        r = wrap_opts(WRAP[sh], a[1:])
+        cmd = [" ".join(shlex.quote(w) for w in a[1 + r[0]:])] if r and 1 + r[0] < len(a) else []
+        return [t.partition("=")[2] if t.startswith("--") and "=" in t else a[k + 1]
+                for k, t in enumerate(a) if k and cflag(t, sh) and ("=" in t or k + 1 < len(a))] + cmd
+    enc = [d for d in (decode(a[k + 1]) for k in range(1, len(a) - 1) if ps_enc(a[k])) if d is not None] if sh in PWSH else []
+    if sh not in LOOSE or not any(isc(t, sh) for t in a[1:]): return enc
     words = [t.partition("=")[2] if t.startswith("--") else t for t in a[1:] if not t.startswith(("-", "+")) or t.startswith("--") and "=" in t]
-    if ci:  # pwsh joins every word after its command option into one script (pwsh -c gh pr merge 5; split words): checked joined, first; any
+    if sh in PWSH:  # pwsh joins every word after its command option into one script (pwsh -c gh pr merge 5; split words): checked joined, first; any
         # option with a c may be the command option (-NonInteractive -c), so the words after each are joined, the last first (review of #167)
-        words = [" ".join(a[k + 1:]) for k in range(len(a) - 1, 0, -1) if isc(a[k])] + words
-    return words
+        words = [" ".join(a[k + 1:]) for k in range(len(a) - 1, 0, -1) if isc(a[k], sh)] + words
+    return enc + words
+def strtool(a):  # watch, flock, script (also behind busybox): a string handed on, which costs no shell level (review of #170)
+    w = os.path.basename(a[0]) if a else ""
+    return w in STRING or w in ("flock", "script") or w == "busybox" and a[1:2] and a[1] in STRING
 def merge_scan(text, depth=0):  # (has a real `gh pr merge`, another command follows one in the same call)
     try:
         ms, _ = clean_split(text)
@@ -413,15 +530,15 @@ def merge_scan(text, depth=0):  # (has a real `gh pr merge`, another command fol
         found = False
         if exe == "gh" and pr_merge(s):
             found = True
-        elif depth < 2:  # bash -c, bash -lc, bash -c --, ksh -c with a script argument
+        elif depth < 2 or strtool(s):  # bash -c, bash -lc, bash -c --, ksh -c with a script argument
             for sc in scripts(argv(s)):
-                h, chained = merge_scan(sc, depth + 1)
+                h, chained = merge_scan(sc, depth + (not strtool(s)))
                 if chained: return True, True
                 found = found or h
         if found:
             has = True
             for later in ms[i + 1:]:
-                later = strip_env(later)
+                later = argv(strip_env(later))  # a redirect alone (`( gh pr merge 5 ) 2>x`) is part of the command before it (#166)
                 if later and not later[0].startswith("#") and later[0] not in END: return True, True
     return has, False
 if merge_scan(cmd)[1]: print("merge-chain\tnone\t-\t")
@@ -491,7 +608,8 @@ def findings(segs, seps, env=None, cwd="", depth=0):
         s = call.words
         if call.bad: yield "unparsable\tnone\t-\t"  # an env -S string that does not split
         if not s:
-            track(raw, env, cwd); continue
+            if call.sets: track(raw, env, cwd)
+            continue
         here = cwd  # where this call runs: env -C DIR moves it alone, never the commands after it (#155)
         for d in call.dirs:
             d = None if d is None else expand(d, env)
@@ -513,13 +631,17 @@ def findings(segs, seps, env=None, cwd="", depth=0):
             yield "check-wait\tnone\t-\t"
         elif exe == "orca" and s[1:2] == ["orchestration"] and sep == "&" and s[2:3] == ["ask"]:
             yield "trailing-amp\tnone\t-\t"
-        elif depth < 2:  # bash -c, ksh -c with a script argument: the wrapped calls are checked as if written here (#96, #155)
+        elif depth < 2 or strtool(a):  # bash -c, ksh -c with a script argument: the wrapped calls are checked as if written here (#96, #155)
+            d = ps_dir(a) if exe in PWSH else None  # pwsh -WorkingDirectory DIR runs the script in DIR (#166)
+            if d is not None:
+                d = expand(d, env)
+                here = None if d is None or here is None and not os.path.isabs(d) else os.path.normpath(os.path.join(here or "", d))
             for k, sc in enumerate(scripts(a)):
                 try: inner = clean_split(sc)
                 except ValueError:
                     if k == 0: yield "unparsable\tnone\t-\t"  # only the likeliest script warns: the other words of a loose shell may be plain arguments (an apostrophe in one)
                     continue
-                for f in findings(*inner, env=dict(env), cwd=here, depth=depth + 1): yield f  # a copy: the script sees the outer assignments and cwd
+                for f in findings(*inner, env=dict(env), cwd=here, depth=depth + (not strtool(a))): yield f  # a copy: the script sees the outer assignments and cwd
         if not call.wrapped: cwd = track(s, env, cwd)  # env cd / nohup cd change no cwd of this shell
 # One view: prep() (comments, heredoc bodies and line continuations gone, quotes normalised) lexed by shlex. A command it
 # still cannot lex is reported as `unparsable` (the shell part warns; D2 on #36), never dropped silently.
