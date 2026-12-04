@@ -1128,12 +1128,18 @@ EOF"
 expect 0 "an escaped \$ in a heredoc body is text" "cat <<EOF
 \\\$($E)
 EOF"
+expect 2 "a lone backtick in a heredoc body does not hide the next call" "cat <<EOF
+a \`lone backtick
+EOF
+gh pr create --fill"
 expect 0 "good body in a heredoc substitution" "cat <<EOF
 \$($G)
 EOF"
 expect 2 "\$(( 1 + \$(merge) )) then another command" "echo \$(( 1 + \$(gh pr merge 5) ))"
 expect 2 "\$(( 1 + \$(E) ))" "x=\$(( 1 + \$($E) ))"
 expect 2 "(( \$(E) )) as a command" "(( \$($E) )) && true"
+expect 2 "((merge) && echo): nested subshells, as on main" "((gh pr merge 5) && echo x)"
+expect 2 "\$((merge) && echo): nested subshells, as on main" "echo \$((gh pr merge 5) && echo x)"
 expect 0 "a shift in \$(( )) is no heredoc" "echo \$(( 1 << 2 )); gh issue edit 1 --body-file $T/plain.md"
 expect 0 "{ merge; } 2>\"\$(mktemp)\": a lone merge" "{ gh pr merge 5; } 2>\"\$(mktemp)\""
 expect 0 "{ merge; } 2>\$(mktemp) unquoted" "{ gh pr merge 5; } 2>\$(mktemp)"

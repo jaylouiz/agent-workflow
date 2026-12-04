@@ -250,7 +250,9 @@ def prep(text):  # one quote-aware scan: comments, line continuations and heredo
                 ch = text[i]
                 if ch == NL: i += 1; start = True
                 elif ch == BS: i += 2
-                elif ch == "`" or text.startswith("$(", i): i = subst(i, put)[1]
+                elif ch == "`" or text.startswith("$(", i):
+                    try: i = subst(i, put)[1]
+                    except ValueError: i += 1  # unbalanced in a body (a lone backtick in Markdown): text, never a reason to skip the commands after it
                 else: i += 1
             pending[:] = rest
         pending.clear()  # an unterminated heredoc runs to the end of the text, as in the shell
@@ -274,8 +276,10 @@ def prep(text):  # one quote-aware scan: comments, line continuations and heredo
         if j >= n: raise ValueError("unbalanced backtick")
         return "".join(body), j + 1
     def subst(i, put):  # i at `$((`, `$(` or a backtick: (the word that stays, index after it). A command substitution body is
-        # checked as its own command (put, #160; backticks #166) unless it only reads one file (#97); arithmetic stays one word
-        if text.startswith("$((", i): return "$(())", arith(i + 1, put)
+        # checked as its own command (put, #160; backticks #166) unless it only reads one file (#97). Arithmetic stays as written:
+        # unquoted, shlex still lexes `$((gh pr merge 5) && x)`, which bash runs as nested subshells when it is no arithmetic
+        if text.startswith("$((", i):
+            j = arith(i + 1, put); return text[i:j], j
         if text[i] == "`":
             raw, j = tick(i); s = prep(raw)
         else:
@@ -327,10 +331,10 @@ def prep(text):  # one quote-aware scan: comments, line continuations and heredo
                 out.append("$" + SQ + text[i + 2:j].replace(SQ, "_") + SQ); i = j + 1  # keep the `$`: the word is built at run time (escapes undecoded here), so dyn() leaves it unchecked like "$VAR"
             elif ch == DQ:
                 s, i = dq(i + 1, hoist); out.append(DQ + s + DQ)
-            elif ch == "`" or text.startswith("$(", i):  # `<<` in $(( .. )) is a shift; a substitution is one word for shlex (the marker or the placeholder), so the command around it stays whole
+            elif text.startswith("$((", i) or text.startswith("((", i):  # `<<` in here is a shift; kept as written (see subst)
+                j = arith(i + (ch == "$"), hoist); out.append(text[i:j]); i = j
+            elif ch == "`" or text.startswith("$(", i):  # a substitution is one word for shlex (the marker or the placeholder), so the command around it stays whole
                 w, i = subst(i, hoist); out.append(DQ + w + DQ)
-            elif text.startswith("((", i):  # arithmetic command: no command words, `<<` in it is a shift
-                i = arith(i, hoist); out.append("true")
             elif text.startswith("$[", i):  # legacy arithmetic: `<<` in here is a shift
                 j = text.find("]", i)
                 j = n if j < 0 else j + 1
