@@ -236,7 +236,9 @@ def wrapper_cases(r, g):  # (label, prefix words before the command, runs-by-ref
             if r.dashdash: cases.append((lab + " --", [r.name] + f + ["--"] + r.pos, ok, key))
             cases.append((lab + " twice", [r.name] + f + f + r.pos, ok, key))
             if r.name != "nohup":
-                cases.append((lab + " in nohup", ["nohup", r.name] + f + r.pos, ok, key))
+                # under nohup the bash keyword or builtin is a binary: its own prefix decides (review of #170)
+                nk = ["nohup"] + key if r.name in BUILTIN else key
+                cases.append((lab + " in nohup", ["nohup", r.name] + f + r.pos, ok, nk))
                 cases.append((lab + " around nohup", [r.name] + f + r.pos + ["nohup"], ok, key))
     if r.assigns: cases.append(("NAME=value", [r.name] + b + ["FOO=1", "BAR=2"] + r.pos, True, None))
     for n in r.names:
@@ -403,7 +405,8 @@ for name, s in sorted(SH.items()):
             ends, eats = name == "zsh" and x == "b", name == "zsh" and x in s.vals
             add_shell("%s %s%s before -c" % (name, sign, x), [name, sign + x] + v + ["-c", "S"], not ends, real)
             add_shell("%s -c %s%s" % (name, sign, x), [name, "-c", sign + x] + v + ["S"], True, real)
-            add_shell("%s %s%sc" % (name, sign, x), [name, sign + x + "c"] + v + ["S"], not ends and not eats, real)
+            # -bc: the c in the same word still counts (zsh 5.9 runs `zsh -bc S`; review of #170)
+            add_shell("%s %s%sc" % (name, sign, x), [name, sign + x + "c"] + v + ["S"], not eats, real)
             add_shell("%s %sc%s" % (name, sign, x), [name, sign + "c" + x] + v + ["S"], True, real)
 
 for name in ("pwsh", "powershell"):
