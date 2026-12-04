@@ -30,6 +30,7 @@ for c in "port 5" "list" "stop 5" "prune" "start 5 $T/wt-a 1"; do
 done
 eq "WF_TEST_RUN without WF_PROTO_DIR: no registry created under HOME" "$([ -e "$T/home/.claude" ] && echo created || echo none)" none
 WF_TEST_RUN=1 bash "$P" list >/dev/null 2>&1; eq "WF_TEST_RUN with WF_PROTO_DIR works" $? 0
+env -u WF_PROTO_DIR WF_TEST_RUN=0 HOME="$T/home" bash "$P" list >/dev/null 2>&1; eq "only WF_TEST_RUN=1 arms the guard" $? 0
 env -u WF_PROTO_DIR -u WF_TEST_RUN HOME="$T/home" bash "$P" port 5 >/dev/null 2>&1; eq "no WF_TEST_RUN: the default registry is used as before" "$?:$([ -s "$T/home/.claude/proto-serve/servers.tsv" ] && echo reg || echo none)" 0:reg
 
 # gh stub: `issue view <n> ... --json state,labels --jq` answers from $STUB/issue-<n> ("OPEN needs-decision", "CLOSED", "fail")

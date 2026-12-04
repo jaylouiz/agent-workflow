@@ -35,8 +35,8 @@ DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$DIR/lib.sh"
 die() { echo "proto-serve.sh: $*" >&2; exit 64; }
 
-# A test run (test.sh and testkit.sh set WF_TEST_RUN) never touches the real registry: without its own WF_PROTO_DIR it stops (#184)
-[ -z "${WF_TEST_RUN:-}" ] || [ -n "${WF_PROTO_DIR:-}" ] || die "WF_TEST_RUN is set but WF_PROTO_DIR is not: a test run must not use the real registry ~/.claude/proto-serve (export WF_PROTO_DIR=<temp dir>)"
+# A test run (test.sh and testkit.sh set WF_TEST_RUN=1) never touches the real registry: without its own WF_PROTO_DIR it stops (#184)
+[ "${WF_TEST_RUN:-}" != 1 ] || [ -n "${WF_PROTO_DIR:-}" ] || die "WF_TEST_RUN=1 is set but WF_PROTO_DIR is not: a test run must not use the real registry ~/.claude/proto-serve (export WF_PROTO_DIR=<temp dir>)"
 STATE=${WF_PROTO_DIR:-$HOME/.claude/proto-serve}
 REG=$STATE/servers.tsv
 WAIT=${WF_PROTO_WAIT:-20}

@@ -78,9 +78,9 @@ for jobs in 1 3; do
   rm -f "$V"/skills/*/*.env "$V"/skills/*/*.port
   (cd "$T" && HOME="$T/ps-home" PS_BIN="$DIR/../bin/proto-serve.sh" WF_PROTO_DIR="$T/outer-registry" TEST_JOBS=$jobs bash "$V/test.sh" >/dev/null 2>&1)
   envs=$(cat "$V"/skills/a/test-a.sh.env "$V"/skills/c/test-c.sh.env 2>/dev/null | tr '\n' ' ')
-  eq "test.sh (jobs $jobs): both suites ran with WF_TEST_RUN=1 and a proto dir" "$(printf '%s' "$envs" | grep -c '/proto-serve|1 ')" 1
+  eq "test.sh (jobs $jobs): both suites ran with WF_TEST_RUN=1 and a proto dir" "$(printf '%s' "$envs" | grep -o '/proto-serve|1 ' | wc -l | tr -d ' ')" 2
   eq "test.sh (jobs $jobs): the suites share the run's proto dir, not the outer one" "$(printf '%s\n' $envs | sort -u | wc -l | tr -d ' '):$(printf '%s' "$envs" | grep -c outer-registry)" "1:0"
-  eq "test.sh (jobs $jobs): the run's proto dir is removed" "$([ -d "${envs%%|*}" ] && echo kept || echo gone)" gone
+  eq "test.sh (jobs $jobs): the run's proto dir is removed" "$([ -n "${envs%%|*}" ] && [ ! -d "${envs%%|*}" ] && echo gone || echo kept-or-unknown)" gone
   eq "test.sh (jobs $jobs): a suite's port reservation stays out of HOME" "$([ -e "$T/ps-home/.claude" ] && echo leaked || echo clean)" clean
   eq "test.sh (jobs $jobs): the reservation worked" "$(grep -Ec '^311[1-9]$' "$V/skills/a/test-a.sh.port")" 1
 done
