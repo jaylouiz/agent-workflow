@@ -71,6 +71,9 @@ expect 2 "gh pr -R session repo edit" "gh pr -R acme/widgets edit 5 --body-file 
 expect 0 "gh pr -R another repo edit: project check skipped" "gh pr -R other/repo edit 5 --body-file $T/no-e2e.md"
 expect 2 "gh pr new alias without any body" "gh pr new --fill"
 expect 2 "gh pr -R x new alias without Closes" "gh pr -R other/repo new --title x --body-file $T/no-closes.md"
+expect 0 "env GH_REPO= another repo: project check skipped (#155)" "env GH_REPO=other/repo gh pr create --title x --body-file $T/no-e2e.md"
+expect 0 "env -i GH_REPO= another repo (#155)" "env -i GH_REPO=other/repo gh pr create --title x --body-file $T/no-e2e.md"
+expect 2 "env without GH_REPO: project check applies (#155)" "env FOO=1 gh pr create --title x --body-file $T/no-e2e.md"
 git -C "$T" remote remove origin; git -C "$T" remote remove upstream
 rm "$T/.claude/issue-workflow.sh"
 
@@ -775,7 +778,7 @@ expect 2 "bash -Oc extglob" "bash -Oc extglob '$E'"
 expect 2 "sh -c +O extglob" "sh -c +O extglob '$E'"
 expect 0 "bash -c -O: bash takes the script as -O's value, nothing runs" "bash -c -O '$E'"
 expect 0 "bash -cO: the same in a bundle" "bash -cO '$E'"
-expect 0 "an unknown shell is not scanned" "ksh -c '$E'"
+expect 2 "ksh -c is scanned (#155)" "ksh -c '$E'"
 # a bare + is a no-op option word in bash and dash and ends the options in zsh, like - (review of #154)
 real yes bash -c + S; real yes dash -c + S; real yes zsh -c + S; real yes bash + -c S; real no zsh + -c S
 expect 2 "bash -c + script" "bash -c + '$E'"
@@ -799,6 +802,93 @@ expect 2 "zsh '-c ': trailing whitespace in the bundle" "zsh '-c ' '$E'"
 expect 2 "zsh -c '- ': a sign and whitespace only" "zsh -c '- ' '$E'"
 expect 2 "zsh '-c  ' -e: whitespace, then more options" "zsh '-c  ' -e '$E'"
 expect 2 "merge in zsh -1c, chained" "zsh -1c 'gh pr merge 5; echo x'"
+
+# #155: shells without a measured model (ksh, mksh, ash, yash, busybox sh, csh, fish, …) are scanned fail closed: with a -c,
+# every non-option word after the shell name is checked as a script; bash, sh, dash and zsh keep their models above
+real yes ksh -c S; real yes ksh -c -o errexit S; real yes ksh -o errexit -c S; real yes ksh -c -- S
+real yes csh -c S; real yes tcsh -fc S; real yes tcsh -c S
+expect 2 "/bin/ksh -c" "/bin/ksh -c '$E'"
+expect 0 "good body in ksh -c" "ksh -c 'gh issue edit 1 --body-file $T/plain.md'"
+for sh in ksh93 rksh mksh oksh pdksh ash yash posh hush csh tcsh fish /usr/local/bin/mksh; do
+  expect 2 "$sh -c" "$sh -c '$E'"
+done
+expect 2 "busybox sh -c" "busybox sh -c '$E'"
+expect 2 "busybox ash -c" "busybox ash -c '$E'"
+expect 2 "busybox hush -c" "busybox hush -c '$E'"
+expect 0 "busybox with another applet is not a shell" "busybox echo -c '$E'"
+expect 2 "ksh -c -o errexit" "ksh -c -o errexit '$E'"
+expect 2 "ksh -o errexit -c" "ksh -o errexit -c '$E'"
+expect 2 "ksh -c -- script" "ksh -c -- '$E'"
+expect 2 "tcsh -fc" "tcsh -fc '$E'"
+expect 2 "mksh -T x -c: an unknown option value does not hide the script" "mksh -T x -c '$E'"
+expect 2 "fish --command=script" "fish --command='$E'"
+expect 2 "fish --command script" "fish --command '$E'"
+expect 2 "fish -c script" "fish -c '$E'"
+expect 2 "merge in ksh -c, chained" "ksh -c 'gh pr merge 5; echo x'"
+expect 0 "a lone merge in ksh -c" "ksh -c 'gh pr merge 5'"
+expect 2 "merge in fish --command=, chained" "fish --command='gh pr merge 5; echo x'"
+expect 0 "ksh without -c runs a script file, not scanned" "ksh script.sh 'gh pr create --title x'"
+expect 2 "bash -c then ksh -c: two levels" "bash -c \"ksh -c '$E'\""
+expect 2 "ksh -c then bash -c: two levels" "ksh -c \"bash -c '$E'\""
+expect 0 "three levels with ksh are not followed" "bash -c \"zsh -c \\\"ksh -c '$E'\\\"\""
+expect 0 "an argument with an apostrophe does not warn" "ksh -c 'gh issue edit 1 --body-file $T/plain.md' \"it's\""
+out=$(jq -n --arg c "ksh -c 'gh issue edit 1 --body-file $T/plain.md' \"it's\"" '{tool_name:"Bash",tool_input:{command:$c}}' | bash "$DIR/guard.sh" 2>&1); n=$((n + 1))
+[ -z "$out" ] || { fail=$((fail + 1)); echo "FAIL [ksh argument that does not lex: no warning] got: $out"; }
+out=$(jq -n --arg c "ksh -c \"gh issue edit 1 --body-file x 'open\"" '{tool_name:"Bash",tool_input:{command:$c}}' | bash "$DIR/guard.sh" 2>&1); n=$((n + 1))
+case $out in *unparsable*|*"could not parse"*|*WARNING*|*warning*) ;; *) fail=$((fail + 1)); echo "FAIL [ksh script that does not lex: warns] got: $out" ;; esac
+expect 2 "an argument after the script is scanned too (accepted trade-off)" "ksh -c 'echo \"\$1\"' 'gh pr create --title x'"
+expect 2 "a bad call before ksh -c with no script" "gh pr create --title x; ksh -c"
+expect 0 "ksh -c with no script: no crash" "ksh -c"
+
+# #155: env and nohup wrappers are stripped like a NAME=value prefix when a command follows them
+expect 2 "env gh issue edit" "env $E"
+expect 2 "/usr/bin/env gh issue edit" "/usr/bin/env $E"
+expect 0 "env gh issue edit good" "env gh issue edit 1 --body-file $T/plain.md"
+expect 2 "env zsh -c" "env zsh -c '$E'"
+expect 2 "env bash -c" "env bash -c '$E'"
+expect 2 "/usr/bin/env ksh -c" "/usr/bin/env ksh -c '$E'"
+for o in "-i" "-" "-0" "-v" "-u NAME" "-uNAME" "--unset=NAME" "--unset NAME" "-P /bin" "-P/bin" "-a x" "--argv0=x" \
+  "--ignore-signal=INT" "--ignore-signal" "--default-signal" "--block-signal=INT" "--debug" "--null" "--ignore-environment" \
+  "--" "FOO=1 BAR=2" "-i -u X FOO=1" "-iv" "-iu X"; do
+  expect 2 "env $o gh issue edit" "env $o $E"
+done
+printf 'x\n' >"$T/sub-good.md"; mkdir -p "$T/sub"; : >"$T/sub/rel.md"; printf 'x\n' >"$T/sub/good.md"
+expect 2 "env -C DIR: a relative body file resolves against DIR" "env -C $T/sub gh issue edit 1 --body-file rel.md" /
+expect 0 "env -C DIR: good relative body file" "env -C $T/sub gh issue edit 1 --body-file good.md" /
+expect 2 "env --chdir=DIR" "env --chdir=$T/sub gh issue edit 1 --body-file rel.md" /
+expect 2 "env --chdir DIR" "env --chdir $T/sub gh issue edit 1 --body-file rel.md" /
+expect 2 "env -CDIR" "env -C$T/sub gh issue edit 1 --body-file rel.md" /
+expect 0 "env -C relative DIR after cd" "cd $T && env -C sub gh issue edit 1 --body-file good.md" /
+expect 2 "env -C unresolvable DIR: relative path blocks" "env -C \"\$(mktemp -d)\" gh issue edit 1 --body-file good.md"
+expect 2 "env -C unset variable: relative path blocks" "env -C \$GUARD_UNSET_VAR_X gh issue edit 1 --body-file good.md"
+expect 0 "env -C unresolvable DIR, absolute body path" "env -C \"\$(mktemp -d)\" gh issue edit 1 --body-file $T/plain.md"
+expect 0 "env -C does not move later commands" "env -C $T/sub true; gh issue edit 1 --body-file good.md" "$T/sub"
+expect 2 "env -C inside, then later relative path in the session cwd" "env -C $T/sub true; gh issue edit 1 --body-file rel.md" "$T/sub"
+expect 2 "env -C DIR bash -c: the script runs in DIR" "env -C $T/sub bash -c 'gh issue edit 1 --body-file rel.md'" /
+expect 0 "env -C DIR bash -c: good relative file in DIR" "env -C $T/sub bash -c 'gh issue edit 1 --body-file good.md'" /
+expect 2 "two env -C, the second relative to the first" "env -C $T env -C sub gh issue edit 1 --body-file rel.md" /
+expect 2 "env -S with -C inside" "env -S '-C $T/sub gh issue edit 1 --body-file rel.md'" /
+real yes env -S S
+expect 2 "env -S string" "env -S '$E'"
+expect 2 "env -S glued" "env -S'$E'"
+expect 2 "env --split-string=" "env --split-string='$E'"
+expect 2 "env --split-string string" "env --split-string '$E'"
+expect 2 "env -S split words, then more arguments" "env -S 'gh issue edit' 1 --body-file $T/empty.md"
+expect 2 "env -S with a shell -c inside" "env -S \"bash -c 'gh pr merge 5; echo x'\""
+expect 0 "env -S good" "env -S 'gh issue edit 1 --body-file $T/plain.md'"
+out=$(jq -n --arg c "env -S \"gh issue edit 1 'open\"" '{tool_name:"Bash",tool_input:{command:$c}}' | bash "$DIR/guard.sh" 2>&1); n=$((n + 1))
+case $out in *WARNING*|*warning*|*parse*) ;; *) fail=$((fail + 1)); echo "FAIL [env -S that does not split: warns] got: $out" ;; esac
+expect 2 "env merge && after" "env gh pr merge 5 && $MC after 5 x"
+expect 2 "merge && bare env: env is a command" "gh pr merge 5 && env"
+expect 2 "merge && env with a command" "gh pr merge 5 && env X=1 printenv X"
+expect 0 "a lone env is no gh call" "env"
+GUARD_TEST_DIR=/nonexistent expect 0 "env NAME=v alone sets nothing the guard tracks" "env GUARD_TEST_DIR=$T; gh issue edit 1 --body-file \$GUARD_TEST_DIR/empty.md"
+expect 2 "nohup gh pr merge && echo" "nohup gh pr merge 5 && echo x"
+expect 2 "nohup gh issue edit" "nohup $E"
+expect 2 "env nohup ksh -c" "env nohup ksh -c '$E'"
+expect 2 "nohup env -i zsh -c" "nohup env -i zsh -c '$E'"
+expect 0 "nohup alone" "nohup"
+expect 0 "env mentions only" "env | grep 'gh pr create'"
 
 # #97: an inline body that is one $(cat file) / $(<file) is checked like --body-file, failing closed
 expect 2 "issue edit \$(cat empty)" "gh issue edit 1 --body \"\$(cat $T/empty.md)\""

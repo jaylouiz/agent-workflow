@@ -29,6 +29,9 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 - `decide.sh record` and `request` number a new decision above the issue body's `## Decisions` list, not only above the decision comments.
 - The guard hook reads shell options per shell (#116): `zsh -c -O '…'`, `zsh -cO`, `zsh -c -oerrexit`, `zsh -1c`, `<shell> -c +` and `dash -c '…'`
   no longer hide the wrapped `gh` call from the body and merge-chain checks.
+- The guard hook scans `ksh -c '…'` and the other shells it has no option model for (mksh, ash, yash, `busybox sh`, csh,
+  tcsh, fish; fail closed: every non-option word may be the script), and sees through `env` (its options and assignments,
+  `-C` and `-S` included) and `nohup` (#155).
 
 ## [2.3.0] - 2026-12-02
 

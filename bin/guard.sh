@@ -37,7 +37,10 @@
 # same way and must exist and be readable now (cat on a missing file gives an empty body); any other body the shell builds at
 # run time ("$VAR", mixed text, an ANSI-C $'…' word, a heredoc) cannot be checked here and is allowed.
 # A call wrapped in `bash|sh|dash|zsh -c` (also -lc; options read per shell, #116) is checked like a direct one, two levels
-# deep (#96); the script sees the assignments and the cwd of the command around it. Exit 2 blocks.
+# deep (#96); the script sees the assignments and the cwd of the command around it. Other shells (ksh, mksh, ash, yash,
+# `busybox sh`, csh, tcsh, fish, …; LOOSE) have no measured model and are scanned fail closed: with a -c, every non-option word
+# may be the script (#155). `env` (its options and NAME=value words; -C moves the call, -S is split) and `nohup` before a
+# command are skipped like a NAME=value prefix; a bare `env` stays a command (#155). Exit 2 blocks.
 set -uo pipefail
 DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 
@@ -70,11 +73,52 @@ def split(toks):
     segs.append(cur); seps.append("")
     return segs, seps
 KW = ("if", "while", "until", "then", "do", "else", "elif", "{", "!", "time", "exec", "command")
-def strip_env(s):
-    i = 0
-    while i < len(s) and (s[i] in KW or "=" in s[i] and not s[i].startswith("-") and s[i].split("=")[0].isidentifier()):
-        i += 1
-    return s[i:]
+def assign(t): return "=" in t and not t.startswith("-") and t.split("=")[0].isidentifier()
+ENV_VAL, ENV_LONG = set("uCPSaLU"), ("--unset", "--chdir", "--split-string", "--argv0")  # env options that take a value (BSD and GNU env)
+class Call:  # the command words of a segment with the keywords, NAME=value prefixes and env / nohup wrappers stripped (#155)
+    def __init__(self, s):
+        self.pre, self.dirs, self.bad, self.wrapped = [], [], False, False  # assignments, env -C dirs (in order), a -S string that did not split, a wrapper seen
+        i = 0
+        while True:
+            while i < len(s) and (s[i] in KW or assign(s[i])):
+                if assign(s[i]): self.pre.append(s[i])
+                i += 1
+            w = os.path.basename(s[i]) if i < len(s) else ""
+            if w == "nohup" and i + 1 < len(s):
+                i += 2 if s[i + 1] == "--" else 1; self.wrapped = True
+            elif w == "env":
+                rest = self.env(s[i + 1:])
+                if not rest: break  # a bare env (or one -S could not split): env itself is the command
+                s, i, self.wrapped = rest, 0, True
+            else: break
+        self.words = s[i:]
+    def env(self, a):  # the own words of env (options, then NAME=value) skipped: the command words after them ([] when none)
+        i = 0
+        while i < len(a):
+            t = a[i]
+            if t == "--": i += 1; break
+            if t == "-" or not t.startswith("-"):
+                if t != "-": break
+                i += 1; continue
+            name, val = None, None
+            if t.startswith("--"):
+                n, eq, v = t.partition("=")
+                if n in ENV_LONG: name, val = n, (v if eq else None)
+            else:
+                for k in range(1, len(t)):  # a short bundle (-iu X, -uNAME): the first letter that takes a value takes the rest or the next word
+                    if t[k] in ENV_VAL: name, val = "-" + t[k], t[k + 1:] or None; break
+            i += 1
+            if name is None: continue
+            if val is None:
+                if i >= len(a): return []  # a missing value: env errors out, nothing runs
+                val = a[i]; i += 1
+            if name in ("-C", "--chdir"): self.dirs.append(val)
+            elif name in ("-S", "--split-string"):  # the string is split into words that env reads again, options included
+                try: a, i = shlex.split(val) + a[i:], 0
+                except ValueError: self.bad = True; return []
+        while i < len(a) and assign(a[i]): self.pre.append(a[i]); i += 1
+        return a[i:]
+def strip_env(s): return Call(s).words
 SQ, DQ, BS, NL = chr(39), chr(34), chr(92), chr(10)  # no literal quotes here: this whole block sits inside shell single quotes
 HEREDOC = re.compile(r"<<(-?)[ \t]*(?:" + SQ + "([^" + SQ + r"]*)" + SQ + r"|\"([^\"]*)\"|\\?([^\s;&|()<>`" + DQ + SQ + BS + BS + "]+))")
 WORD_START = " \t\n;&|()"  # a `#` after one of these starts a comment
@@ -260,6 +304,19 @@ def script(a, sh):  # the script of a `<shell> -c` call, else None. Mirrors the 
         elif t.startswith("--"): j += 2 if sh in ("bash", "sh") and t in ("--rcfile", "--init-file") else 1  # long options before -c (--norc, --login, --rcfile FILE)
         else: break
     return a[j] if c and j < len(a) else None  # a missing value or script: the shell errors out, nothing runs
+LOOSE = {"ksh", "ksh93", "rksh", "mksh", "oksh", "pdksh", "ash", "yash", "posh", "hush", "csh", "tcsh", "fish"}  # shells without a measured model (#155)
+def scripts(a):  # the words a shell call may run as its script, the likeliest first ([]: not a shell, or nothing runs). bash, sh, dash
+    # and zsh follow their measured models (script()); the shells in LOOSE (also busybox sh|ash|hush) are scanned fail closed: with
+    # a -c in an option word (or a long option starting --c: fish --command), every non-option word after the shell name and the
+    # value of every --name=value word may be the script, so no option grammar of theirs can hide it (#155, D1)
+    if not a: return []
+    sh = os.path.basename(a[0])
+    if sh in SHELLS:
+        s = script(a, sh)
+        return [] if s is None else [s]
+    if sh == "busybox" and len(a) > 1 and a[1] in ("sh", "ash", "hush"): sh, a = "ash", a[1:]  # busybox sh is ash, not bash
+    if sh not in LOOSE or not any(re.fullmatch(r"[-+][A-Za-z0-9]*c[A-Za-z0-9]*", t) or t.startswith("--c") for t in a[1:]): return []
+    return [t.partition("=")[2] if t.startswith("--") else t for t in a[1:] if not t.startswith(("-", "+")) or t.startswith("--") and "=" in t]
 def merge_scan(text, depth=0):  # (has a real `gh pr merge`, another command follows one in the same call)
     try:
         ms, _ = clean_split(text)
@@ -273,10 +330,11 @@ def merge_scan(text, depth=0):  # (has a real `gh pr merge`, another command fol
         found = False
         if exe == "gh" and pr_merge(s):
             found = True
-        elif exe in SHELLS and depth < 2 and script(argv(s), exe) is not None:  # bash -c '…', bash -lc '…', bash -c -- '…'
-            h, chained = merge_scan(script(argv(s), exe), depth + 1)
-            if chained: return True, True
-            found = h
+        elif depth < 2:  # bash -c '…', bash -lc '…', bash -c -- '…', ksh -c '…'
+            for sc in scripts(argv(s)):
+                h, chained = merge_scan(sc, depth + 1)
+                if chained: return True, True
+                found = found or h
         if found:
             has = True
             for later in ms[i + 1:]:
@@ -346,32 +404,40 @@ def findings(segs, seps, env=None, cwd="", depth=0):
         except OSError: cwd = None  # the session cwd is gone: a relative body-file path is unresolvable
 
     for raw, sep in zip(segs, seps):
-        s = strip_env(raw)
+        call = Call(raw)
+        s = call.words
+        if call.bad: yield "unparsable\tnone\t-\t"  # an env -S string that does not split
         if not s:
             track(raw, env, cwd); continue
+        here = cwd  # where this call runs: env -C DIR moves it alone, never the commands after it (#155)
+        for d in call.dirs:
+            d = expand(d, env)
+            here = None if d is None or here is None and not os.path.isabs(d) else os.path.normpath(os.path.join(here or "", d))
         a = argv(s)
         exe = os.path.basename(s[0])
         g = gh_cmd(a) if exe == "gh" else ()
         if g and gh_help(s, g): continue  # a help call runs nothing (#71)
-        bd = lambda: resolve(body(a), env, cwd)
+        bd = lambda: resolve(body(a), env, here)
         if g == ("pr", "create"):
-            k, v = bd(); yield "pr-create\t%s\t%s\t%s" % (k, target(a, raw[:len(raw) - len(s)]), v)
+            k, v = bd(); yield "pr-create\t%s\t%s\t%s" % (k, target(a, call.pre), v)
         elif g == ("issue", "comment"):
             yield "issue-comment\t%s\t-\t%s" % bd()
         elif g == ("pr", "edit"):
-            k, v = bd(); yield "pr-edit\t%s\t%s\t%s" % (k, target(a, raw[:len(raw) - len(s)]), v)
+            k, v = bd(); yield "pr-edit\t%s\t%s\t%s" % (k, target(a, call.pre), v)
         elif g in (("issue", "edit"), ("issue", "create")):
             yield "body-write\t%s\t-\t%s" % bd()
         elif exe == "orca" and s[1:2] == ["orchestration"] and s[2:3] == ["check"] and "--wait" in s:
             yield "check-wait\tnone\t-\t"
         elif exe == "orca" and s[1:2] == ["orchestration"] and sep == "&" and s[2:3] == ["ask"]:
             yield "trailing-amp\tnone\t-\t"
-        elif exe in SHELLS and depth < 2 and script(a, exe) is not None:  # bash -c '…': the wrapped calls are checked as if written here (#96)
-            try: inner = clean_split(script(a, exe))
-            except ValueError: yield "unparsable\tnone\t-\t"
-            else:
-                for f in findings(*inner, env=dict(env), cwd=cwd, depth=depth + 1): yield f  # a copy: the script sees the outer assignments and cwd
-        cwd = track(s, env, cwd)
+        elif depth < 2:  # bash -c '…', ksh -c '…': the wrapped calls are checked as if written here (#96, #155)
+            for k, sc in enumerate(scripts(a)):
+                try: inner = clean_split(sc)
+                except ValueError:
+                    if k == 0: yield "unparsable\tnone\t-\t"  # only the likeliest script warns: the other words of a loose shell may be plain arguments (an apostrophe in one)
+                    continue
+                for f in findings(*inner, env=dict(env), cwd=here, depth=depth + 1): yield f  # a copy: the script sees the outer assignments and cwd
+        if not call.wrapped: cwd = track(s, env, cwd)  # env cd / nohup cd change no cwd of this shell
 # One view: prep() (comments, heredoc bodies and line continuations gone, quotes normalised) lexed by shlex. A command it
 # still cannot lex is reported as `unparsable` (the shell part warns; D2 on #36), never dropped silently.
 try:
