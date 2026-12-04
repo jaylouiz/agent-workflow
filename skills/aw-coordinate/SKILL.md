@@ -87,6 +87,8 @@ The guide's safety floor applies (section 0); workflow specifics:
 
 ## 7. Progress and reporting
 
+**Release, with any runner** (only when the profile's "Orchestration" has a `release:` line): after the run's last merge and the default branch's CI, when `## [Unreleased]` in `CHANGELOG.md` has entries, run `~/.claude/agent-workflow/bin/release.sh --dry-run` in the main checkout and put its plan (version, reason, notes) in the final report as a question. A tag and a GitHub release are outward-facing: `release.sh` without `--dry-run` only on the user's go, or when the hand-off asked for the release.
+
 The coordination rules' "Progress and reporting". With Orca:
 
 - The Run holds only transient state; the run ledger dir comes from `ledger.sh dir <run_id>` right after `run-create`.

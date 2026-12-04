@@ -34,6 +34,7 @@ At most two `AskUserQuestion` calls of up to four questions each, the recommende
 - UI project? (only when `ui: unsure`)
 - Gate command (only when several candidates exist or none does)
 - Risk areas: the proposed globs to confirm or edit
+- Release: `detect.sh` says `changelog: keep-a-changelog` and the user wants releases cut: draft the "Orchestration" `release:` line (template wording; the repo's release rules if it has any). Never offer it otherwise.
 - One-way decisions: the default list (`~/.claude/agent-workflow/reference/decisions.md`) plus any the user adds
 - Max workers (only if the user wants a repo value; the subagent coordinator reads it too)
 - Sprint mode (`~/.claude/agent-workflow/reference/sprint.md`): off (default) / on (`WF_SPRINT=on` in the config) / per run only. On and per run: draft the profile's "Sprint" section (integration branch, light checks, deferred, test build, hardening checklist) from what step 2 found and ask for what it could not. Say in one line that a single run can still sprint ("als Sprint") while the setting is off, as long as the profile has that section.
@@ -54,6 +55,7 @@ Compare the existing files with the templates and the fresh `detect.sh` output; 
 - sections that now apply but are missing (e.g. a UI was added), and sections that no longer apply
 - commands, scripts or check names that no longer exist
 - config variables the template has gained
+- a `changelog: keep-a-changelog` fact without a `release:` line in "Orchestration"
 - the template version: run `bash ~/.claude/agent-workflow/bin/settings.sh profile`; an older `profile-template` line means the diff above is due, and the update ends by setting the line to the template's number
 - size: the same command warns above 15 KB with the section sizes. Offer to split each section over about 3 KB (over 20 KB: propose it first): write `.claude/issue-workflow/<slug>.md` with the full text and leave the heading plus one line `Full text: .claude/issue-workflow/<slug>.md (read when: <stage/step>)` (`reference/stage-sections.md` says which stage reads it). Every heading stays; show the diff first
 
