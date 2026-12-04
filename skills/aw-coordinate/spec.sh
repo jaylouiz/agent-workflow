@@ -57,29 +57,30 @@ ledger=$(cd "$ledger" && pwd -P)
 
 # Every read-modify-write of <ledger>/ports runs under one lock (#146): a coordinator settles several workers in one turn,
 # and parallel releases (shared tmp, last mv wins) left stale entries; parallel reserves could pick the same port.
-# mkdir is the portable atomic lock. A dead holder's lock (its pid file) is removed by one waiter at a time, under a second
-# mkdir guard (ports.lock.take): only that guard holder removes a lock, so a live holder's lock is never taken away, and
-# a dead lock stays in place until it is removed. After ~10 s (WF_LOCK_TRIES x 0.1 s) a waiter goes on without the lock,
-# warns, and never removes it.
+# The lock is a file holding its owner's pid, created with the shell's own noclobber (an O_EXCL create: atomic, no external
+# tool; Ubuntu 26.04 ships uutils' mkdir, which is not atomic: two of four racing `mkdir d` can both succeed). A dead
+# holder's lock is removed by one waiter at a time, under a second guard file (ports.lock.take) created the same way: only
+# the guard holder removes a lock, so a live holder's lock is never taken away, and a dead lock stays in place until it is
+# removed. After ~10 s (WF_LOCK_TRIES x 0.1 s) a waiter goes on without the lock, warns, and never removes it.
 LOCK="$ledger/ports.lock"; HELD=0; PTMP=""
-ports_cleanup() { [ -z "$PTMP" ] || rm -f "$PTMP"; [ $HELD = 0 ] || rm -rf "$LOCK"; }
+ports_cleanup() { [ -z "$PTMP" ] || rm -f "$PTMP"; [ $HELD = 0 ] || rm -f "$LOCK"; }
 trap ports_cleanup EXIT
+create_excl() { local rc; set -C; { echo $$ >"$1"; } 2>/dev/null; rc=$?; set +C; return $rc; } # fails when $1 exists
 lock_ports() {
   local i=0 pid
-  while ! mkdir "$LOCK" 2>/dev/null; do
-    pid=$(cat "$LOCK/pid" 2>/dev/null)
-    if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null && mkdir "$LOCK.take" 2>/dev/null; then
-      echo "$$ saw dead pid=$pid now=$(cat "$LOCK/pid" 2>/dev/null)" >>"$ledger/lock.log"
-      [ "$(cat "$LOCK/pid" 2>/dev/null)" != "$pid" ] || rm -rf "$LOCK"
-      rmdir "$LOCK.take" 2>/dev/null; continue
+  while ! create_excl "$LOCK"; do
+    pid=$(cat "$LOCK" 2>/dev/null)
+    if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null && create_excl "$LOCK.take"; then
+      [ "$(cat "$LOCK" 2>/dev/null)" != "$pid" ] || rm -f "$LOCK"
+      rm -f "$LOCK.take"; continue
     fi
     i=$((i + 1))
     if [ $i -gt "${WF_LOCK_TRIES:-100}" ]; then echo "spec.sh: ports lock $LOCK still held after $((i / 10)) s: going on without it" >&2; return 0; fi
     sleep 0.1
   done
-  HELD=1; echo $$ >"$LOCK/pid"; echo "$$ got $(date +%s%N)" >>"$ledger/lock.log"
+  HELD=1
 }
-unlock_ports() { [ $HELD = 0 ] || { echo "$$ rel $(date +%s%N)" >>"$ledger/lock.log"; rm -rf "$LOCK"; }; HELD=0; }
+unlock_ports() { [ $HELD = 0 ] || rm -f "$LOCK"; HELD=0; }
 
 if [ "$stage" = release-port ]; then
   lock_ports
