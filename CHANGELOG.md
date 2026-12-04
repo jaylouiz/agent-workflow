@@ -7,6 +7,10 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ## [Unreleased]
 
+### Changed
+
+- The lead worker runs `merge-pr.sh review-check` on the pushed PR body before it reports READY, so a missing `## Review` section no longer reaches the coordinator.
+
 ## [2.5.0] - 2026-12-04
 
 ### Added

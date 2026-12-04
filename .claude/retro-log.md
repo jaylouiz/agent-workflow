@@ -19,6 +19,7 @@ Never loaded into a session. Format and rules: `skills/aw-retro/SKILL.md`.
 | 2026-12-04 | run_18a8120f6187 | 876 / 5288 | 669 | 14103 | 15648 | 2 PRs merged (161, 163); no prose change (lint in bin/test-guard.sh only); start tokens not measured |
 | 2026-12-04 | run_1f2ebd18f20f | 876 / 5288 | 669 | 14103 | 15648 | 2 PRs merged (165, 167); no prose change, W18 moved to inbox #168; start 50501 (unchanged) |
 | 2026-12-04 | run_19f748c671af | 876 / 5288 | 669 | 14103 | 15648 | 1 batch (PR 170 parked); +3 words from this retro (task-template clause); start-context not measured; no convergence pass |
+| 2026-12-04 | run_06efcd7b96a3 | 876 / 5288 | 669 | 14122 | 15667 | wave 10, 1 PR (#176); +~45 words from this retro (one sentence in task-template.md); start 50150 (median, below 53301); no convergence pass |
 
 ## Watch list
 | id | root cause | kind | target | seen | last | status |
@@ -72,3 +73,5 @@ Never loaded into a session. Format and rules: `skills/aw-retro/SKILL.md`.
 | W42 | wave coordinator could not get the user's deferral of 2 open lows after 2 fix rounds; PR parked (5 min, #171); a Bash heredoc of test cases was denied by the rm check (2 min) | wait | aw-coordinate review rounds | 1 | run_19f748c671af | watching: one-off each, under 5 min of cost |
 | W43 | `.claude/test-symlink-paths.sh` 'spec.sh design through the link names a preview port' failed once in merge-pr.sh prep, passed on rerun (3 min) | tool-failure | .claude/test-symlink-paths.sh | 1 | run_19f748c671af | watching: likely preview-port contention, one-off under 5 min |
 | W44 | relayed user choice (#168 D2) denied twice by auto mode (wave coordinator's decide.sh answer/resolve and fix-worker start) until the main session posted the answer on the issue (15 min); ties to W31 | back-and-forth | skills/aw-coordinate/SKILL.md While it runs | 1 | run_19f748c671af | fixed 2026-12-04 skills/aw-coordinate/SKILL.md: expect no denied answer/resolve for a user choice; the main coordinator posts it first |
+| W45 | lead (sonnet) reported READY with a review summary but no `## Review` in the PR body (also no route line or attribution in the body); prep refused after the lead exited, fallback opus reviewer, fix round + delta (~5 min coordinator, ~1h wall) | escaped | skills/aw-coordinate/task-template.md lead step 4 | 3 | run_06efcd7b96a3 | fixed 2026-12-04 task-template.md: lead runs merge-pr.sh review-check on the pushed body before READY (mechanism, same family as W37 W38); expect no prep refusal for a missing section |
+| W46 | fix worker ran a bare `git stash` in its worktree (restored) | rediscovery | worker habit | 1 | run_06efcd7b96a3 | watching: one-off, no cost |
