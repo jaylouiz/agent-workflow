@@ -89,11 +89,12 @@ last_id() { # the highest D<k> of a request/record comment (0: none)
 next_id() { # a new decision's number: above the comments' and the issue body's `## Decisions` (D1-D5 from specify)
   local c b
   c=$(last_id "$1")
-  b=$(gh issue view "$1" --json body --jq '.body' | python3 -I -c '
+  b=$(gh issue view "$1" --json body --jq '.body') || die "cannot read issue $1"
+  b=$(printf '%s' "$b" | python3 -I -c '
 import re, sys
 t = sys.stdin.read()
 m = re.search(r"(?ms)^##\s+Decisions\b.*?(?=^##\s|\Z)", t)
-print(max([int(k) for k in re.findall(r"(?m)^\s*(?:[-*+]\s+)?\**D(\d+)\b", m.group(0))] or [0]) if m else 0)')
+print(max([int(k) for k in re.findall(r"(?m)^\s*(?:[-*+]\s+|#+\s+|\|\s*)?\**D(\d+)\b", m.group(0))] or [0]) if m else 0)')
   echo $(( (c > b ? c : b) + 1 ))
 }
 
