@@ -14,6 +14,8 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
   PR's own repo (any case); the guard still accepts it as the PR's issue link.
 - `decide.sh request` writes `Options with screenshots:` only when the request links an overview or a section holds an image, and refuses a look choice (the word "look" in the question or a label) without an image per section, an `Overview:` or a `Preview:` link.
 - `decide.sh record` and `request` number a new decision above the issue body's `## Decisions` list, not only above the decision comments.
+- The guard hook reads shell options per shell (#116): `zsh -c -O '…'`, `zsh -cO`, `zsh -c -oerrexit`, `zsh -1c`, `<shell> -c +` and `dash -c '…'`
+  no longer hide the wrapped `gh` call from the body and merge-chain checks.
 
 ## [2.3.0] - 2026-12-02
 
