@@ -195,7 +195,7 @@ review_check() { # review_check <body file> [route]
   printf '%b\n' "${problems#\\n}"; return 1
 }
 
-issues_of() { wf_pr_closes "$1"; } # every issue a line-leading Closes/Fixes/Resolves reference closes (the rule: lib.sh)
+issues_of() { wf_pr_closes "$1"; } # every issue of the PR's repo (WF_REPO after -R/-C) a line-leading Closes/Fixes/Resolves closes (lib.sh)
 
 space_list_of_reported() { # space_list_of_reported <name> <rows>: success when <name> splits on whitespace into 2 or more
   # parts that are all names of a reported check (rows: "<name>\t<bucket>")

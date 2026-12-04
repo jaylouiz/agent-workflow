@@ -74,6 +74,10 @@ eq "cross-repo -C alone overrides an inherited GH_REPO/WF_REPO" "$rc:$(c '^ready
 # relative file arguments still mean the caller's directory after the change into the other checkout
 printf 'Closes #9\n' >"$T/A/body.md"; printf 'b\n' >"$T/A/files.txt"
 eq "cross-repo issues-of: a relative file is the caller's" "$(cd "$T/A" && bash "$DIR/merge-pr.sh" issues-of body.md -C "$T/B")" 9
+# #145: owner/repo#n counts for the PR's repo, the -C/-R target, never for the caller's own repo (WF_REPO the caller set)
+printf 'Closes acme/tools#50\nFixes acme/widgets#9\n' >"$T/A/body2.md"
+eq "cross-repo issues-of: owner/repo#n of the target counts, the caller's repo does not" "$(cd "$T/A" && WF_REPO=acme/widgets bash "$DIR/merge-pr.sh" issues-of body2.md -C "$T/B")" 50
+eq "... the same from the caller's repo: only its own" "$(cd "$T/A" && WF_REPO=acme/widgets bash "$DIR/merge-pr.sh" issues-of body2.md)" 9
 eq "cross-repo route --files: a relative file is the caller's" "$(cd "$T/A" && bash "$DIR/merge-pr.sh" route --files files.txt -C "$T/B" | cut -d: -f1)" lead
 eq "cross-repo review-check: a relative file is the caller's" "$(cd "$T/A" && bash "$DIR/merge-pr.sh" review-check body.md -C "$T/B" 2>&1 | grep -c 'section missing')" 1
 # -R and -C together, before the subcommand, any case: every gh call pinned

@@ -7,6 +7,12 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ## [Unreleased]
 
+### Fixed
+
+- A PR body line `Fixes other/lib#12` no longer counts as closing this repo's issue #12 (#145): `merge-pr.sh` (prep's
+  hold and decision checks, `after`, `defer`, `issues-of`) and `plan.sh` count `owner/repo#<n>` only when it names the
+  PR's own repo (any case); the guard still accepts it as the PR's issue link.
+
 ## [2.3.0] - 2026-12-02
 
 ### Added
