@@ -7,6 +7,12 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ## [Unreleased]
 
+### Fixed
+
+- `guard.sh` now sees a guarded `gh` call behind `nice`, `timeout`, `sudo`, `xargs`, `stdbuf`, `setsid`, `caffeinate`,
+  `exec -a`, `command -p` and `time -p` (also behind `busybox` and as `gtimeout` & co), inside `rbash`, `lksh` and
+  `pwsh -c`, and inside a `$(…)`, quoted or not (#160); `env -C $(mktemp -d) gh …` no longer splits into two calls.
+
 ## [2.4.0] - 2026-12-04
 
 ### Added
