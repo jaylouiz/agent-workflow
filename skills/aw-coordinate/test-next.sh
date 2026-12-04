@@ -185,6 +185,22 @@ done
 NEXT queue --ledger "$T/ledger" "#7 review" review 7 --pr 9 -- --agent claude --worktree current >/dev/null 2>&1; rc=$?
 check "queue keeps --worktree current for a review" '[ $rc = 0 ]'
 : >"$T/ledger/queue"
+# #177: a design round never gets a worker-owned new worktree (Orca removes it with the worker, the preview with it)
+for wa in "--worktree new-top-level" "--worktree new-child" "--worktree=new-top-level" "--worktree=new-child"; do
+  : >"$T/ledger/queue"
+  # shellcheck disable=SC2086 # the two-word form splits on purpose
+  NEXT queue --ledger "$T/ledger" "#7 design" design 7 -- --agent claude $wa --name proto-7-x >/dev/null 2>"$T/err"; rc=$?
+  check "queue refuses design with $wa, names orca worktree create" '[ $rc = 64 ] && grep -qF "orca worktree create" "$T/err" && [ ! -s "$T/ledger/queue" ]'
+done
+NEXT queue --ledger "$T/ledger" "#7 design" design 7 -- --agent claude --worktree current >/dev/null 2>"$T/err"
+check "design with --worktree current points to orca worktree create" 'grep -qF "orca worktree create" "$T/err"'
+: >"$T/ledger/queue"
+NEXT queue --ledger "$T/ledger" "#7 design" design 7 -- --agent claude --worktree path:/x/proto-7-x >/dev/null 2>&1; rc=$?
+check "queue takes design on a path: worktree" '[ $rc = 0 ] && grep -q "path:/x/proto-7-x" "$T/ledger/queue"'
+: >"$T/ledger/queue"
+NEXT queue --ledger "$T/ledger" "#7 lead" lead 7 -- --agent claude --worktree new-top-level --name fix-7-x >/dev/null 2>&1; rc=$?
+check "queue keeps new-top-level for a lead" '[ $rc = 0 ]'
+: >"$T/ledger/queue"
 # #11 item 3: a missing --extra file is refused at queue time
 reset
 NEXT queue --ledger "$T/ledger" "#7 lead" lead 7 --extra "$T/nope.md" >/dev/null 2>"$T/err"; rc=$?

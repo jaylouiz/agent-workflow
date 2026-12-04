@@ -176,10 +176,20 @@ echo OPEN >"$STUB/issue-903"; bash "$P" prune >"$T/out" 2>&1
 eq "prune frees a reservation once the issue left design" "$(grep -c "	$((X + 2))	" "$REG")" 0
 bash "$P" port 903 >/dev/null; echo CLOSED >"$STUB/issue-903"; bash "$P" prune >"$T/out" 2>&1
 eq "prune frees the reservation of a closed issue" "$(grep -c "	$((X + 2))	" "$REG")" 0
+# #177: a reserved port a foreign listener took after assignment moves on; a started one never does
+eq "port: next issue reserves the free port" "$(bash "$P" port 904)" "$((X + 1))"
+(cd "$T/wt-b" && exec python3 "$DUMMY_SERVER" "$((X + 1))" >/dev/null 2>&1) &
+disown $!; for _ in $(seq 1 50); do [ -n "$(up "$((X + 1))")" ] && break; sleep 0.1; done
+eq "port: a reservation taken by a foreign listener moves to a free port" "$(bash "$P" port 904 2>/dev/null)" "$((X + 2))"
+eq "port: the taken port is no longer reserved" "$(grep -c "	$((X + 1))	" "$REG")" 0
+eq "port: a started server's port is never moved" "$(bash "$P" port 901)" "$X"
+bash "$P" start 905 "$T/wt-a" "$((X + 1))" >"$T/out" 2>&1; eq "start on a foreign listener's port is refused" $? 1
+eq "the refusal names the recovery" "$(grep -c "proto-serve.sh stop 905.*port 905" "$T/out")" 1
+kill "$(up "$((X + 1))")"; bash "$P" stop 904 >/dev/null 2>&1
 bash "$P" stop 901 >/dev/null 2>&1; eq "port test cleaned up" "$(count)$(up "$X")" 0
 unset WF_PROTO_PORTS
 
-# prune: stops what no longer waits; a gh failure keeps the server
+# prune: stops what left Design or closed; a gh failure keeps the server
 bash "$P" start 601 "$T/wt-a" "$A" >/dev/null 2>&1; bash "$P" start 602,603 "$T/wt-b" "$B" >/dev/null 2>&1
 echo "OPEN waiting design" >"$STUB/issue-601"; echo "CLOSED waiting" >"$STUB/issue-602"; echo "OPEN waiting" >"$STUB/issue-603"
 bash "$P" prune --dry-run >"$T/out" 2>&1; eq "prune --dry-run changes nothing" "$(count)" 2
@@ -190,7 +200,9 @@ eq "prune: the closed issue is dropped from the shared server" "$(awk -F'\t' -v 
 echo "OPEN design" >"$STUB/issue-601"; echo fail >"$STUB/issue-603"
 bash "$P" prune >"$T/out" 2>&1
 [ -n "$(up "$B")" ]; eq "prune: gh failing keeps the server" $? 0
-eq "prune: an answered issue (no needs-decision) is stopped" "$(up "$A")" ""
+[ -n "$(up "$A")" ]; eq "prune: an answered issue still in design keeps its server (#177)" $? 0
+echo "OPEN" >"$STUB/issue-601"; bash "$P" prune >"$T/out" 2>&1
+eq "prune: an issue that left design (neither label) is stopped" "$(up "$A")" ""
 echo "CLOSED" >"$STUB/issue-603"; bash "$P" prune >"$T/out" 2>&1
 eq "prune: closed issue stops the last server" "$(up "$B")" ""
 eq "prune: registry cleaned" "$(count)" 0

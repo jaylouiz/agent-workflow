@@ -54,7 +54,7 @@ Without `orca` on PATH, `/aw-coordinate 12 15 #18` runs in subagent mode: it scr
 2. Check: `bash install.sh --check` warns when your Orca is older than the minimum; `/aw-coordinate` warns too, neither blocks. Minimum and tested version are `ORCA_MIN` and `ORCA_TESTED`: `bash -c '. ~/.claude/agent-workflow/bin/lib.sh; echo "$ORCA_MIN $ORCA_TESTED"'`.
 3. In your repo: `/aw-coordinate 12 15 #18`, or an idea in plain words.
 
-`WF_MAX_WORKERS` (default `3`) is how many workers run at once. `WF_PORTS` (`3101-3105`; prototype previews check it without Orca too) gives each worker a dev-server and E2E port, so the range needs at least that many ports. `WF_PROTO_PORTS` (`3111-3119`) holds the prototype previews that stay up while a design decision waits; keep it outside `WF_PORTS`.
+`WF_MAX_WORKERS` (default `3`) is how many workers run at once. `WF_PORTS` (`3101-3105`; prototype previews check it without Orca too) gives each worker a dev-server and E2E port, so the range needs at least that many ports. `WF_PROTO_PORTS` (`3111-3119`) holds the prototype previews that stay up until the issue leaves Design; keep it outside `WF_PORTS`.
 
 ## Install
 

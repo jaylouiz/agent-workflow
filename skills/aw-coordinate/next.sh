@@ -78,10 +78,18 @@ if [ "$cmd" = queue ]; then
     [ "${spec[i]}" = --extra ] && [ ! -r "${spec[i+1]:-}" ] && die "queue: --extra file not readable: ${spec[i+1]:-}"
   done
   for a in "${start[@]}"; do [ "$a" = --force ] && die "queue: --force is a next.sh start/settle flag, not a worker-start arg (worker-start would fail); pass it to 'next.sh start --force'"; done
+  # a design round runs on a worktree the coordinator made: a worker's own new worktree goes when Orca closes the worker,
+  # and the preview served from it with it (#177)
+  mkwt="--worktree new-top-level --name <branch>"
+  [ "${spec[0]}" != design ] || mkwt="--worktree path:<wt> of a worktree you made first: orca worktree create --name proto-<n>-<slug> --branch proto/<n>-<slug> --issue <n>"
   case "${spec[0]}" in lead | design | sprint | harden) # the main checkout: a lead renames (sprint, harden: resets) its branch there and breaks the next pull (retro 2026-11-23)
     for ((i = 0; i < ${#start[@]}; i++)); do
       { [ "${start[i]}" = --worktree ] && [ "${start[i+1]:-}" = current ]; } || [ "${start[i]}" = --worktree=current ] &&
-        die "queue: a ${spec[0]} never runs with --worktree current (that is the main checkout): use --worktree new-top-level --name <branch>"
+        die "queue: a ${spec[0]} never runs with --worktree current (that is the main checkout): use $mkwt"
+      [ "${spec[0]}" = design ] || continue
+      case "${start[i]} ${start[i+1]:-}" in --worktree\ new-top-level* | --worktree\ new-child* | --worktree=new-top-level\ * | --worktree=new-child\ *)
+        die "queue: a design round never runs in a new worktree of its own (Orca removes it with the worker, and the preview served from it): use $mkwt" ;;
+      esac
     done ;;
   esac
   mkdir -p "$ledger"

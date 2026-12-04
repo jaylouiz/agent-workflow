@@ -58,7 +58,7 @@
 #        remove the worktrees and branches of finished work (sweep.sh has the rules): a <type>/<n>-* (or Orca's
 #        <gitUsername>/<type>-<n>-*) branch whose PR is merged or closed, a
 #        proto/<n>-* branch whose issue is closed (after: also the merged PR's own branch, whatever its name); it also
-#        runs `proto-serve.sh prune` (prototype servers of issues that are closed or no longer wait). Keeps, with
+#        runs `proto-serve.sh prune` (prototype servers of issues that are closed or have left Design). Keeps, with
 #        the reason printed, the main checkout, the current directory, uncommitted or unpushed work and worktrees an
 #        Orca worker still uses.
 #   -R <owner/repo> | --repo <owner/repo>, -C <dir> (anywhere on the line, as with gh)

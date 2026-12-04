@@ -86,6 +86,33 @@ err=$(WF_LOCK_TRIES=10 bash "$DIR/spec.sh" release-port 39301 --ledger "$PL" 2>&
 check "lock timeout: warns, frees, and leaves the live holder's lock alone" '[ $rc = 0 ] && printf "%s" "$err" | grep -q "going on without it" && [ -f "$PL/ports.lock" ] && [ ! -s "$PL/ports" ]'
 kill $holder 2>/dev/null; rm -f "$PL/ports.lock"
 
+# swap-port (#177): a reserved port taken by a foreign listener after assignment: a fresh, probed port under the same tag
+SL="$T/swap-ledger"; mkdir -p "$SL"; printf '39101 #7 lead\n39199 #8 lead\n' >"$SL/ports"
+python3 "$DIR/../../bin/dummy-server.py" 39102 >/dev/null 2>&1 & lis=$!
+for _ in $(seq 50); do lsof -nP -tiTCP:39102 -sTCP:LISTEN >/dev/null 2>&1 && break; sleep 0.1; done
+sw=$(bash "$DIR/spec.sh" swap-port 39101 --ledger "$SL" 2>&1); rc=$?
+check "swap-port skips a listening port, prints the fresh one, keeps the old line" '[ $rc = 0 ] && [ "$sw" = 39103 ] && grep -q "^39103 #7 lead swap-of 39101$" "$SL/ports" && grep -q "^39101 #7 lead$" "$SL/ports"'
+before=$(cat "$SL/ports")
+err=$(bash "$DIR/spec.sh" swap-port 39101 --ledger "$SL" 2>&1); rc=$?
+check "swap-port with no free port: exit 3, nothing changed" '[ $rc = 3 ] && printf "%s" "$err" | grep -q "no free port" && [ "$(cat "$SL/ports")" = "$before" ]'
+kill $lis 2>/dev/null; wait $lis 2>/dev/null
+sw2=$(bash "$DIR/spec.sh" swap-port 39103 --ledger "$SL" 2>&1); rc=$?
+check "a repeated swap reserves one more port under the first port's root" '[ $rc = 0 ] && [ "$sw2" = 39102 ] && grep -q "^39102 #7 lead swap-of 39101$" "$SL/ports"'
+err=$(bash "$DIR/spec.sh" swap-port 39150 --ledger "$SL" 2>&1); rc=$?
+check "swap-port of an unreserved port: exit 64, nothing changed" '[ $rc = 64 ] && printf "%s" "$err" | grep -q "no reservation for port 39150" && [ "$(grep -c . "$SL/ports")" = 4 ]'
+err=$(bash "$DIR/spec.sh" swap-port 39101 --ledger "$T/no-such-swap-ledger" 2>&1); rc=$?
+check "swap-port with a missing ledger dir: exit 64, dir not created" '[ $rc = 64 ] && [ ! -e "$T/no-such-swap-ledger" ]'
+err=$(bash "$DIR/spec.sh" swap-port x1 --ledger "$SL" 2>&1); rc=$?
+check "swap-port of a non-number: exit 64" '[ $rc = 64 ]'
+bash "$DIR/spec.sh" release-port 39101 --ledger "$SL" >/dev/null 2>&1
+check "release of the original frees its swapped ports too, keeps the other tag" '[ "$(cat "$SL/ports")" = "39199 #8 lead" ]'
+printf '39101 #7 lead\n39102 #7 lead swap-of 39101\n' >"$SL/ports"; bash "$DIR/spec.sh" release-port 39102 --ledger "$SL" >/dev/null 2>&1
+check "release of a swapped port frees only that one" '[ "$(cat "$SL/ports")" = "39101 #7 lead" ]'
+printf '39101 #7 lead\n\n39103 #9 lead\n' >"$SL/ports"; bash "$DIR/spec.sh" release-port 39101 --ledger "$SL" >/dev/null 2>&1
+check "release with a blank line in the file keeps every other reservation" 'grep -q "^39103 #9 lead$" "$SL/ports" && ! grep -q "^39101 " "$SL/ports"'
+printf '39101 #7 lead\n39102 #7 lead\n' >"$SL/ports"; bash "$DIR/spec.sh" release-port 39101 --ledger "$SL" >/dev/null 2>&1
+check "release keeps another reservation of the same tag that is no swap" '[ "$(cat "$SL/ports")" = "39102 #7 lead" ]'
+
 out3=$(bash "$DIR/spec.sh" review 9 --pr 42 --wt /x/wt --model opus --no-port --ledger "$T/ledger" 2>&1)
 check "review writes only ## Review" 'printf "%s" "$out3" | grep -qF "write only the \`## Review\` section"'
 check "review has by line" 'printf "%s" "$out3" | grep -qF "by: opus"'

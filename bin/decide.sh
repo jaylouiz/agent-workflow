@@ -12,8 +12,8 @@
 #                                  line `Open question: <what kind of answer>` instead. Format: docs/decision-format.md
 #   decide.sh record  <n> <file>   post a decision the agent made (chosen, alternatives, why, cost to switch)
 #   decide.sh answer  <n> <text> [D<k>]   post an answer the user gave elsewhere (chat) as the issue's answer
-#   decide.sh resolve <n> <text> [D<k>]   unpark: drop `needs-decision`, post "Resumed", stop the issue's prototype server
-#                                  (proto-serve.sh stop; its message goes to stderr); an `on-hold` issue takes no answer:
+#   decide.sh resolve <n> <text> [D<k>]   unpark: drop `needs-decision`, post "Resumed"; a served prototype stays up
+#                                  (proto-serve.sh prune stops it once the issue leaves Design); an `on-hold` issue takes no answer:
 #                                  `held  #<n>: label on-hold`, exit 2, nothing written (`status` lists it as `held`); prints `<text>` spelled out
 #                                  (`1 Shell: B (footer bar) · …`) when it reads as `ok`, the answer block or `1B 2A`
 #   decide.sh resume  <n>          a stage's Resume step (reference/decisions.md): reads the one issue and prints
@@ -248,7 +248,8 @@ case "$cmd" in
       "$0" log "$1" "resumed D$id with: $short" || echo "decide.sh: coordination log not written" >&2
       post "$1" "$tmp"; gh issue edit "$1" --remove-label needs-decision >/dev/null
       echo "resumed D$id with: $with"
-      "$DIR/proto-serve.sh" stop "$1" >&2 || echo "decide.sh: prototype server not stopped (proto-serve.sh list)" >&2 # the preview need not outlive the wait
+      # a served prototype stays up: the owner looks at it while the next round runs; `proto-serve.sh prune` stops it once
+      # the issue leaves Design or closes (#177)
     fi
     rm -f "$tmp"
     ;;
