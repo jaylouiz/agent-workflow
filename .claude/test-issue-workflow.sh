@@ -69,6 +69,22 @@ out=$(bash "$V/test.sh" 2>&1); rc=$?
 eq "test.sh: all green" "$rc:$(printf '%s\n' "$out" | tail -1)" "0:test.sh: 2/2 suites passed"
 bash "$V/test.sh" --frob >/dev/null 2>&1; eq "test.sh: unknown argument exits 64" "$?" 64
 
+# #184: every suite runs with a temp WF_PROTO_DIR of the run (an outer one is replaced) and WF_TEST_RUN; a suite that
+# reserves a preview port without any setup of its own never reaches the real registry under HOME.
+mkdir -p "$T/ps-home"
+printf '%s\n' 'echo "$WF_PROTO_DIR|$WF_TEST_RUN" >>"$0.env"' 'bash "$PS_BIN" port 3 >"$0.port" 2>&1' >"$V/skills/a/test-a.sh"
+printf '%s\n' 'echo "$WF_PROTO_DIR|$WF_TEST_RUN" >>"$0.env"' >"$V/skills/c/test-c.sh"
+for jobs in 1 3; do
+  rm -f "$V"/skills/*/*.env "$V"/skills/*/*.port
+  (cd "$T" && HOME="$T/ps-home" PS_BIN="$DIR/../bin/proto-serve.sh" WF_PROTO_DIR="$T/outer-registry" TEST_JOBS=$jobs bash "$V/test.sh" >/dev/null 2>&1)
+  envs=$(cat "$V"/skills/a/test-a.sh.env "$V"/skills/c/test-c.sh.env 2>/dev/null | tr '\n' ' ')
+  eq "test.sh (jobs $jobs): both suites ran with WF_TEST_RUN=1 and a proto dir" "$(printf '%s' "$envs" | grep -c '/proto-serve|1 ')" 1
+  eq "test.sh (jobs $jobs): the suites share the run's proto dir, not the outer one" "$(printf '%s\n' $envs | sort -u | wc -l | tr -d ' '):$(printf '%s' "$envs" | grep -c outer-registry)" "1:0"
+  eq "test.sh (jobs $jobs): the run's proto dir is removed" "$([ -d "${envs%%|*}" ] && echo kept || echo gone)" gone
+  eq "test.sh (jobs $jobs): a suite's port reservation stays out of HOME" "$([ -e "$T/ps-home/.claude" ] && echo leaked || echo clean)" clean
+  eq "test.sh (jobs $jobs): the reservation worked" "$(grep -Ec '^311[1-9]$' "$V/skills/a/test-a.sh.port")" 1
+done
+
 # wf_after_merge: bare origin, main checkout, a second clone that pushes.
 O="$T/origin.git"; M="$T/main"; P="$T/pusher"
 git init -q --bare "$O"; git clone -q "$O" "$M" 2>/dev/null; git clone -q "$O" "$P" 2>/dev/null

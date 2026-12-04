@@ -24,7 +24,7 @@
 #
 # A port from `port` is only reserved (worktree `-`): `start` fills it in. A server lives from the round's park until the
 # issue leaves Design or closes (`prune`); `decide.sh resolve` leaves it up, so the owner keeps the preview between rounds.
-# State: $WF_PROTO_DIR (default ~/.claude/proto-serve): servers.tsv (issues, repo, port, worktree, pid) and a log per
+# State: $WF_PROTO_DIR (default ~/.claude/proto-serve; with WF_TEST_RUN set, no default: it must be set): servers.tsv (issues, repo, port, worktree, pid) and a log per
 # server (<first issue>.log). WF_PROTO_CMD is a setting of the project's .claude/issue-workflow.sh (an exported value
 # wins; tests use a dummy server): for a dev server that does not read PORT, e.g. `npm --prefix ui run dev -- --port {port}`.
 # Exit: 0 ok, 1 a server did not start or could not be stopped, 64 usage.
@@ -35,6 +35,8 @@ DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$DIR/lib.sh"
 die() { echo "proto-serve.sh: $*" >&2; exit 64; }
 
+# A test run (test.sh and testkit.sh set WF_TEST_RUN) never touches the real registry: without its own WF_PROTO_DIR it stops (#184)
+[ -z "${WF_TEST_RUN:-}" ] || [ -n "${WF_PROTO_DIR:-}" ] || die "WF_TEST_RUN is set but WF_PROTO_DIR is not: a test run must not use the real registry ~/.claude/proto-serve (export WF_PROTO_DIR=<temp dir>)"
 STATE=${WF_PROTO_DIR:-$HOME/.claude/proto-serve}
 REG=$STATE/servers.tsv
 WAIT=${WF_PROTO_WAIT:-20}
