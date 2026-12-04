@@ -31,6 +31,14 @@ printf "echo hi\\n" >"$S/run.sh"; mkdir -p "$S/docs"; touch "$S/.claude/issue-wo
 rm -f "$T/calls"
 (cd "$S" && bash "$DIR/detect.sh" --no-gh) >"$T/out"
 for want in "pm: none" "ui: no" "profile: present" "e2e: none" "repo: none"; do check "shell: $want" 'has "$want"'; done
+check "no changelog: no changelog key" '! grep -q "^changelog:" "$T/out"'
+printf '# Changelog\n\n## [Unreleased]\n\n### Added\n' >"$S/CHANGELOG.md"
+(cd "$S" && bash "$DIR/detect.sh" --no-gh) >"$T/out"
+check "keep-a-changelog: changelog fact" 'has "changelog: keep-a-changelog"'
+printf '# Changes\n\nv1\n' >"$S/CHANGELOG.md"
+(cd "$S" && bash "$DIR/detect.sh" --no-gh) >"$T/out"
+check "plain changelog: no changelog key" '! grep -q "^changelog:" "$T/out"'
+rm -f "$T/calls"; (cd "$S" && bash "$DIR/detect.sh" --no-gh) >"$T/out"
 check "no-gh: gh never called" '[ ! -f "$T/calls" ]'
 check "no-gh: no gh line" '! grep -q "^gh:" "$T/out"'
 

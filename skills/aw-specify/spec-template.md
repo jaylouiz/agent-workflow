@@ -48,6 +48,8 @@ Files and components involved, store or service changes, design-system rules tha
 ## Verification
 Which tests (unit, E2E, visual baselines) and which design-quality commands prove the criteria. Name only test files that exist (list the test folder), and `grep` for existing assertions and baselines the change moves.
 
+Docs-touching spec: name the profile's "Verification" `fast checks` (a size budget or lint is found there in seconds, not at the full gate).
+
 E2E at risk: <the project's E2E specs that exercise the touched areas (the profile's risk areas and the project's gate map, when it has one, show what the gate maps by itself; name what it cannot know: `rg` every touched component name, test id and removed or moved title across the project's E2E specs and list the specs that hit, e.g. a flow reached through a shared component); omit the line when nothing is at risk (the builder copies these names into the PR-body line the project's `wf_pr_body_check` requires, only when `.claude/issue-workflow.sh` defines one)>
 
 ## Original notes

@@ -46,7 +46,17 @@
 - gate command: <e.g. npm run verify>
 - tests: <unit, E2E rules, visual baselines, ports>
 - repeat-run command: <how to run one timing or flake test `<n>` times without retries, e.g. `npx playwright test <spec> --repeat-each=<n> --retries=0 --workers=4`; the skills ask for 10 runs for a new timing test, 30 for a flake proof>
+- fast checks: <optional; checks that run in seconds and catch what only the full gate would find late (a docs lint, a size budget); Build runs them early and again before the PR>
 - extra greps: <checks that caught real misses before>
+
+## Evals
+
+<!-- Optional: only a project with ranking, matching or AI output, where a unit test says "runs" but not "better or worse". Absent: no evals. -->
+- measure: <command that scores the cases and prints the metrics>
+- cases: <where they live (may be outside the repo when confidential), how a case is added>
+- baseline: <metrics and their current values, where recorded>
+- regression rule: <when a PR counts as worse, e.g. a metric down by more than a stated margin>
+- cost: <only when measuring needs AI or paid calls>
 
 ## Pull requests
 
@@ -140,6 +150,7 @@
 - runner: <Orca, subagents or other>; max workers come from `WF_MAX_WORKERS` (settings): note here only why this repo differs
 - executable facts (ports, risk globs, verify, after-merge, deploy check, PR-body check): `.claude/issue-workflow.sh` (template `reference/project-config.sh`)
 - merge gate: <what the pre-merge hook runs, overrides, CI status note>
+- release: <optional; a repo with a Keep-a-Changelog `CHANGELOG.md` that cuts releases: at a run's end `/aw-coordinate` dry-runs `~/.claude/agent-workflow/bin/release.sh` and asks the user; the project's release rules, e.g. when a release is due>
 
 ## Retro
 
