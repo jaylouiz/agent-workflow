@@ -209,12 +209,31 @@ wf_has() { declare -F "$1" >/dev/null; }
 
 # The PR-body link to an issue: one rule for guard.sh (gh pr create / edit), merge-pr.sh prep and plan.sh, so the checks
 # cannot drift apart. Every form is line-leading (a bullet marker and indent allowed for Closes), `[owner/repo]` optional.
-wf_pr_closes() { # wf_pr_closes <body file>: the number of every issue a line-leading Closes/Fixes/Resolves reference closes
-  grep -Eio '^[[:space:]-]*(closes|fixes|resolves) +([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+' "$1" | grep -Eo '[0-9]+$'
+wf_pr_close_refs() { # wf_pr_close_refs <body file>: every line-leading Closes/Fixes/Resolves reference, as written
+  # (`#<n>` or `owner/repo#<n>`), of any repo
+  grep -Eio '^[[:space:]-]*(closes|fixes|resolves) +([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+' "$1" | grep -Eo '[^[:space:]]+$'
 }
-wf_pr_links_issue() { # wf_pr_links_issue <body file>: 0 when the body ties the PR to an issue: Closes #<n>, `No-issue: <reason>`
-  # (an ad-hoc PR) or `Part of #<n>` (a partial PR: it closes nothing)
-  [ -n "$(wf_pr_closes "$1")" ] || grep -Eq '^(No-issue: [^[:space:]]|Part of +([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+)' "$1"
+wf_pr_closes() { # wf_pr_closes <body file> [owner/repo]: the number of every issue of the PR's own repo a reference closes:
+  # `#<n>`, or `owner/repo#<n>` when owner/repo is that repo (case-insensitive; #145: `Fixes other/lib#12` is not local
+  # #12). The repo: the argument, else wf_repo_slug; none: qualified references count for no repo, `#<n>` still does
+  # (fails when it closes none, as before)
+  local repo ref out=""
+  repo=${2-$(wf_repo_slug 2>/dev/null)}
+  repo=$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')
+  for ref in $(wf_pr_close_refs "$1" | tr '[:upper:]' '[:lower:]'); do
+    case "$ref" in
+      \#*) out="$out${ref#\#}
+" ;;
+      *) [ -n "$repo" ] && [ "${ref%#*}" = "$repo" ] && out="$out${ref##*#}
+" ;;
+    esac
+  done
+  [ -n "$out" ] && printf '%s' "$out"
+}
+wf_pr_links_issue() { # wf_pr_links_issue <body file>: 0 when the body ties the PR to an issue: Closes #<n> (of any repo:
+  # a PR closing another repo's issue is linked too, #145 D2), `No-issue: <reason>` (an ad-hoc PR) or `Part of #<n>` (a
+  # partial PR: it closes nothing)
+  [ -n "$(wf_pr_close_refs "$1")" ] || grep -Eq '^(No-issue: [^[:space:]]|Part of +([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+)' "$1"
 }
 
 wf_run() { # wf_run <fn> [args]: run a project step, or say it does not apply

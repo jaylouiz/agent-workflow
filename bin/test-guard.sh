@@ -142,6 +142,34 @@ link_case bad "Part of without a number" 'Part of the epic\nPart of #x'
 link_case bad "closes mid-line" 'This closes #3 once merged.'
 link_case bad "Closes without a number" 'Closes the loop'
 link_case bad "No-issue without a reason" 'No-issue: '
+link_case ok "Closes another repo's issue (#145 D2: still a link)" 'Summary\nCloses other/lib#3'
+# The issues a PR closes are its own repo's (#145): `owner/repo#n` counts only when owner/repo is the PR's repo
+# (case-insensitive; the second argument, else wf_repo_slug); a repo that cannot be compared drops qualified refs (D1).
+closes_case() { # closes_case <label> <want, space-separated> <body, printf %b> [repo argument]
+  local f="$T/closes-$RANDOM.md" got; printf '%b\n' "$3" >"$f"; n=$((n + 1))
+  got=$(wf_pr_closes "$f" ${4+"$4"} | tr '\n' ' '); got=${got% }
+  [ "$got" = "$2" ] || { fail=$((fail + 1)); echo "FAIL [closes $1] want '$2' got '$got'"; }
+}
+(
+  export WF_REPO=acme/widgets
+  closes_case "unqualified" "3" 'Closes #3'
+  closes_case "own repo qualified" "3" 'Fixes acme/widgets#3'
+  closes_case "own repo, other case" "3" '- Resolves ACME/Widgets#3'
+  closes_case "another repo is not a local issue" "" 'Fixes other/lib#12'
+  closes_case "same name, other owner" "" 'Fixes other/widgets#12'
+  closes_case "mixed: only the local ones" "13 14" 'Fixes other/lib#12\nCloses #13\ncloses acme/widgets#14'
+  closes_case "the argument overrides WF_REPO" "12" 'Fixes other/lib#12\nCloses acme/widgets#13' other/lib
+  closes_case "the argument is case-insensitive too" "12" 'Fixes other/lib#12' Other/Lib
+  echo "$n $fail" >"$T/closes-count"
+)
+read -r n fail <"$T/closes-count"
+(
+  # no repo to compare with: no WF_REPO, a directory without a remote, gh unavailable
+  unset WF_REPO GH_REPO; cd "$T" || exit 1; PATH=/usr/bin:/bin
+  closes_case "repo unknown: qualified dropped, unqualified kept (D1)" "13" 'Fixes acme/widgets#12\nCloses #13'
+  echo "$n $fail" >"$T/closes-count"
+)
+read -r n fail <"$T/closes-count"
 expect 2 "Part of: the block message names all three forms" "gh pr create --title x --body-file $T/no-closes.md"
 n=$((n + 1)); out=$(jq -n --arg c "gh pr create --title x --body-file $T/no-closes.md" --arg d "$T" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d}' | (cd "$T" && bash "$DIR/guard.sh") 2>&1)
 printf '%s' "$out" | grep -q "Part of #<n>" && printf '%s' "$out" | grep -q "No-issue" || { fail=$((fail + 1)); echo "FAIL [block message names Closes, Part of and No-issue]: $out"; }
