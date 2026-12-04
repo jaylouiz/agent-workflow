@@ -948,5 +948,9 @@ expect 0 "grep mentions issue comment" "grep -n 'gh issue comment' file.md"
 out=$(printf '' | bash "$DIR/guard.sh" 2>&1); rc=$?; n=$((n + 1)); [ $rc = 0 ] || { fail=$((fail + 1)); echo "FAIL [empty input] got $rc: $out"; }
 out=$(echo '{"tool_name":"Edit","tool_input":{}}' | bash "$DIR/guard.sh" 2>&1); rc=$?; n=$((n + 1)); [ $rc = 0 ] || { fail=$((fail + 1)); echo "FAIL [non-bash] got $rc: $out"; }
 
+# lint: the python block sits in shell single quotes, so ANY apostrophe in it (even in a comment, even as a pair) can split the python3 -c argument and make the hook fail open; the lint flags every one, and fails when the block markers are not found
+bad=$(awk '/^findings=\$\(CMD=/{on=1; seen=1; next} on && /^\047\)$/{on=0; closed=1} on{if (index($0, "\047")) print NR": "$0} END{if (!seen) print "start marker not found"; else if (!closed) print "end marker not found"}' "$DIR/guard.sh")
+n=$((n + 1)); [ -z "$bad" ] || { fail=$((fail + 1)); echo "FAIL [guard.sh python block: apostrophe or marker missing] $bad"; }
+
 echo "guard: $((n - fail))/$n passed"
 [ $fail = 0 ]

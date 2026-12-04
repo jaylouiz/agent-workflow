@@ -337,7 +337,7 @@ def merge_scan(text, depth=0):  # (has a real `gh pr merge`, another command fol
         found = False
         if exe == "gh" and pr_merge(s):
             found = True
-        elif depth < 2:  # bash -c '…', bash -lc '…', bash -c -- '…', ksh -c '…'
+        elif depth < 2:  # bash -c, bash -lc, bash -c --, ksh -c with a script argument
             for sc in scripts(argv(s)):
                 h, chained = merge_scan(sc, depth + 1)
                 if chained: return True, True
@@ -437,7 +437,7 @@ def findings(segs, seps, env=None, cwd="", depth=0):
             yield "check-wait\tnone\t-\t"
         elif exe == "orca" and s[1:2] == ["orchestration"] and sep == "&" and s[2:3] == ["ask"]:
             yield "trailing-amp\tnone\t-\t"
-        elif depth < 2:  # bash -c '…', ksh -c '…': the wrapped calls are checked as if written here (#96, #155)
+        elif depth < 2:  # bash -c, ksh -c with a script argument: the wrapped calls are checked as if written here (#96, #155)
             for k, sc in enumerate(scripts(a)):
                 try: inner = clean_split(sc)
                 except ValueError:
