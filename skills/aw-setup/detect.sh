@@ -4,7 +4,7 @@
 #   detect.sh [--no-gh]    --no-gh skips the GitHub lookups (check names, required checks, labels)
 #
 # Keys: repo, default_branch, profile, config, pm, lockfile, script.<name>, e2e, ci.workflow, ci.check,
-# required_check, doc, rules, ui, ui.reason, orca, issue_statuses (yes|no|unknown: GitHub issue statuses in the repo), label, gh. A key may repeat (one line per value). Exit 0 always.
+# required_check, doc, rules, ui, ui.reason, orca, issue_statuses (yes|no|unknown: GitHub issue statuses in the repo), changelog (keep-a-changelog: a CHANGELOG.md with `## [Unreleased]`), label, gh. A key may repeat (one line per value). Exit 0 always.
 set -uo pipefail
 DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=../../bin/lib.sh
@@ -68,6 +68,7 @@ elif [ -n "$(git ls-files -- '*.tsx' '*.jsx' '*.vue' '*.svelte' '*.swift' '*.kt'
 elif [ -n "$(git ls-files 2>/dev/null | head -1)" ]; then
   ui=no; reason="no frontend framework or UI files"
 fi
+[ -f CHANGELOG.md ] && grep -qiE '^## \[Unreleased\]' CHANGELOG.md && kv changelog keep-a-changelog
 kv ui "$ui"; kv ui.reason "$reason"
 command -v orca >/dev/null 2>&1 && kv orca yes || kv orca no
 

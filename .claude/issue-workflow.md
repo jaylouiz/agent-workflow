@@ -1,6 +1,6 @@
 # issue-workflow profile: agent-workflow
 
-<!-- profile-template: 1 -->
+<!-- profile-template: 2 -->
 <!-- Facts the code cannot tell. Executable facts: `.claude/issue-workflow.sh`. Method: README.md; vocabulary: docs/vocabulary.md.
      No UI here (shell scripts and Markdown), so there is no Design quality, Pattern check, Design feedback, Screenshots,
      Prototype, Canvas or Components section: those steps do not apply. -->
@@ -33,6 +33,7 @@
 - CI: `.github/workflows/test.yml` runs `test.sh` on `macos-latest` (bash 3.2) and `ubuntu-latest` on every PR and on pushes to `main`; a Linux-only failure is fixed in the PR that shows it.
 - leak lint: `.claude/test-generic.sh` (in the suite) fails when `skills/**/*.md` or `reference/*.md` names a stack, a file layout or a 3+-digit issue; a deliberate exception is one line with its reason in `.claude/generic-allowlist.txt`.
 - shellcheck on touched scripts when installed (it was not on this machine).
+- fast checks: `bash .claude/test-docs.sh` (seconds): README under 12000 bytes (a 2-line addition can cross it), the optional-skill mention lint, links; run it first for any docs, skill or README change.
 - extra greps: after renaming or removing a script, skill or section, `rg` the old name in `bin/`, `skills/`, `global/`, `README.md`, `reference/` (skills point to profile sections by name: "the profile's X").
 
 ## Pull requests
@@ -49,10 +50,7 @@
 - runner: Orca; max workers: the default 3 (`WF_MAX_WORKERS`)
 - executable facts: `.claude/issue-workflow.sh` (risk globs, verify via `test.sh`, after-merge); no build, deploy check or PR-body check
 - merge gate: no pre-merge hook; CI as under "Verification". `merge-pr.sh prep` runs `wf_verify`; `merge-pr.sh after` fast-forwards the main checkout and reruns `install.sh` when `skills/*` dirs or `install.sh` changed.
-- release: at a run's end, after its last merge, when `## [Unreleased]` in `CHANGELOG.md` has entries (when it is due:
-  `docs/releasing.md`). The coordinator runs `bin/release.sh --dry-run` in the main checkout and puts its plan (version,
-  reason, notes) in the final report as a question; on the user's go it runs `bin/release.sh` there (a tag and a GitHub
-  release are outward-facing: never without that go, unless the user's hand-off asked for the release).
+- release: `docs/releasing.md` says when one is due; the generic run-end step of `/aw-coordinate` applies: when `## [Unreleased]` has entries, `bin/release.sh --dry-run` and a question in the final report; the release itself only on the user's go.
 
 ## Retro
 
