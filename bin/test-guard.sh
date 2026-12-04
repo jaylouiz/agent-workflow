@@ -6,6 +6,9 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 export WF_GLOBAL_SETTINGS="$T/no-global-settings.sh" # never the real ~/.claude settings
 export WF_PROTO_DIR="$T/proto-serve" # never the real prototype-server registry
 mkdir -p "$T/.claude"; git -C "$T" init -q
+# a stub gh first on PATH: a quoting slip in a row (a backtick or $( ) the test shell expands) never reaches GitHub (#166)
+mkdir -p "$T/stub-bin"; printf '#!/bin/sh\necho "test-guard.sh: stub gh $*" >&2; exit 97\n' >"$T/stub-bin/gh"; chmod +x "$T/stub-bin/gh"
+export PATH="$T/stub-bin:$PATH" GH_TOKEN=test-guard-no-token
 ATTR='🤖 Generated with [Claude Code](https://claude.com/claude-code)'
 printf 'Summary\n\n%s\n' "$ATTR" >"$T/no-closes.md"
 printf 'Closes #3\n\nSummary\n' >"$T/no-attr.md"
@@ -1079,6 +1082,109 @@ expect 2 "bash -c with \$(cat empty) (#96 + #97)" "bash -c 'gh issue edit 1 --bo
 expect 2 "double-quoted bash -c with \$(cat empty)" "bash -c \"gh issue edit 1 --body \\\"\$(cat $T/empty.md)\\\"\""
 expect 0 "bash -c with \$(cat good)" "bash -c 'gh issue edit 1 --body \"\$(cat $T/plain.md)\"'"
 expect 0 "--title \$(cat empty) is no body" "gh issue edit 1 --title \"\$(cat $T/empty.md)\" --body-file $T/plain.md"
+
+# #166: backticks, heredoc bodies and arithmetic hoist their substitutions like $(…); a group's redirect runs before the group
+E="gh issue edit 1 --body-file $T/empty.md"; G="gh issue edit 1 --body-file $T/plain.md"
+expect 2 "echo backtick E" "echo \`$E\`"
+expect 2 "echo \"backtick E\"" "echo \"\`$E\`\""
+expect 2 "x=backtick unmarked issue comment" "x=\`gh issue comment 5 --body-file $T/plain.md\`"
+expect 2 "echo backtick merge: a chain" "echo \`gh pr merge 5\`"
+expect 2 "echo \"backtick merge\": a chain" "echo \"\`gh pr merge 5\`\""
+expect 0 "x=backtick merge alone" "x=\`gh pr merge 5\`"
+expect 0 "a title from a backtick with a good body" "gh pr create --title \"\`git log -1 --format=%s\`\" --body-file $T/good.md"
+expect 2 "backtick in \$( )" "echo \$(echo \`$E\`)"
+expect 2 "\$( ) in a backtick" "echo \`echo \\\$($E)\`"
+expect 2 "--body \"backtick cat empty\" (#97)" "gh issue edit 1 --body \"\`cat $T/empty.md\`\""
+expect 0 "--body \"backtick cat good\" (#97)" "gh issue edit 1 --body \"\`cat $T/plain.md\`\""
+expect 0 "backticks in single quotes are text" "echo '\`$E\`'"
+expect 0 "an escaped backtick is text" "echo \\\`$E\\\`"
+expect 0 "an unbalanced backtick: no crash" "echo \`$E"
+expect 2 "\$(E) in an unquoted heredoc body" "cat <<EOF
+\$($E)
+EOF"
+expect 2 "backtick E in an unquoted heredoc body" "cat <<EOF >/dev/null
+text \`$E\` more
+EOF"
+expect 2 "merge in an unquoted heredoc body: the heredoc command follows" "cat <<EOF
+\$(gh pr merge 5)
+EOF"
+expect 2 "<<-EOF body with a tab" "cat <<-EOF
+	\$($E)
+	EOF"
+expect 2 "two heredocs on one line, the second expands" "cat <<'A'; cat <<B
+\$($E)
+A
+\$($E)
+B"
+expect 0 "<<'EOF' body stays text" "cat <<'EOF'
+\$($E)
+EOF"
+expect 0 "<<\"EOF\" body stays text" "cat <<\"EOF\"
+\$($E)
+EOF"
+expect 0 "<<\\EOF body stays text" "cat <<\\EOF
+\$($E)
+EOF"
+expect 0 "an escaped \$ in a heredoc body is text" "cat <<EOF
+\\\$($E)
+EOF"
+expect 0 "good body in a heredoc substitution" "cat <<EOF
+\$($G)
+EOF"
+expect 2 "\$(( 1 + \$(merge) )) then another command" "echo \$(( 1 + \$(gh pr merge 5) ))"
+expect 2 "\$(( 1 + \$(E) ))" "x=\$(( 1 + \$($E) ))"
+expect 2 "(( \$(E) )) as a command" "(( \$($E) )) && true"
+expect 0 "a shift in \$(( )) is no heredoc" "echo \$(( 1 << 2 )); gh issue edit 1 --body-file $T/plain.md"
+expect 0 "{ merge; } 2>\"\$(mktemp)\": a lone merge" "{ gh pr merge 5; } 2>\"\$(mktemp)\""
+expect 0 "{ merge; } 2>\$(mktemp) unquoted" "{ gh pr merge 5; } 2>\$(mktemp)"
+expect 0 "if … fi >\"\$(mktemp)\": a lone merge" "if true; then gh pr merge 5; fi >\"\$(mktemp)\""
+expect 0 "( merge ) 2>\"\$(mktemp)\": a lone merge" "( gh pr merge 5 ) 2>\"\$(mktemp)\""
+expect 0 "for … done >\"\$(mktemp)\": a lone merge" "for i in 1; do gh pr merge 5; done >\"\$(mktemp)\""
+expect 2 "{ merge; echo x; } 2>\"\$(mktemp)\" still chains" "{ gh pr merge 5; echo x; } 2>\"\$(mktemp)\""
+expect 2 "{ merge; } 2>\"\$(mktemp)\"; echo x chains" "{ gh pr merge 5; } 2>\"\$(mktemp)\"; echo x"
+expect 2 "a group redirect substitution is still checked" "{ true; } 2>\"\$($E)\""
+# #166: wrappers without an option table before, and tools that hand a string to a shell
+for w in "doas -u x" "doas -n" "ionice -c 3" "ionice -c3 -n7" "ionice --class idle" "chrt -o 0" "chrt --idle 0" "chrt --other" \
+  "taskset 0x3" "taskset -c 0,1" "flock /tmp/l" "flock -w 5 /tmp/l" "flock -n /tmp/l" "unbuffer -p" "unbuffer" \
+  "script -q /dev/null" "watch -n 5" "watch" "busybox flock /tmp/l" "busybox taskset 1"; do
+  expect 2 "$w gh issue edit" "$w $E"
+  expect 0 "$w good body" "$w $G"
+  expect 2 "$w merge chain" "$w gh pr merge 5 && echo x"
+done
+for f in "flock /tmp/l -c" "flock -w 5 /tmp/l -c" "flock /tmp/l --command" "script -qc" "script -q -c" "script --command" \
+  "script -c" "watch" "watch -n 5" "watch -x" "fish -C" "fish --init-command" "busybox watch"; do
+  expect 2 "$f 'E'" "$f '$E' /dev/null"
+  expect 0 "$f 'good'" "$f '$G' /dev/null"
+  expect 2 "$f 'merge; echo'" "$f 'gh pr merge 5; echo x' /dev/null"
+done
+expect 2 "script --command='E'" "script --command='$E'"
+expect 2 "fish --init-command='E'" "fish --init-command='$E'"
+expect 0 "watch a lone merge" "watch 'gh pr merge 5'"
+# #166: pwsh -EncodedCommand is decoded (base64 of UTF-16LE); -WorkingDirectory moves the script
+enc() { printf '%s' "$1" | iconv -f UTF-8 -t UTF-16LE | base64 | tr -d '\n'; }
+for o in -EncodedCommand -encodedcommand -e -ec -enc -EnCoDeD; do
+  expect 2 "pwsh $o E" "pwsh $o $(enc "$E")"
+  expect 0 "pwsh $o good" "pwsh $o $(enc "$G")"
+done
+expect 2 "pwsh -NoProfile -e merge chain" "pwsh -NoProfile -e $(enc 'gh pr merge 5; echo x')"
+expect 2 "powershell -ec E" "powershell -ec $(enc "$E")"
+expect 0 "pwsh -e that does not decode" "pwsh -e 'not base64!'"
+expect 0 "pwsh -ExecutionPolicy Bypass -c good: -ex is no -e" "pwsh -ExecutionPolicy Bypass -c '$G'"
+for o in -WorkingDirectory -wd -workingdir -wo; do
+  expect 2 "pwsh $o DIR: relative body file in DIR" "pwsh $o $T/sub -c 'gh issue edit 1 --body-file rel.md'" /
+  expect 0 "pwsh $o DIR: good relative body file" "pwsh $o $T/sub -c 'gh issue edit 1 --body-file good.md'" /
+done
+expect 2 "pwsh -wd unresolvable: relative path blocks" "pwsh -wd \"\$(mktemp -d)\" -c 'gh issue edit 1 --body-file good.md'"
+expect 0 "pwsh -c … -wd inside the script is no option" "pwsh -c 'gh issue edit 1 --body-file good.md' -wd /nonexistent" "$T/sub"
+# #166 lows: busybox time and an optioned time keyword run in a child; NAME=value behind a wrapper sets no shell variable
+expect 0 "busybox time cd DIR moves no cwd" "busybox time cd $T/sub; gh issue edit 1 --body-file rel.md" "$T"
+expect 0 "time -f x cd DIR moves no cwd" "time -f x cd $T/sub; gh issue edit 1 --body-file rel.md" "$T"
+expect 2 "time -p cd DIR still moves the cwd" "time -p cd $T/sub; gh issue edit 1 --body-file rel.md" /
+for w in nice "nice -n 5" nohup "timeout 60" sudo command "busybox time" xargs /usr/bin/time; do
+  expect 2 "$w S=DIR sets no S: \$S/plain unresolved" "$w S=$T; gh issue edit 1 --body-file \$S/plain.md"
+done
+expect 0 "time S=DIR (keyword) sets S" "time S=$T; gh issue edit 1 --body-file \$S/plain.md"
+expect 0 "S=DIR alone sets S" "S=$T; gh issue edit 1 --body-file \$S/plain.md"
 
 # mentions only
 expect 0 "commit message mentions pr create" "git commit -m \"gh pr create later\""

@@ -19,6 +19,12 @@ if not m:
     print("guard-differential: 0/1 passed")
     sys.exit(1)
 CODE = compile(m.group(1), "guard.sh python block", "exec")
+pf = re.search(r"\| grep -Eq '([^']*)' \|\| exit 0\n", src)  # the hook's text prefilter: a command it does not match is never parsed
+if not pf:
+    print("FAIL [harness] the prefilter line of guard.sh was not found")
+    print("guard-differential: 0/1 passed")
+    sys.exit(1)
+PREFILTER = re.compile(pf.group(1))
 
 T = os.path.realpath(tempfile.mkdtemp(prefix="gdiff."))
 SUB = os.path.join(T, "sub")
@@ -31,6 +37,7 @@ for k in ("GDIFF_S", "BASH_ENV", "ENV"):
 
 
 def guard(cmd):  # the findings guard.sh prints for a command, as a sorted list (one process, no hook round trip)
+    if not PREFILTER.search(cmd.replace("\n", " ")): return []
     os.environ["CMD"] = cmd
     g, buf = {"__name__": "guard"}, io.StringIO()
     with contextlib.redirect_stdout(buf):
@@ -129,6 +136,39 @@ REF = {
                      "-P": "/bin:/usr/bin", "-a": "name", "--argv0": "name", "--default-signal": "INT",
                      "--ignore-signal": "INT", "--block-signal": "INT"},
                names=("/usr/bin/env", "genv", "busybox env"), dirs=("-C", "--chdir"), assigns=True),
+    # #166: OpenBSD doas, util-linux 2.39 (ionice, chrt, taskset, flock, script), expect unbuffer, procps watch, BSD script
+    "doas": Ref("doas", sv="Cu", flags="Lns", norun=("-C", "-L"), real=False, vals={"-u": "root", "-C": "/etc/doas.conf"},
+                names=("/usr/bin/doas",)),
+    "ionice": Ref("ionice", sv="cnpPu", flags="t", lv=("--class", "--classdata", "--pid", "--pgid", "--uid"),
+                  lflags=("--ignore",) + HV, norun=("-p", "-P", "-u", "--pid", "--pgid", "--uid") + HV,
+                  vals={"-c": "3", "--class": "idle", "-n": "7", "--classdata": "7", "-p": "1", "-P": "1", "-u": "0",
+                        "--pid": "1", "--pgid": "1", "--uid": "0"}, names=("/usr/bin/ionice", "busybox ionice")),
+    "chrt": Ref("chrt", sv="TPD", flags="abdefiorRmpv", lv=("--sched-runtime", "--sched-period", "--sched-deadline"),
+                lflags=("--all-tasks", "--batch", "--deadline", "--ext", "--fifo", "--idle", "--other", "--rr",
+                        "--reset-on-fork", "--max", "--pid", "--verbose") + HV, pos=("0",),
+                norun=("-m", "-p", "--max", "--pid") + HV, vals={"-T": "1000000", "-P": "1000000", "-D": "1000000",
+                "--sched-runtime": "1000000", "--sched-period": "1000000", "--sched-deadline": "1000000"},
+                names=("/usr/bin/chrt", "busybox chrt")),
+    "taskset": Ref("taskset", flags="acp", lflags=("--all-tasks", "--cpu-list", "--pid") + HV, pos=("1",),
+                   norun=("-p", "--pid") + HV, names=("/usr/bin/taskset", "busybox taskset")),
+    "unbuffer": Ref("unbuffer", flags="p", names=("/usr/bin/unbuffer",), dashdash=False),
+    "flock": Ref("flock", sv="wE", flags="sxenouF", lv=("--wait", "--timeout", "--conflict-exit-code"),
+                 lflags=("--shared", "--exclusive", "--unlock", "--nonblock", "--nb", "--close", "--no-fork", "--verbose") + HV,
+                 pos=(os.path.join(T, "lock"),), norun=HV, vals={"-w": "5", "--wait": "5", "--timeout": "5", "-E": "9",
+                 "--conflict-exit-code": "9"}, names=("/usr/bin/flock", "busybox flock")),
+    "script": Ref("script", sv="EIOBTmotc", flags="adeFfkqr", lv=("--echo", "--log-in", "--log-out", "--log-io", "--log-timing",
+                  "--logging-format", "--output-limit", "--command"), lopt=("--timing",),
+                  lflags=("--append", "--return", "--flush", "--force", "--quiet") + HV, pos=("/dev/null",),
+                  norun=("-c", "--command") + HV, vals={"-E": "never", "--echo": "never", "-I": os.path.join(T, "i.log"),
+                  "-O": os.path.join(T, "o.log"), "-B": os.path.join(T, "b.log"), "-T": os.path.join(T, "t.log"),
+                  "--log-in": os.path.join(T, "i.log"), "--log-out": os.path.join(T, "o.log"), "--log-io": os.path.join(T, "b.log"),
+                  "--log-timing": os.path.join(T, "t.log"), "-m": "classic", "--logging-format": "classic", "-o": "100000",
+                  "--output-limit": "100000", "-t": "0", "--timing": os.path.join(T, "t.log")},
+                  names=("/usr/bin/script", "busybox script")),
+    "watch": Ref("watch", sv="nq", glued="d", flags="bcCegprtwx", lv=("--interval", "--equexit"), lopt=("--differences",),
+                 lflags=("--beep", "--color", "--no-color", "--errexit", "--chgexit", "--precise", "--no-rerun", "--no-title",
+                         "--no-wrap", "--exec") + HV, norun=HV, real=False, vals={"-n": "5", "--interval": "5", "-q": "3",
+                 "--equexit": "3", "-d": "permanent", "--differences": "permanent"}, names=("/usr/bin/watch", "busybox watch")),
 }
 # a name runs the tool of its base name, except the bash keyword and builtins: a path or a g name is the external binary
 CHILD_ALIAS = lambda n: "/" in n or n.startswith(("g", "busybox "))
@@ -209,7 +249,8 @@ def have(n): return shutil.which(n.split()[0]) is not None
 
 
 BUILTIN = {"exec", "command", "time"}  # bash builtins and keywords: real through bash -c
-SAFE = {"nohup", "nice", "timeout", "gtimeout", "xargs", "gxargs", "stdbuf", "gstdbuf", "setsid", "caffeinate", "env",
+SAFE = {"ionice", "chrt", "taskset", "flock", "unbuffer", "script", "/usr/bin/script",  # never watch (it loops), sudo, doas
+        "nohup", "nice", "timeout", "gtimeout", "xargs", "gxargs", "stdbuf", "gstdbuf", "setsid", "caffeinate", "env",
         "genv", "gnice", "gnohup", "gtime", "/usr/bin/time", "/usr/bin/env", "/usr/bin/nice", "/usr/bin/nohup",
         "/usr/bin/xargs", "/usr/bin/stdbuf", "/usr/bin/timeout", "/usr/bin/setsid", "/usr/bin/caffeinate"}  # never sudo, doas
 
@@ -241,7 +282,7 @@ def add_wrapped(label, prefix, ok):
 
 
 G = tables()
-known = set(G["WRAP"]) | {"env", "nohup"} | set(G["GNU"].values())
+known = set(G["WRAP"]) | set(G.get("STRING", ())) | {"env", "nohup"} | set(G["GNU"].values())
 missing = sorted(n for n in known | set(G["GNU"]) if n not in REF and G["GNU"].get(n) not in REF)
 for n in missing:
     results.append(False); fails.append("FAIL [coverage] no reference for %s: add a Ref to bin/guard-differential.py" % n)
@@ -313,7 +354,8 @@ def script_word(sh, opt, script):  # the word a command option takes: pwsh -Enco
 
 def add_shell(label, words, ok, sh_real):  # words: the shell call with S where the script goes
     def build(script):
-        return [script_word(words[0], words[k - 1], script) if w == "S" else w for k, w in enumerate(words)]
+        return [script_word(words[0], words[k - 1], script) if w == "S" else w[:-1] + script if w.endswith("=S") else w
+                for k, w in enumerate(words)]
     real = build(" ".join(MARK)) if sh_real else None
     jobs.append((label + " E", ("shell", real) if real else None, ok, " ".join(map(q, build(" ".join(map(q, E))))),
                  " ".join(map(q, E))))
@@ -364,6 +406,17 @@ for name in ("pwsh", "powershell"):
         jobs.append(("%s %s dir" % (name, o), None, True,
                      "%s %s %s -c %s" % (name, o, q(SUB), q("gh issue edit 1 --body-file rel.md")),
                      "cd %s; gh issue edit 1 --body-file rel.md" % q(SUB)))
+
+
+# tools that hand a string to a shell (#166): flock FILE -c, script -c, watch; the real tool decides where installed and safe
+L = os.path.join(T, "lock")
+for words in (["flock", L, "-c", "S"], ["flock", "-w", "5", L, "-c", "S"], ["flock", L, "--command", "S"], ["flock", "-c", "S", L],
+              ["busybox", "flock", L, "-c", "S"], ["script", "-c", "S", "/dev/null"], ["script", "-qc", "S", "/dev/null"],
+              ["script", "-q", "-c", "S"], ["script", "--command", "S", "/dev/null"], ["script", "--command=S", "/dev/null"],
+              ["script", "--com=S"], ["script", "-t", "-c", "S", "/dev/null"], ["watch", "S"], ["watch", "-n", "5", "S"],
+              ["watch", "-x", "S"], ["watch", "-d", "-n", "1", "S"], ["watch", "--differences=permanent", "S"],
+              ["busybox", "watch", "S"]):
+    add_shell(" ".join(words), words, True, words[0] in SAFE and have(words[0]))
 
 
 def real_runs(job):
