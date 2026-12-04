@@ -75,6 +75,12 @@ def split(toks):
 KW = ("if", "while", "until", "then", "do", "else", "elif", "{", "!", "time", "exec", "command")
 def assign(t): return "=" in t and not t.startswith("-") and t.split("=")[0].isidentifier()
 ENV_VAL, ENV_LONG = set("uCPSaLU"), ("--unset", "--chdir", "--split-string", "--argv0")  # env options that take a value (BSD and GNU env)
+ENV_ALL = ENV_LONG + ("--ignore-environment", "--null", "--block-signal", "--default-signal", "--ignore-signal",
+                      "--list-signal-handling", "--debug", "--help", "--version")  # every GNU env long option (BSD env has none)
+def env_long(n):  # the GNU env long option a word names: getopt_long takes an exact name or any unique prefix (--spl, review of #163)
+    if n in ENV_ALL: return n
+    m = [o for o in ENV_ALL if o.startswith(n)]
+    return m[0] if len(m) == 1 else None  # ambiguous or unknown: env errors out; read as a flag, so the words after it stay scanned
 class Call:  # the command words of a segment with the keywords, NAME=value prefixes and env / nohup wrappers stripped (#155)
     def __init__(self, s):
         self.pre, self.dirs, self.bad, self.wrapped = [], [], False, False  # assignments, env -C dirs (in order), a -S string that did not split, a wrapper seen
@@ -103,6 +109,7 @@ class Call:  # the command words of a segment with the keywords, NAME=value pref
             name, val = None, None
             if t.startswith("--"):
                 n, eq, v = t.partition("=")
+                n = env_long(n)
                 if n in ENV_LONG: name, val = n, (v if eq else None)
             else:
                 for k in range(1, len(t)):  # a short bundle (-iu X, -uNAME): the first letter that takes a value takes the rest or the next word

@@ -868,6 +868,17 @@ expect 2 "env -C DIR bash -c: the script runs in DIR" "env -C $T/sub bash -c 'gh
 expect 0 "env -C DIR bash -c: good relative file in DIR" "env -C $T/sub bash -c 'gh issue edit 1 --body-file good.md'" /
 expect 2 "two env -C, the second relative to the first" "env -C $T env -C sub gh issue edit 1 --body-file rel.md" /
 expect 2 "env -S with -C inside" "env -S '-C $T/sub gh issue edit 1 --body-file rel.md'" /
+# GNU env (getopt_long) takes any unique prefix of a long option: --spl is --split-string, --uns --unset (review of #163)
+expect 2 "env --spl string" "env --spl '$E'"
+expect 2 "env --spl=string" "env --spl='$E'"
+expect 2 "env --uns X" "env --uns X $E"
+expect 2 "env --unse=X" "env --unse=X $E"
+expect 2 "env --arg x" "env --arg x $E"
+expect 2 "env --ch DIR: relative body file in DIR" "env --ch $T/sub gh issue edit 1 --body-file rel.md" /
+expect 0 "env --ch DIR: good relative body file" "env --ch $T/sub gh issue edit 1 --body-file good.md" /
+expect 2 "env --ignore-e: a bool prefix" "env --ignore-e $E"
+expect 2 "env --nu: --null" "env --nu $E"
+expect 2 "env --ign: ambiguous (env errors), still scanned" "env --ign $E"
 real yes env -S S
 expect 2 "env -S string" "env -S '$E'"
 expect 2 "env -S glued" "env -S'$E'"
