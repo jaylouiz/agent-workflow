@@ -7,6 +7,17 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ## [Unreleased]
 
+### Added
+
+- A generic release step for every repo (#120): when the profile's "Orchestration" has a `release:` line,
+  `/aw-coordinate` dry-runs `bin/release.sh` after a run's last merge and asks in its final report; `/aw-setup` detects
+  a Keep-a-Changelog `CHANGELOG.md` and offers the line. The profile template (now version 2) has the field.
+- Profile field "Verification" `fast checks` (#147): checks that run in seconds (a docs lint, a size budget); Build runs
+  them early and again before the PR, and Specify names them for docs-touching specs.
+- Optional profile section "Evals" (#148): a project with ranking, matching or AI output names its measure command,
+  baseline and regression rule; Build measures before and after when a change touches what it measures and puts both
+  results in the PR body.
+
 ### Fixed
 
 - Parallel `next.sh settle --port` / `spec.sh release-port` calls no longer leave stale port reservations (#146): reserve and release of `<ledger>/ports` run under one lock; a release of a port that was not reserved, or against a ledger dir that does not exist, now says so instead of reporting `port freed`.
