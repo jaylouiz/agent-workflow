@@ -77,9 +77,9 @@ lock_ports() {
     if [ $i -gt "${WF_LOCK_TRIES:-100}" ]; then echo "spec.sh: ports lock $LOCK still held after $((i / 10)) s: going on without it" >&2; return 0; fi
     sleep 0.1
   done
-  HELD=1; echo $$ >"$LOCK/pid"; echo "$$ got" >>"$ledger/lock.log"
+  HELD=1; echo $$ >"$LOCK/pid"; echo "$$ got $(date +%s%N)" >>"$ledger/lock.log"
 }
-unlock_ports() { [ $HELD = 0 ] || rm -rf "$LOCK"; HELD=0; }
+unlock_ports() { [ $HELD = 0 ] || { echo "$$ rel $(date +%s%N)" >>"$ledger/lock.log"; rm -rf "$LOCK"; }; HELD=0; }
 
 if [ "$stage" = release-port ]; then
   lock_ports
