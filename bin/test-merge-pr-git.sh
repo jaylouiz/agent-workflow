@@ -16,8 +16,11 @@ eq "unquoted glob, new file" "$(cd "$T/g" && printf 'store/new.ts\n' >f && bash 
 eq "unquoted glob, nested path" "$(cd "$T/g" && printf 'server/api/x/y.ts\n' >f && bash "$DIR/merge-pr.sh" route --files f | first)" "reviewer:"
 
 # I5/M3: every closing reference, line-anchored.
-printf 'This fixes #488 regression.\nCloses #10\nCloses #11\nFixes acme/widgets#12\n' >"$T/bi"
-eq "issues-of all closing refs" "$(bash "$DIR/merge-pr.sh" issues-of "$T/bi" | tr '\n' ' ')" "10 11 12 "
+# #145: `owner/repo#n` only when owner/repo is the PR's repo (WF_REPO here; any case)
+printf 'This fixes #488 regression.\nCloses #10\nCloses #11\nFixes acme/widgets#12\nFixes other/lib#13\n- resolves Acme/Widgets#14\n' >"$T/bi"
+eq "issues-of all closing refs of this repo" "$(WF_REPO=acme/widgets bash "$DIR/merge-pr.sh" issues-of "$T/bi" | tr '\n' ' ')" "10 11 12 14 "
+printf 'Fixes other/lib#13\n' >"$T/bi"
+eq "issues-of: only another repo's issue: none, exit 1" "$(WF_REPO=acme/widgets bash "$DIR/merge-pr.sh" issues-of "$T/bi"; echo "rc=$?")" "rc=1"
 
 # Repo: bare origin, main checkout, PR worktree feat/7-x; main moves on after the branch.
 R="$T/int"; mkdir -p "$R"; git init -q --bare "$R/origin.git"
@@ -593,6 +596,8 @@ held eval 'echo on-hold >"$T/ilabels"'
 eq "on-hold holds also when the config's own list leaves it out" "$rc:$(printf '%s' "$out" | grep -c '^hold: issue #70 label on-hold$')" "1:1"
 held eval 'echo do-not-merge >"$T/ilabels"'
 eq "the config's own hold label still holds" "$rc:$(printf '%s' "$out" | grep -c '^hold: issue #70 label do-not-merge$')" "1:1"
+held eval 'echo on-hold >"$T/ilabels"; printf "Fixes other/lib#70\\nCloses #71\\n" >"$T/prbody"'
+eq "#145: on-hold on local #70 does not hold a PR that closes other/lib#70" "$(printf '%s' "$out" | grep -c 'hold: issue #70')" 0
 held eval 'echo ready >"$T/ilabels"'
 sed -i.bak '/^WF_HOLD_LABELS="do-not-merge"$/d' "$R/main/.claude/issue-workflow.sh"; rm -f "$R/main/.claude/issue-workflow.sh.bak"
 eq "no hold label: prep goes past the refusals" "$(printf '%s' "$out" | grep -c 'NOT READY')" 0
