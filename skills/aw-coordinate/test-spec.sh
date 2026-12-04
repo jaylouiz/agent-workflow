@@ -70,6 +70,11 @@ check "release against a missing ledger dir: exit 64, no dir created" '[ $rc = 6
 mkdir -p "$PL/ports.lock"; echo 999999 >"$PL/ports.lock/pid"
 SECONDS=0; bash "$DIR/spec.sh" release-port 39301 --ledger "$PL" 2>/dev/null; rc=$?
 check "a lock left by a dead process does not block" '[ $rc = 0 ] && [ $SECONDS -lt 5 ] && [ ! -s "$PL/ports" ]'
+# a waiter that gives up after the timeout goes on without the lock and never removes the live holder's lock
+sleep 30 & holder=$!; mkdir "$PL/ports.lock"; echo $holder >"$PL/ports.lock/pid"; printf '39301 #1 lead\n' >"$PL/ports"
+err=$(bash "$DIR/spec.sh" release-port 39301 --ledger "$PL" 2>&1 >/dev/null); rc=$?
+check "lock timeout: warns, frees, and leaves the live holder's lock alone" '[ $rc = 0 ] && printf "%s" "$err" | grep -q "going on without it" && [ -d "$PL/ports.lock" ] && [ ! -s "$PL/ports" ]'
+kill $holder 2>/dev/null; rm -rf "$PL/ports.lock"
 
 out3=$(bash "$DIR/spec.sh" review 9 --pr 42 --wt /x/wt --model opus --no-port --ledger "$T/ledger" 2>&1)
 check "review writes only ## Review" 'printf "%s" "$out3" | grep -qF "write only the \`## Review\` section"'
