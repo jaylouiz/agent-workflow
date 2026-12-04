@@ -89,7 +89,7 @@ def long_opt(n, names):  # the long option a word names: getopt_long takes an ex
 def env_long(n): return long_opt(n, ENV_ALL)
 HV = ("--help", "--version")
 SUDO_VAL = ("--auth-type", "--close-from", "--chdir", "--group", "--prompt", "--chroot", "--role", "--type", "--command-timeout",
-            "--other-user", "--user", "--login-class")
+            "--other-user", "--user", "--login-class", "--host")  # --host takes a value (required_argument), -h only a glued one (review of #167)
 XARGS_VAL = ("--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars", "--process-slot-var")
 WRAP = {  # wrappers before a command and their option grammar (#160; sudo 1.9, GNU coreutils and findutils, BSD and macOS man pages):
     # (short letters that take a value, short letters whose value is glued only, long options that take a value, every long option,
@@ -98,7 +98,7 @@ WRAP = {  # wrappers before a command and their option grammar (#160; sudo 1.9, 
     "nice": ("n", "", ("--adjustment",), ("--adjustment",) + HV, 0, False),
     "timeout": ("ks", "", ("--kill-after", "--signal"), ("--kill-after", "--signal", "--foreground", "--preserve-status", "--verbose") + HV, 1, False),
     "sudo": ("aCcDgpRrTtUu", "h", SUDO_VAL, SUDO_VAL + ("--askpass", "--background", "--bell", "--preserve-env", "--edit", "--set-home",
-             "--host", "--login", "--remove-timestamp", "--reset-timestamp", "--list", "--non-interactive", "--preserve-groups", "--shell",
+             "--login", "--remove-timestamp", "--reset-timestamp", "--list", "--non-interactive", "--preserve-groups", "--shell",
              "--stdin", "--validate") + HV, 0, False),
     "xargs": ("adEILnPsJRS", "eil", XARGS_VAL, XARGS_VAL + ("--eof", "--replace", "--max-lines", "--null", "--interactive",
               "--no-run-if-empty", "--verbose", "--exit", "--open-tty", "--show-limits") + HV, 0, False),
@@ -109,7 +109,7 @@ WRAP = {  # wrappers before a command and their option grammar (#160; sudo 1.9, 
     "command": ("", "", (), (), 0, True),
     "time": ("fo", "", ("--format", "--output"), ("--format", "--output", "--append", "--portability", "--verbose", "--quiet") + HV, 0, True),
 }
-GNU = {"gtimeout": "timeout", "gstdbuf": "stdbuf", "gnice": "nice", "gnohup": "nohup", "genv": "env", "gxargs": "xargs"}  # Homebrew coreutils and findutils names
+GNU = {"gtimeout": "timeout", "gstdbuf": "stdbuf", "gnice": "nice", "gnohup": "nohup", "genv": "env", "gxargs": "xargs", "gtime": "time"}  # Homebrew coreutils and findutils names
 def wname(t): w = os.path.basename(t); return GNU.get(w, w)
 def wrap_opts(spec, a):  # the own words of a wrapper skipped: (index of its command in a, [(option, value)]); None: a value is missing, nothing runs
     val, glued, lval, lall, npos = spec[:5]
@@ -154,11 +154,12 @@ class Call:  # the command words of a segment with the keywords, NAME=value pref
             elif w in WRAP:
                 spec, r = WRAP[w], wrap_opts(WRAP[w], s[i + 1:])
                 if r is None or i + 1 + r[0] >= len(s): break  # nothing to run after its own words: the wrapper itself is the command
+                child = not spec[5] or "/" in s[i]  # /usr/bin/time, /usr/bin/command: the external binary, never the shell keyword or builtin (review of #167)
                 for n, v in r[1]:
                     if w == "sudo" and n in ("-D", "--chdir"): self.dirs.append(v)
                     elif w == "sudo" and n in ("-i", "--login"): self.dirs.append(None)  # the login shell starts in the home of the target user
                 s, i = s[i + 1 + r[0]:], 0
-                if not spec[5]: self.wrapped = True
+                if child: self.wrapped = True
             else: break
         self.words = s[i:]
     def env(self, a):  # the own words of env (options, then NAME=value) skipped: the command words after them ([] when none)
@@ -392,8 +393,13 @@ def scripts(a):  # the words a shell call may run as its script, the likeliest f
         return [] if s is None else [s]
     if sh == "busybox" and len(a) > 1 and a[1] in ("sh", "ash", "hush"): sh, a = "ash", a[1:]  # busybox sh is ash, not bash
     ci = re.I if sh in ("pwsh", "powershell") else 0  # PowerShell parameters ignore case and take any prefix: -Command, -command, -co, -cwa (#160)
-    if sh not in LOOSE or not any(re.fullmatch(r"[-+][A-Za-z0-9]*c[A-Za-z0-9]*", t, ci) or re.match(r"--c", t, ci) for t in a[1:]): return []
-    return [t.partition("=")[2] if t.startswith("--") else t for t in a[1:] if not t.startswith(("-", "+")) or t.startswith("--") and "=" in t]
+    isc = lambda t: re.fullmatch(r"[-+][A-Za-z0-9]*c[A-Za-z0-9]*", t, ci) or re.match(r"--c", t, ci)
+    if sh not in LOOSE or not any(isc(t) for t in a[1:]): return []
+    words = [t.partition("=")[2] if t.startswith("--") else t for t in a[1:] if not t.startswith(("-", "+")) or t.startswith("--") and "=" in t]
+    if ci:  # pwsh joins every word after its command option into one script (pwsh -c gh pr merge 5; split words): checked joined, first (review of #167)
+        k = next(k for k in range(1, len(a)) if isc(a[k]))
+        words = [" ".join(a[k + 1:])] + words
+    return words
 def merge_scan(text, depth=0):  # (has a real `gh pr merge`, another command follows one in the same call)
     try:
         ms, _ = clean_split(text)

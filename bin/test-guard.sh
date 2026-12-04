@@ -964,6 +964,15 @@ expect 0 "sudo cd DIR moves no cwd" "sudo cd $T/sub; gh issue edit 1 --body-file
 expect 2 "nice cd DIR: rel.md still read in the session cwd" "nice cd $T; gh issue edit 1 --body-file rel.md" "$T/sub"
 # GH_REPO after sudo targets another repo, as for env
 expect 0 "sudo GH_REPO= another repo: project check skipped" "sudo GH_REPO=other/repo gh pr create --title x --body-file $T/no-e2e.md"
+# review of #167: sudo --host takes a value (as --user does); a path-qualified time, command or exec is an external binary
+for o in "--host h" "--host=h" "--ho h" "-hh"; do
+  expect 2 "sudo $o gh issue edit" "sudo $o $E"
+  expect 2 "sudo $o merge chain" "sudo $o gh pr merge 5 && echo x"
+done
+expect 0 "/usr/bin/time cd DIR moves no cwd" "/usr/bin/time cd $T/sub; gh issue edit 1 --body-file rel.md" "$T"
+expect 0 "/usr/bin/command cd DIR moves no cwd" "/usr/bin/command cd $T/sub; gh issue edit 1 --body-file rel.md" "$T"
+expect 2 "gtime -p" "gtime -p $E"
+expect 2 "gtime -o f" "gtime -o f $E"
 
 # #160: rbash (bash model), lksh and pwsh/powershell (fail-closed scan, case-insensitive -c) are shells
 real yes rbash -c S; real yes rbash -c -O extglob S; real no rbash -c -O S
@@ -983,6 +992,13 @@ expect 2 "merge in pwsh -c, chained" "pwsh -c 'gh pr merge 5; echo x'"
 expect 0 "pwsh -File runs a file" "pwsh -File x.ps1 '$E'"
 expect 0 "pwsh without a command option runs a file" "pwsh script.ps1 '$E'"
 expect 2 "busybox env bash -c" "busybox env bash -c '$E'"
+# review of #167: pwsh joins every word after its command option into one script, so unquoted or split words are checked joined
+expect 2 "pwsh -c unquoted words" "pwsh -c $E"
+expect 2 "pwsh -Command unquoted words" "pwsh -Command $E"
+expect 2 "pwsh -c split merge chain" "pwsh -c 'gh pr merge 5;' echo x"
+expect 2 "pwsh -NoProfile -c split body" "pwsh -NoProfile -c gh issue edit 1 '--body-file' $T/empty.md"
+expect 0 "pwsh -c unquoted good body" "pwsh -c $G"
+expect 0 "pwsh -c a lone merge, unquoted" "pwsh -c gh pr merge 5"
 
 # #160: every \$(…) body, quoted or not, is checked as its own command placed just before the command it sits in; the word
 # keeps a placeholder, so an unquoted \$(…) no longer splits its command
