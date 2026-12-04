@@ -154,7 +154,7 @@ class Call:  # the command words of a segment with the keywords, NAME=value pref
             elif w in WRAP:
                 spec, r = WRAP[w], wrap_opts(WRAP[w], s[i + 1:])
                 if r is None or i + 1 + r[0] >= len(s): break  # nothing to run after its own words: the wrapper itself is the command
-                child = not spec[5] or "/" in s[i]  # /usr/bin/time, /usr/bin/command: the external binary, never the shell keyword or builtin (review of #167)
+                child = not spec[5] or s[i] != w  # /usr/bin/time, gtime: the external binary, never the shell keyword or builtin (review of #167)
                 for n, v in r[1]:
                     if w == "sudo" and n in ("-D", "--chdir"): self.dirs.append(v)
                     elif w == "sudo" and n in ("-i", "--login"): self.dirs.append(None)  # the login shell starts in the home of the target user
@@ -396,9 +396,9 @@ def scripts(a):  # the words a shell call may run as its script, the likeliest f
     isc = lambda t: re.fullmatch(r"[-+][A-Za-z0-9]*c[A-Za-z0-9]*", t, ci) or re.match(r"--c", t, ci)
     if sh not in LOOSE or not any(isc(t) for t in a[1:]): return []
     words = [t.partition("=")[2] if t.startswith("--") else t for t in a[1:] if not t.startswith(("-", "+")) or t.startswith("--") and "=" in t]
-    if ci:  # pwsh joins every word after its command option into one script (pwsh -c gh pr merge 5; split words): checked joined, first (review of #167)
-        k = next(k for k in range(1, len(a)) if isc(a[k]))
-        words = [" ".join(a[k + 1:])] + words
+    if ci:  # pwsh joins every word after its command option into one script (pwsh -c gh pr merge 5; split words): checked joined, first; any
+        # option with a c may be the command option (-NonInteractive -c), so the words after each are joined, the last first (review of #167)
+        words = [" ".join(a[k + 1:]) for k in range(len(a) - 1, 0, -1) if isc(a[k])] + words
     return words
 def merge_scan(text, depth=0):  # (has a real `gh pr merge`, another command follows one in the same call)
     try:

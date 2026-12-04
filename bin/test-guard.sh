@@ -971,6 +971,7 @@ for o in "--host h" "--host=h" "--ho h" "-hh"; do
 done
 expect 0 "/usr/bin/time cd DIR moves no cwd" "/usr/bin/time cd $T/sub; gh issue edit 1 --body-file rel.md" "$T"
 expect 0 "/usr/bin/command cd DIR moves no cwd" "/usr/bin/command cd $T/sub; gh issue edit 1 --body-file rel.md" "$T"
+expect 0 "gtime cd DIR moves no cwd (GNU time is a binary)" "gtime cd $T/sub; gh issue edit 1 --body-file rel.md" "$T"
 expect 2 "gtime -p" "gtime -p $E"
 expect 2 "gtime -o f" "gtime -o f $E"
 
@@ -999,6 +1000,11 @@ expect 2 "pwsh -c split merge chain" "pwsh -c 'gh pr merge 5;' echo x"
 expect 2 "pwsh -NoProfile -c split body" "pwsh -NoProfile -c gh issue edit 1 '--body-file' $T/empty.md"
 expect 0 "pwsh -c unquoted good body" "pwsh -c $G"
 expect 0 "pwsh -c a lone merge, unquoted" "pwsh -c gh pr merge 5"
+# delta review of #167: an earlier option containing a c (-NonInteractive, -ExecutionPolicy) does not move the join start
+expect 2 "pwsh -NonInteractive -c unquoted words" "pwsh -NonInteractive -c $E"
+expect 2 "pwsh -ExecutionPolicy Bypass -c split merge chain" "pwsh -ExecutionPolicy Bypass -c 'gh pr merge 5;' echo x"
+expect 2 "pwsh -NoProfile -NonInteractive -Command merge && echo" "pwsh -NoProfile -NonInteractive -Command gh pr merge 5 '&&' echo x"
+expect 2 "pwsh -WorkingDirectory d -Command unquoted words" "pwsh -WorkingDirectory d -Command $E"
 
 # #160: every \$(…) body, quoted or not, is checked as its own command placed just before the command it sits in; the word
 # keeps a placeholder, so an unquoted \$(…) no longer splits its command
