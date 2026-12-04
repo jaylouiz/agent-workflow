@@ -50,3 +50,4 @@ jobs:
         run: bash test.sh
         env:
           TEST_TAIL: 200
+          TEST_JOBS: 3  # the runners have 3-4 cores; the suites are independent (each has its own temp dir)

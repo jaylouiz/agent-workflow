@@ -38,7 +38,7 @@ rm -f "$V/skills/c/test-c.sh.ran"
 printf 'echo boom; exit 3\n' >"$V/skills/b/test-b.sh"
 out=$(run_verify); rc=$?
 eq "verify fails" "$rc" 1
-eq "verify names the suite" "$(printf '%s' "$out" | sed -n '1,2p' | tr '\n' '|')" "verify failed:|FAIL  skills/b/test-b.sh|"
+eq "verify names the suite" "$(printf '%s' "$out" | sed -n '1,2p' | sed 's/ ([0-9]*s)$//' | tr '\n' '|')" "verify failed:|FAIL  skills/b/test-b.sh|"
 eq "verify hides the passed suites" "$(printf '%s' "$out" | grep -c 'test-a.sh')" 0
 eq "verify shows its output" "$(printf '%s' "$out" | grep -c boom)" 1
 eq "verify stops at the first failure" "$([ -f "$V/skills/c/test-c.sh.ran" ] && echo ran || echo not-run)" "not-run"
@@ -48,8 +48,12 @@ printf 'echo boom2; exit 1\n' >"$V/.claude/test-d.sh"
 out=$(cd "$T" && bash "$V/test.sh" 2>&1); rc=$?
 eq "test.sh: exit 1 on a failure" "$rc" 1
 eq "test.sh: runs past a failure" "$([ -f "$V/skills/c/test-c.sh.ran" ] && echo ran || echo not-run)" "ran"
-eq "test.sh: one line per suite" "$(printf '%s\n' "$out" | grep -E '^(ok   |FAIL ) ' | tr -s ' ' | tr '\n' '|')" "ok skills/a/test-a.sh|FAIL skills/b/test-b.sh|ok skills/c/test-c.sh|FAIL .claude/test-d.sh|"
+eq "test.sh: one line per suite" "$(printf '%s\n' "$out" | grep -E '^(ok   |FAIL ) ' | sed 's/ ([0-9]*s)$//' | tr -s ' ' | tr '\n' '|')" "ok skills/a/test-a.sh|FAIL skills/b/test-b.sh|ok skills/c/test-c.sh|FAIL .claude/test-d.sh|"
 eq "test.sh: summary names the failed suites" "$(printf '%s\n' "$out" | tail -1)" "test.sh: 2 of 4 suites failed: skills/b/test-b.sh .claude/test-d.sh"
+# TEST_JOBS: the same lines in the same order, the same summary, also when a suite fails
+out=$(cd "$T" && TEST_JOBS=3 bash "$V/test.sh" 2>&1); rc=$?
+eq "test.sh TEST_JOBS: lines in suite order" "$(printf '%s\n' "$out" | grep -E '^(ok   |FAIL ) ' | sed 's/ ([0-9]*s)$//' | tr -s ' ' | tr '\n' '|')" "ok skills/a/test-a.sh|FAIL skills/b/test-b.sh|ok skills/c/test-c.sh|FAIL .claude/test-d.sh|"
+eq "test.sh TEST_JOBS: exit and summary" "$rc:$(printf '%s\n' "$out" | tail -1)" "1:test.sh: 2 of 4 suites failed: skills/b/test-b.sh .claude/test-d.sh"
 rm -f "$V/skills/c/test-c.sh.ran"
 out=$(bash "$V/test.sh" --fail-fast 2>&1); rc=$?
 eq "test.sh --fail-fast: stops at the first failure" "$rc:$([ -f "$V/skills/c/test-c.sh.ran" ] && echo ran || echo not-run)" "1:not-run"
