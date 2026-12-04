@@ -1,0 +1,416 @@
+"""Generated-option differential test for guard.sh (#168). Run through bin/test-guard-differential.sh.
+
+For every wrapper and shell guard.sh unwraps, every option the real tool accepts (REF below, written from the man pages,
+not copied from guard.sh) wraps a guarded gh call in every form and position. Whenever the form runs its command, the
+guard must give it the same findings as the bare call. Whether a form runs is measured with the real tool where it is
+installed and safe to run (a printf marker in place of the gh call, as `real` / `realw` in test-guard.sh); elsewhere the
+reference says so. guard.sh's python block runs in-process (the block between the markers its apostrophe lint uses), so
+the whole matrix takes seconds.
+
+Usage: python3 -I guard-differential.py <guard.sh>   (GDIFF_SHOW=<n> prints up to n FAIL lines, default 60)
+"""
+import base64, concurrent.futures, contextlib, io, os, re, shlex, shutil, subprocess, sys, tempfile
+
+GUARD = sys.argv[1]
+src = open(GUARD, encoding="utf-8").read()
+m = re.search(r"\nfindings=\$\(CMD=\"\$cmd\" \"\$\{GUARD_PYTHON:-python3\}\" -I -c '\n(.*?)\n'\)\n", src, re.S)
+if not m:
+    print("FAIL [harness] the python block markers of guard.sh were not found")
+    print("guard-differential: 0/1 passed")
+    sys.exit(1)
+CODE = compile(m.group(1), "guard.sh python block", "exec")
+
+T = os.path.realpath(tempfile.mkdtemp(prefix="gdiff."))
+SUB = os.path.join(T, "sub")
+os.makedirs(SUB)
+open(os.path.join(T, "empty.md"), "w").close()
+open(os.path.join(T, "args.txt"), "w").write("a\n")
+os.chdir(T)
+for k in ("GDIFF_S", "BASH_ENV", "ENV"):
+    os.environ.pop(k, None)
+
+
+def guard(cmd):  # the findings guard.sh prints for a command, as a sorted list (one process, no hook round trip)
+    os.environ["CMD"] = cmd
+    g, buf = {"__name__": "guard"}, io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        exec(CODE, g)
+    return sorted(set(buf.getvalue().splitlines()))
+
+
+def tables():  # the wrapper and shell names guard.sh knows: run the block once and read its tables
+    os.environ["CMD"] = "true"
+    g = {"__name__": "guard"}
+    with contextlib.redirect_stdout(io.StringIO()):
+        exec(CODE, g)
+    return g
+
+
+q = shlex.quote
+E = ["gh", "issue", "edit", "1", "--body-file", os.path.join(T, "empty.md")]
+M = ["gh", "pr", "merge", "5"]
+M_TAIL = " && echo x"
+MARK = ["printf", "%s:%s", "RA", "N"]
+ENVR = dict(os.environ, HOME=T, ZDOTDIR=T)
+ENVR.pop("CMD", None)
+
+
+class Ref:  # one tool as its man page describes it
+    def __init__(self, name, sv="", glued="", flags="", lv=(), lopt=(), lflags=(), pos=(), norun=(), current=False,
+                 real=True, names=(), vals=None, dashvals=None, dirs=(), assigns=False, dashdash=True):
+        self.name, self.sv, self.glued, self.flags = name, sv, glued, flags  # short letters: with a value, glued-only value, flags
+        self.lv, self.lopt, self.lflags = lv, lopt, lflags  # long options: with a value, with an optional =value, flags
+        self.pos, self.norun, self.current, self.real = list(pos), set(norun), current, real
+        self.names, self.vals, self.dashvals = names, vals or {}, dashvals or {}
+        self.dirs, self.assigns, self.dashdash = dirs, assigns, dashdash  # options that move the call; NAME=value words; `--` ends options
+
+    def longs(self): return list(self.lv) + list(self.lopt) + list(self.lflags)
+
+    def val(self, o): return self.vals.get(o, "x")
+
+    def prefix(self, o):  # the shortest unique prefix of a long option (getopt_long takes any), None when there is none shorter
+        for k in range(3, len(o)):
+            p = o[:k]
+            if [x for x in self.longs() if x.startswith(p)] == [o]: return p
+        return None
+
+
+HV = ("--help", "--version")
+# Sources: GNU coreutils 9 (nice, timeout, stdbuf, env, nohup), GNU findutils 4.9 (xargs), util-linux (setsid), sudo 1.9,
+# macOS / BSD man pages (caffeinate, xargs, env, nice, time), bash 3.2/5 (exec, command, time keyword), GNU time 1.9.
+REF = {
+    "nohup": Ref("nohup", lflags=HV, norun=HV, names=("/usr/bin/nohup", "gnohup", "busybox nohup")),
+    "nice": Ref("nice", sv="n", lv=("--adjustment",), lflags=HV, norun=HV, vals={"-n": "5", "--adjustment": "5"},
+                dashvals={"-n": "-5"}, names=("/usr/bin/nice", "gnice", "busybox nice")),
+    "timeout": Ref("timeout", sv="ks", flags="fpv", lv=("--kill-after", "--signal"),
+                   lflags=("--foreground", "--preserve-status", "--verbose") + HV, pos=("60",), norun=HV,
+                   vals={"-k": "5", "--kill-after": "5", "-s": "TERM", "--signal": "TERM"},
+                   names=("/usr/bin/timeout", "gtimeout", "busybox timeout")),
+    "sudo": Ref("sudo", sv="aCcDgpRrTtUu", glued="h", flags="AbBEeHiKklnNPSsVv",
+                lv=("--auth-type", "--close-from", "--chdir", "--group", "--prompt", "--chroot", "--role", "--type",
+                    "--command-timeout", "--other-user", "--user", "--login-class", "--host"),
+                lopt=("--preserve-env",),
+                lflags=("--askpass", "--background", "--bell", "--edit", "--set-home", "--login", "--remove-timestamp",
+                        "--reset-timestamp", "--list", "--no-update", "--non-interactive", "--preserve-groups", "--shell",
+                        "--stdin", "--validate") + HV,
+                norun=("-e", "-K", "-l", "-V", "-v", "-h", "--edit", "--remove-timestamp", "--list", "--validate") + HV,
+                real=False, vals={"-u": "root", "--user": "root", "-g": "staff", "--group": "staff", "-C": "3",
+                                  "--close-from": "3", "-T": "10", "--command-timeout": "10", "-D": "/tmp", "--chdir": "/tmp",
+                                  "-R": "/", "--chroot": "/", "-p": "pw", "--prompt": "pw", "--preserve-env": "PATH"},
+                names=("/usr/bin/sudo",), dirs=("-D", "--chdir"), assigns=True),
+    "xargs": Ref("xargs", sv="adEILnPsJRS", glued="eil", flags="0oprtx",
+                 lv=("--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars", "--process-slot-var"),
+                 lopt=("--eof", "--replace", "--max-lines"),
+                 lflags=("--null", "--interactive", "--no-run-if-empty", "--verbose", "--exit", "--open-tty",
+                         "--show-limits") + HV,
+                 norun=HV, vals={"-a": os.path.join(T, "args.txt"), "--arg-file": os.path.join(T, "args.txt"),
+                                 "-d": ",", "--delimiter": ",", "-E": "EOF", "--eof": "EOF", "-e": "EOF", "-I": "{}",
+                                 "-i": "{}", "--replace": "{}", "-L": "1", "-l": "1", "--max-lines": "1", "-n": "1",
+                                 "--max-args": "1", "-P": "2", "--max-procs": "2", "-s": "1000", "--max-chars": "1000",
+                                 "-J": "%", "-R": "5", "-S": "255", "--process-slot-var": "SLOT"},
+                 dashvals={"-d": "-", "-E": "-"}, names=("/usr/bin/xargs", "gxargs", "busybox xargs")),
+    "stdbuf": Ref("stdbuf", sv="ioe", lv=("--input", "--output", "--error"), lflags=HV, norun=HV,
+                  vals={"-i": "0", "--input": "0", "-o": "L", "--output": "L", "-e": "L", "--error": "L"},
+                  names=("/usr/bin/stdbuf", "gstdbuf")),
+    "setsid": Ref("setsid", flags="cfw", lflags=("--ctty", "--fork", "--wait") + HV, norun=HV,
+                  names=("/usr/bin/setsid", "busybox setsid")),
+    "caffeinate": Ref("caffeinate", sv="tw", flags="dimsu", vals={"-t": "5", "-w": "999999"},
+                      names=("/usr/bin/caffeinate",), dashdash=False),
+    "exec": Ref("exec", sv="a", flags="cl", current=True, vals={"-a": "name"}),
+    "command": Ref("command", flags="pvV", norun=("-v", "-V"), current=True),
+    "time": Ref("time", sv="fo", flags="apvqV", lv=("--format", "--output"),
+                lflags=("--append", "--portability", "--verbose", "--quiet") + HV, norun=HV + ("-V",), current=True,
+                vals={"-f": "%e", "--format": "%e", "-o": os.path.join(T, "time.out"), "--output": os.path.join(T, "time.out")},
+                names=("/usr/bin/time", "gtime", "busybox time")),
+    "env": Ref("env", sv="uCSPa", flags="0iv", lv=("--unset", "--chdir", "--split-string", "--argv0"),
+               lopt=("--default-signal", "--ignore-signal", "--block-signal"),
+               lflags=("--ignore-environment", "--null", "--debug", "--list-signal-handling") + HV, norun=HV,
+               vals={"-u": "NAME", "--unset": "NAME", "-C": "/tmp", "--chdir": "/tmp", "-S": "-i", "--split-string": "-i",
+                     "-P": "/bin:/usr/bin", "-a": "name", "--argv0": "name", "--default-signal": "INT",
+                     "--ignore-signal": "INT", "--block-signal": "INT"},
+               names=("/usr/bin/env", "genv", "busybox env"), dirs=("-C", "--chdir"), assigns=True),
+}
+# a name runs the tool of its base name, except the bash keyword and builtins: a path or a g name is the external binary
+CHILD_ALIAS = lambda n: "/" in n or n.startswith(("g", "busybox "))
+
+
+def word_forms(r, o):  # every spelling of option o of tool r: [(label, words)]
+    out = []
+    if o.startswith("--"):
+        p = r.prefix(o)
+        spell = [o] + ([p] if p else [])
+        for s in spell:
+            if o in r.lv:
+                out += [(s, [s, r.val(o)]), (s + "=", [s + "=" + r.val(o)])]
+            elif o in r.lopt:
+                out += [(s, [s]), (s + "=", [s + "=" + r.val(o)])]
+            else:
+                out.append((s, [s]))
+        return out
+    c = o[1]
+    other = [f for f in r.flags if f != c and "-" + f not in r.norun]
+    if c in r.sv:
+        v = r.val(o)
+        out += [("-c v", [o, v]), ("-cv", [o + v])]
+        if other: out += [("-bc v", ["-" + other[0] + c, v]), ("-bcv", ["-" + other[0] + c + v])]
+        if o in r.dashvals: out.append(("-c -v", [o, r.dashvals[o]]))
+    elif c in r.glued:
+        out += [("-c", [o]), ("-cV", [o + r.val(o)])]
+    else:
+        out.append(("-c", [o]))
+        if other: out.append(("-cb", ["-" + c + other[0]]))
+    return out
+
+
+def options(r):
+    return ["-" + c for c in r.sv + r.glued + r.flags] + r.longs()
+
+
+def base(r):  # a plain option form of the tool for "after another option" (a flag that runs, else a value option)
+    for o in options(r):
+        if o not in r.norun and o not in r.dirs:
+            return word_forms(r, o)[0][1]
+    return []
+
+
+def wrapper_cases(r, g):  # (label, prefix words before the command, runs-by-reference)
+    cases = [("bare", [r.name] + r.pos, True)]
+    b = base(r)
+    for o in options(r):
+        for lab, f in word_forms(r, o):
+            ok = o not in r.norun
+            cases.append((lab, [r.name] + f + r.pos, ok))
+            if b and b != f: cases.append((lab + " after another", [r.name] + b + f + r.pos, ok))
+            if r.dashdash: cases.append((lab + " --", [r.name] + f + ["--"] + r.pos, ok))
+            cases.append((lab + " twice", [r.name] + f + f + r.pos, ok))
+            if r.name != "nohup":
+                cases.append((lab + " in nohup", ["nohup", r.name] + f + r.pos, ok))
+                cases.append((lab + " around nohup", [r.name] + f + r.pos + ["nohup"], ok))
+    if r.assigns: cases.append(("NAME=value", [r.name] + b + ["FOO=1", "BAR=2"] + r.pos, True))
+    for n in r.names:
+        cases.append(("name " + n, n.split() + r.pos, True))
+        if b: cases.append(("name " + n + " opt", n.split() + b + r.pos, True))
+    return cases
+
+
+def run(cmd, sh=None):  # output of a real run: through bash -c, or the argv of a shell; stdin a line, no tty, 5 s
+    argv = ["bash", "-c", "cd " + q(T) + " && " + cmd] if sh is None else sh
+    try:
+        p = subprocess.run(argv, input="a\n", capture_output=True, text=True, timeout=5, cwd=T, env=ENVR,
+                           start_new_session=True)
+        return p.stdout + p.stderr
+    except subprocess.TimeoutExpired as e:
+        return (e.stdout or b"").decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+    except OSError as e:
+        return str(e)
+
+
+def have(n): return shutil.which(n.split()[0]) is not None
+
+
+BUILTIN = {"exec", "command", "time"}  # bash builtins and keywords: real through bash -c
+SAFE = {"nohup", "nice", "timeout", "gtimeout", "xargs", "gxargs", "stdbuf", "gstdbuf", "setsid", "caffeinate", "env",
+        "genv", "gnice", "gnohup", "gtime", "/usr/bin/time", "/usr/bin/env", "/usr/bin/nice", "/usr/bin/nohup",
+        "/usr/bin/xargs", "/usr/bin/stdbuf", "/usr/bin/timeout", "/usr/bin/setsid", "/usr/bin/caffeinate"}  # never sudo, doas
+
+
+def realable(words):
+    n = words[0]
+    return n in BUILTIN or (n in SAFE and have(n))
+
+
+results, fails, oracles = [], [], {"real": 0, "reference": 0}
+
+
+def check(label, oracle, wrapped, want_cmd):
+    got, want = guard(wrapped), guard(want_cmd)
+    oracles[oracle] += 1
+    results.append(got == want)
+    if got != want:
+        fails.append("FAIL [%s, %s] %s\n      bare: %s\n      got:  %s\n      want: %s" % (label, oracle, wrapped, want_cmd, got, want))
+
+
+jobs = []  # (label, oracle words or None, ref-runs, wrapped command, bare command) for one pool of real runs
+
+
+def add_wrapped(label, prefix, ok):
+    pre = " ".join(q(w) for w in prefix)
+    real = " ".join(q(w) for w in prefix + MARK) if realable(prefix) else None
+    jobs.append((label + " E", real, ok, pre + " " + " ".join(map(q, E)), " ".join(map(q, E))))
+    jobs.append((label + " M", real, ok, pre + " " + " ".join(map(q, M)) + M_TAIL, " ".join(map(q, M)) + M_TAIL))
+
+
+G = tables()
+known = set(G["WRAP"]) | {"env", "nohup"} | set(G["GNU"].values())
+missing = sorted(n for n in known | set(G["GNU"]) if n not in REF and G["GNU"].get(n) not in REF)
+for n in missing:
+    results.append(False); fails.append("FAIL [coverage] no reference for %s: add a Ref to bin/guard-differential.py" % n)
+
+for name, r in sorted(REF.items()):
+    for lab, prefix, ok in wrapper_cases(r, G):
+        add_wrapped("%s %s" % (name, lab), prefix, ok)
+    # cwd and assignment probes: what real bash does with `W cd SUB` / `W GDIFF_S=DIR`, the guard must follow
+    for lab, prefix in [("cd", [r.name] + r.pos), ("cd opt", [r.name] + base(r) + r.pos)] + \
+            [("cd name " + n, n.split() + r.pos) for n in r.names]:
+        pre = " ".join(map(q, prefix))
+        jobs.append(("%s %s probe" % (name, lab), ("cd-probe", pre, prefix), True, None, None))
+    # options that move the call (env -C, sudo -D): a relative body file resolves in DIR
+    for o in r.dirs:
+        for lab, f in word_forms(r, o):
+            f = [w.replace("/tmp", SUB) for w in f]
+            wrapped = " ".join(map(q, [r.name] + f + ["gh", "issue", "edit", "1", "--body-file", "rel.md"]))
+            jobs.append(("%s %s dir" % (name, lab), None, True, wrapped, "cd %s; gh issue edit 1 --body-file rel.md" % q(SUB)))
+
+# wrapper pairs: every wrapper inside every other one, base forms
+for a in sorted(REF.values(), key=lambda r: r.name):
+    for b in sorted(REF.values(), key=lambda r: r.name):
+        add_wrapped("pair %s %s" % (a.name, b.name), [a.name] + base(a) + a.pos + [b.name] + base(b) + b.pos, True)
+
+
+# Shells. letters: the option letters of the man page; vals: letters that take the next word (sample value); cmd: the
+# options whose value (or the words after which) is the script; real: run the shell itself where installed.
+class Sh:
+    def __init__(self, name, letters, vals=None, longs=(), cmd=("-c",), real=True, join=False, ci=False, extra=()):
+        self.name, self.letters, self.vals, self.longs, self.cmd = name, letters, vals or {}, longs, cmd
+        self.real, self.join, self.ci, self.extra = real, join, ci, extra  # join: the words after the command option are one script (pwsh)
+
+
+BASHL = "abefhkmnptuvxBCEHPTilrsD"
+BASH_LONG = ("--norc", "--noprofile", "--login", "--posix", "--verbose", "--restricted", "--noediting", "--debugger",
+             "--rcfile " + os.path.join(T, "rc"), "--init-file " + os.path.join(T, "rc"))
+SH = {
+    "bash": Sh("bash", BASHL, {"o": "errexit", "O": "extglob"}, BASH_LONG),
+    "rbash": Sh("rbash", BASHL, {"o": "errexit", "O": "extglob"}, BASH_LONG),
+    "sh": Sh("sh", BASHL, {"o": "errexit", "O": "extglob"}, BASH_LONG),
+    "dash": Sh("dash", "aCefnuvxIimqVEbpls", {"o": "errexit"}),
+    "zsh": Sh("zsh", "0123456789abcdefghiklmnprstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", {"o": "errexit"},
+              ("--emacs", "--vi", "--errexit", "--no-rcs", "--xtrace")),
+    "ksh": Sh("ksh", "abefhkmnprsuvxBCEGHilT", {"o": "errexit"}),
+    "csh": Sh("csh", "efimnstvVxXbdDFlq"),
+    "tcsh": Sh("tcsh", "efimnstvVxXbdDFlq"),
+    "fish": Sh("fish", "ilnNP", {"d": "all", "o": os.path.join(T, "dbg"), "p": os.path.join(T, "prof"), "f": "all"},
+               ("--no-config", "--private", "--login", "--interactive"), cmd=("-c", "--command", "-C", "--init-command"),
+               real=False),
+}
+PWSH_FLAGS = ("-Interactive", "-MTA", "-NoExit", "-NoLogo", "-NonInteractive", "-NoProfile", "-NoProfileLoadTime",
+              "-STA", "-i", "-noe", "-nol", "-noni", "-nop", "-sshs", "-SSHServerMode")
+PWSH_VALS = (("-ConfigurationName", "x"), ("-config", "x"), ("-ConfigurationFile", "x.pssc"), ("-CustomPipeName", "p"),
+             ("-ExecutionPolicy", "Bypass"), ("-ex", "Bypass"), ("-ep", "Bypass"), ("-InputFormat", "Text"),
+             ("-inp", "Text"), ("-if", "Text"), ("-OutputFormat", "Text"), ("-o", "Text"), ("-of", "Text"),
+             ("-SettingsFile", "s.json"), ("-settings", "s.json"), ("-WindowStyle", "Hidden"), ("-w", "Hidden"),
+             ("-WorkingDirectory", "/tmp"), ("-wd", "/tmp"))
+PWSH_CMD = ("-c", "-Command", "-command", "-COMMAND", "-co", "-com", "-Comm", "-CommandWithArgs", "-cwa",
+            "-EncodedCommand", "-e", "-ec", "-enc", "-encodedcommand")
+
+
+def b64(s): return base64.b64encode(s.encode("utf-16-le")).decode()
+
+
+def script_word(sh, opt, script):  # the word a command option takes: pwsh -EncodedCommand takes base64 of UTF-16LE
+    pw = sh in ("pwsh", "powershell") and re.fullmatch(r"-e(c|nc|ncodedcommand)?", opt, re.I)
+    return b64(script) if pw else script
+
+
+def add_shell(label, words, ok, sh_real):  # words: the shell call with S where the script goes
+    def build(script):
+        return [script_word(words[0], words[k - 1], script) if w == "S" else w for k, w in enumerate(words)]
+    real = build(" ".join(MARK)) if sh_real else None
+    jobs.append((label + " E", ("shell", real) if real else None, ok, " ".join(map(q, build(" ".join(map(q, E))))),
+                 " ".join(map(q, E))))
+    jobs.append((label + " M", ("shell", real) if real else None, ok,
+                 " ".join(map(q, build(" ".join(map(q, M)) + M_TAIL))), " ".join(map(q, M)) + M_TAIL))
+
+
+missing_sh = sorted(n for n in set(G["SHELLS"]) | set(G["LOOSE"]) if n not in SH and n not in ("pwsh", "powershell"))
+loose_generic = [n for n in missing_sh if n in G["LOOSE"]]  # other loose shells: the ksh letters, reference only
+for n in sorted(set(missing_sh) - set(loose_generic)):
+    results.append(False); fails.append("FAIL [coverage] no reference for shell %s: add an Sh to bin/guard-differential.py" % n)
+for n in loose_generic:
+    SH[n] = Sh(n, SH["ksh"].letters, SH["ksh"].vals, real=False)
+
+for name, s in sorted(SH.items()):
+    real = s.real and have(name)
+    for c in s.cmd:
+        add_shell("%s %s" % (name, c), [name, c, "S"], True, real)
+        if c == "-c":
+            for w in ("--", "-"): add_shell("%s -c %s" % (name, w), [name, "-c", w, "S"], True, real)
+    for L in s.longs:
+        add_shell("%s %s -c" % (name, L), [name] + L.split() + ["-c", "S"], True, real)
+    for x in s.letters + "".join(k for k in s.vals if k not in s.letters):
+        v = [s.vals[x]] if x in s.vals else []
+        for sign in "-+":
+            # a letter documented for this shell runs the script by reference; the real shell decides where installed
+            add_shell("%s %s%s before -c" % (name, sign, x), [name, sign + x] + v + ["-c", "S"], True, real)
+            add_shell("%s -c %s%s" % (name, sign, x), [name, "-c", sign + x] + v + ["S"], True, real)
+            add_shell("%s %s%sc" % (name, sign, x), [name, sign + x + "c"] + v + ["S"], True, real)
+            add_shell("%s %sc%s" % (name, sign, x), [name, sign + "c" + x] + v + ["S"], True, real)
+
+for name in ("pwsh", "powershell"):
+    real = have(name)
+    for c in PWSH_CMD:
+        add_shell("%s %s" % (name, c), [name, c, "S"], True, real)
+        for f in PWSH_FLAGS:
+            add_shell("%s %s %s" % (name, f, c), [name, f, c, "S"], True, real)
+        for o, v in PWSH_VALS:
+            add_shell("%s %s %s %s" % (name, o, v, c), [name, o, v, c, "S"], True, real)
+            add_shell("%s -NoProfile %s %s %s" % (name, o, v, c), [name, "-NoProfile", o, v, c, "S"], True, real)
+    # the words after -Command / -c are joined into one script: split, unquoted words
+    for c in ("-c", "-Command", "-NonInteractive -c", "-ExecutionPolicy Bypass -Command"):
+        jobs.append(("%s %s split E" % (name, c), None, True, " ".join([name, c] + list(map(q, E))), " ".join(map(q, E))))
+        jobs.append(("%s %s split M" % (name, c), None, True, " ".join([name, c] + list(map(q, M))) + " '&&' echo x",
+                     " ".join(map(q, M)) + M_TAIL))
+    # -WorkingDirectory moves the script: a relative body file resolves in DIR
+    for o in ("-WorkingDirectory", "-wd"):
+        jobs.append(("%s %s dir" % (name, o), None, True,
+                     "%s %s %s -c %s" % (name, o, q(SUB), q("gh issue edit 1 --body-file rel.md")),
+                     "cd %s; gh issue edit 1 --body-file rel.md" % q(SUB)))
+
+
+def real_runs(job):
+    label, oracle, ok, wrapped, bare = job
+    if oracle is None: return ok
+    if oracle[0] == "shell": return "RA:N" in run(None, oracle[1])
+    if oracle[0] == "cd-probe": return None
+    return "RA:N" in run(oracle)
+
+
+def cd_probe(job):  # (moved, assigned) as real bash shows them; None where the tool is not run for real
+    _, (_, pre, prefix), _, _, _ = job
+    if not realable(prefix): return None
+    out = run(pre + " cd sub 2>/dev/null; echo P=$PWD")
+    m = re.search(r"^P=(.*)$", out, re.M)
+    moved = m and m.group(1) == SUB
+    out = run(pre + " GDIFF_S=/x 2>/dev/null; echo S=${GDIFF_S-unset}")
+    m2 = re.search(r"^S=(.*)$", out, re.M)
+    assigned = m2 and m2.group(1) != "unset"
+    return moved, assigned
+
+
+with concurrent.futures.ThreadPoolExecutor(8) as pool:
+    verdicts = list(pool.map(lambda j: cd_probe(j) if j[1] and j[1][0] == "cd-probe" else real_runs(j), jobs))
+
+for job, v in zip(jobs, verdicts):
+    label, oracle, ok, wrapped, bare = job
+    if oracle and oracle[0] == "cd-probe":
+        pre, prefix = oracle[1], oracle[2]
+        r = REF[prefix[0]] if prefix[0] in REF else None
+        child = not (prefix[0] in BUILTIN or (r and r.current and not CHILD_ALIAS(prefix[0])))
+        moved, assigned = v if v else (not child, False)  # reference: a child moves no cwd and sets no variable
+        rel = "gh issue edit 1 --body-file rel.md"
+        if moved is not None:
+            check(label + " cd", "real" if v else "reference", "%s cd %s; %s" % (pre, q(SUB), rel),
+                  ("cd %s; " % q(SUB) if moved else "true; ") + rel)
+        sv = "gh issue edit 1 --body-file $GDIFF_S/empty.md"
+        if assigned is not None:
+            check(label + " assign", "real" if v else "reference", "%s GDIFF_S=%s; %s" % (pre, q(T), sv),
+                  ("GDIFF_S=%s; " % q(T) if assigned else "true; ") + sv)
+        continue
+    if v: check(label, "real" if oracle else "reference", wrapped, bare)
+
+shutil.rmtree(T, ignore_errors=True)
+show = int(os.environ.get("GDIFF_SHOW", "60"))
+for f in fails[:show]: print(f)
+if len(fails) > show: print("... and %d more FAIL lines (GDIFF_SHOW=<n> shows more)" % (len(fails) - show))
+print("guard-differential: %d/%d passed (%d judged by a real run, %d by the reference)" % (
+    sum(results), len(results), oracles["real"], oracles["reference"]))
+sys.exit(1 if fails else 0)
