@@ -7,6 +7,11 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ## [Unreleased]
 
+### Fixed
+
+- `decide.sh request` writes `Options with screenshots:` only when the request links an overview or a section holds an image, and refuses a look choice (the word "look" in the question or a label) without an image per section, an `Overview:` or a `Preview:` link.
+- `decide.sh record` and `request` number a new decision above the issue body's `## Decisions` list, not only above the decision comments.
+
 ## [2.3.0] - 2026-12-02
 
 ### Added
