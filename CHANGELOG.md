@@ -7,6 +7,8 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-04
+
 ### Added
 
 - `bin/test-guard-differential.sh`: a generated test that checks every option of every wrapper and shell `guard.sh`
