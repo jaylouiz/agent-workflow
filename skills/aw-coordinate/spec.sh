@@ -90,7 +90,10 @@ if [ "$stage" = release-port ]; then
   lock_ports
   PTMP=$(mktemp "$ledger/ports.XXXXXX")
   if grep -q "^$n " "$ledger/ports"; then # the port and the ports swapped from it (swap-port, #177)
-    awk -v p="$n" '$1 != p && !($(NF - 1) == "swap-of" && $NF == p)' "$ledger/ports" >"$PTMP"; mv "$PTMP" "$ledger/ports"; PTMP=""; echo "freed: $n"
+    # NF >= 2 first: `$(NF - 1)` on a blank line aborts awk, and a partial file must never replace the ledger
+    if awk -v p="$n" '$1 != p && !(NF >= 2 && $(NF - 1) == "swap-of" && $NF == p)' "$ledger/ports" >"$PTMP"; then
+      mv "$PTMP" "$ledger/ports"; PTMP=""; echo "freed: $n"
+    else echo "spec.sh: release-port: could not rewrite $ledger/ports (nothing freed)" >&2; fi
   else
     echo "spec.sh: release-port: no reservation for port $n in $ledger/ports (nothing freed)" >&2
   fi
@@ -145,7 +148,7 @@ if [ "$want_port" = 1 ]; then
 fi
 
 proto=""
-if [ "$stage" = design ]; then # the preview port the coordinator serves the proto worktree on while the decision waits
+if [ "$stage" = design ]; then # the preview port the coordinator serves the proto worktree on until the issue leaves Design
   proto=$(bash "$BIN/proto-serve.sh" port "$n") || { proto=""; echo "spec.sh: no free preview port in $WF_PROTO_PORTS: the worker links its own dev server" >&2; }
 fi
 if [ -z "$branch" ]; then

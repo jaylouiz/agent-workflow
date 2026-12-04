@@ -374,7 +374,7 @@ sweep --pr 53
 has "--pr removes only PR <n>'s branch" "removed worktree .*chore_named-pr"
 eq "--pr other unnumbered worktree intact" "$(exists chore/other-pr):$(branch chore/other-pr)" "yes:yes"
 
-# --- prototype servers: a sweep stops the server of an issue that no longer waits (proto-serve.sh prune), a dry run does not
+# --- prototype servers: a sweep stops the server of an issue that closed (proto-serve.sh prune), a dry run does not
 PS=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 mkdir -p "$T/ps-wt"
 DUMMY_SERVER="$DIR/dummy-server.py" WF_PROTO_CMD='python3 "$DUMMY_SERVER" "$PORT"' bash "$DIR/proto-serve.sh" start 77 "$T/ps-wt" "$PS" >"$T/ps-start.out" 2>&1

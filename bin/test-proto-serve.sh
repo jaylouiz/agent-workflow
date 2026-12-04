@@ -189,7 +189,7 @@ kill "$(up "$((X + 1))")"; bash "$P" stop 904 >/dev/null 2>&1
 bash "$P" stop 901 >/dev/null 2>&1; eq "port test cleaned up" "$(count)$(up "$X")" 0
 unset WF_PROTO_PORTS
 
-# prune: stops what no longer waits; a gh failure keeps the server
+# prune: stops what left Design or closed; a gh failure keeps the server
 bash "$P" start 601 "$T/wt-a" "$A" >/dev/null 2>&1; bash "$P" start 602,603 "$T/wt-b" "$B" >/dev/null 2>&1
 echo "OPEN waiting design" >"$STUB/issue-601"; echo "CLOSED waiting" >"$STUB/issue-602"; echo "OPEN waiting" >"$STUB/issue-603"
 bash "$P" prune --dry-run >"$T/out" 2>&1; eq "prune --dry-run changes nothing" "$(count)" 2

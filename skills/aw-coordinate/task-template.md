@@ -113,7 +113,7 @@ Observable acceptance: PR URL {{BRANCH}} → default branch with `Closes` for ev
 <!-- stage:design -->
 Target: issue #{{N}} (`needs-design`), one Design round.
 Change: in this worktree, {{BRANCH_STEP}}; run `/aw-ui-design {{N}}` autonomously, one round, then park on the round's decision request.
-Preview: your dev server dies with you, so the coordinator serves this worktree on preview port {{PROTO_PORT}} while the decision waits. After the push, `proto-serve.sh hosted <branch>` gives the hosted preview: its URL is the `Preview:` link and `Local: http://localhost:{{PROTO_PORT}}/…` (same route and variant) the fallback line under it; exit 2 = none, then `Preview:` is the local link. Your own dev server keeps PORT. `none` = no preview port was free: link your own port and say so in your `PARKED` body.
+Preview: your dev server dies with you, so the coordinator serves this worktree on preview port {{PROTO_PORT}} until the issue leaves Design. After the push, `proto-serve.sh hosted <branch>` gives the hosted preview: its URL is the `Preview:` link and `Local: http://localhost:{{PROTO_PORT}}/…` (same route and variant) the fallback line under it; exit 2 = none, then `Preview:` is the local link. Your own dev server keeps PORT. `none` = no preview port was free: link your own port and say so in your `PARKED` body.
 Ownership: issue body, comments and labels; proto branch {{BRANCH}} only.
 Observable acceptance: round screenshots on the issue and a decision request (`needs-decision`), or the `## UX decision` in the body and the label moved.
 <!-- /stage -->

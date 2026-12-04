@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Keep prototype dev servers running for as long as a design decision waits on the user. A worker's dev server dies
-# with the worker, the coordinator's background server with its session or the 2 h limit on background commands; the
-# preview link the user opens later must still work. Servers started here are fully detached (their own session) and
+# Keep prototype dev servers running while a design issue is in Design (between rounds too), until it leaves Design or
+# closes. A worker's dev server dies with the worker, the coordinator's background server with its session or the 2 h
+# limit on background commands; the preview link the user opens later must still work. Servers started here are fully detached (their own session) and
 # registered; after a reboot or a crash `list` shows them `down` and `start` with the same arguments brings one back.
 #
 #   proto-serve.sh start <n[,m…]> <worktree> <port>   serve <worktree> (the project's WF_PROTO_CMD, default `npm run dev`,

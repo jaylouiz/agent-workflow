@@ -108,6 +108,8 @@ bash "$DIR/spec.sh" release-port 39101 --ledger "$SL" >/dev/null 2>&1
 check "release of the original frees its swapped ports too, keeps the other tag" '[ "$(cat "$SL/ports")" = "39199 #8 lead" ]'
 printf '39101 #7 lead\n39102 #7 lead swap-of 39101\n' >"$SL/ports"; bash "$DIR/spec.sh" release-port 39102 --ledger "$SL" >/dev/null 2>&1
 check "release of a swapped port frees only that one" '[ "$(cat "$SL/ports")" = "39101 #7 lead" ]'
+printf '39101 #7 lead\n\n39103 #9 lead\n' >"$SL/ports"; bash "$DIR/spec.sh" release-port 39101 --ledger "$SL" >/dev/null 2>&1
+check "release with a blank line in the file keeps every other reservation" 'grep -q "^39103 #9 lead$" "$SL/ports" && ! grep -q "^39101 " "$SL/ports"'
 printf '39101 #7 lead\n39102 #7 lead\n' >"$SL/ports"; bash "$DIR/spec.sh" release-port 39101 --ledger "$SL" >/dev/null 2>&1
 check "release keeps another reservation of the same tag that is no swap" '[ "$(cat "$SL/ports")" = "39102 #7 lead" ]'
 
