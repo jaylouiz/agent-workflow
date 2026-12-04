@@ -7,6 +7,8 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-04
+
 ### Added
 
 - A generic release step for every repo (#120): when the profile's "Orchestration" has a `release:` line,
