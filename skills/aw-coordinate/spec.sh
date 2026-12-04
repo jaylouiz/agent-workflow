@@ -69,6 +69,7 @@ lock_ports() {
   while ! mkdir "$LOCK" 2>/dev/null; do
     pid=$(cat "$LOCK/pid" 2>/dev/null)
     if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null && mkdir "$LOCK.take" 2>/dev/null; then
+      echo "$$ saw dead pid=$pid now=$(cat "$LOCK/pid" 2>/dev/null)" >>"$ledger/lock.log"
       [ "$(cat "$LOCK/pid" 2>/dev/null)" != "$pid" ] || rm -rf "$LOCK"
       rmdir "$LOCK.take" 2>/dev/null; continue
     fi
@@ -76,7 +77,7 @@ lock_ports() {
     if [ $i -gt "${WF_LOCK_TRIES:-100}" ]; then echo "spec.sh: ports lock $LOCK still held after $((i / 10)) s: going on without it" >&2; return 0; fi
     sleep 0.1
   done
-  HELD=1; echo $$ >"$LOCK/pid"
+  HELD=1; echo $$ >"$LOCK/pid"; echo "$$ got" >>"$ledger/lock.log"
 }
 unlock_ports() { [ $HELD = 0 ] || rm -rf "$LOCK"; HELD=0; }
 

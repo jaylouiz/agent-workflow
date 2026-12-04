@@ -50,7 +50,7 @@ check "release drops reservation" '! grep -q "^$p1 " "$T/ledger/ports"'
 
 # #146: a coordinator settles several workers in one turn, so releases (and reserves) run in parallel: nothing may stay
 PL="$T/pl"; mkdir -p "$PL"; bad=0
-diag() { echo "      round $round: ports=[$(tr '\n' ';' <"$PL/ports")] err=[$(head -c 300 "$PL/err" 2>/dev/null | tr '\n' ';')] dir=[$(ls -A "$PL" | tr '\n' ' ')]" >&2; }
+diag() { echo "      round $round: ports=[$(tr '\n' ';' <"$PL/ports")] err=[$(head -c 300 "$PL/err" 2>/dev/null | tr '\n' ';')] dir=[$(ls -A "$PL" | tr '\n' ' ')] log=[$(tr '\n' ';' <"$PL/lock.log")]" >&2; rm -f "$PL/lock.log"; }
 for round in 1 2 3 4 5 6 7 8 9 10; do
   : >"$PL/ports"; for p in 39301 39302 39303 39304 39305 39306; do echo "$p #1 lead" >>"$PL/ports"; done
   for p in 39301 39302 39303 39304 39305 39306; do bash "$DIR/spec.sh" release-port $p --ledger "$PL" 2>>"$PL/err" & done; wait
