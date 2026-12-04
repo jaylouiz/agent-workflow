@@ -748,6 +748,29 @@ expect 2 "sh -c +O extglob" "sh -c +O extglob '$E'"
 expect 0 "bash -c -O: bash takes the script as -O's value, nothing runs" "bash -c -O '$E'"
 expect 0 "bash -cO: the same in a bundle" "bash -cO '$E'"
 expect 0 "an unknown shell is not scanned" "ksh -c '$E'"
+# a bare + is a no-op option word in bash and dash and ends the options in zsh, like - (review of #154)
+real yes bash -c + S; real yes dash -c + S; real yes zsh -c + S; real yes bash + -c S; real no zsh + -c S
+expect 2 "bash -c + script" "bash -c + '$E'"
+expect 2 "sh -c + script" "sh -c + '$E'"
+expect 2 "dash -c + script" "dash -c + '$E'"
+expect 2 "zsh -c + script: + ends the options" "zsh -c + '$E'"
+expect 2 "bash + -c script" "bash + -c '$E'"
+expect 2 "merge in dash -c +, chained" "dash -c + 'gh pr merge 5; echo x'"
+expect 0 "zsh + -c: -c is a script file after +" "zsh + -c '$E'"
+# zsh bundles: digits are option letters, a trailing - ends the options, trailing whitespace is ignored (review of #154)
+real yes zsh -1c S; real yes zsh -c -1 S; real yes zsh -c -e1 S; real yes zsh -c- S; real yes zsh -ce- S; real yes zsh -c +- S
+real no zsh -c -e-x S; real no bash -1c S; real no dash -c- S
+expect 2 "zsh -1c: digit option in the -c bundle" "zsh -1c '$E'"
+expect 2 "zsh -c -1: digit option" "zsh -c -1 '$E'"
+expect 2 "zsh -c -e1" "zsh -c -e1 '$E'"
+expect 2 "zsh -c-: a trailing - ends the options" "zsh -c- '$E'"
+expect 2 "zsh -ce-" "zsh -ce- '$E'"
+expect 2 "zsh -c +-" "zsh -c +- '$E'"
+expect 0 "zsh -c- -e: -e is the script after the trailing -" "zsh -c- -e '$E'"
+expect 2 "zsh '-c ': trailing whitespace in the bundle" "zsh '-c ' '$E'"
+expect 2 "zsh -c '- ': a sign and whitespace only" "zsh -c '- ' '$E'"
+expect 2 "zsh '-c  ' -e: whitespace, then more options" "zsh '-c  ' -e '$E'"
+expect 2 "merge in zsh -1c, chained" "zsh -1c 'gh pr merge 5; echo x'"
 
 # #97: an inline body that is one $(cat file) / $(<file) is checked like --body-file, failing closed
 expect 2 "issue edit \$(cat empty)" "gh issue edit 1 --body \"\$(cat $T/empty.md)\""

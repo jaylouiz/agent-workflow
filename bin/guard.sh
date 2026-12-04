@@ -36,8 +36,8 @@
 # (written in the same command) is allowed. An inline body that is exactly one `$(cat f)` / `$(< f)` (#97) is resolved the
 # same way and must exist and be readable now (cat on a missing file gives an empty body); any other body the shell builds at
 # run time ("$VAR", mixed text, an ANSI-C $'…' word, a heredoc) cannot be checked here and is allowed.
-# A call wrapped in `bash|sh|zsh -c '…'` (also -lc) is checked like a direct one, two levels deep (#96); the script sees the
-# assignments and the cwd of the command around it. Exit 2 blocks.
+# A call wrapped in `bash|sh|dash|zsh -c` (also -lc; options read per shell, #116) is checked like a direct one, two levels
+# deep (#96); the script sees the assignments and the cwd of the command around it. Exit 2 blocks.
 set -uo pipefail
 DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 
@@ -238,17 +238,21 @@ SHELLS = {"bash": "oO", "sh": "oO", "dash": "o", "zsh": "o"}  # the scanned shel
 def script(a, sh):  # the script of a `<shell> -c` call, else None. Mirrors the option parsing of each shell, measured in test-guard.sh (#96, #114, #116):
     # bash, sh (bash 3.2 posix; dash on Linux, which refuses every form where the two differ): every o / O takes its own next word.
     # dash: o takes the next word; -O and long options are illegal (nothing runs). zsh: O is a plain flag, o takes the rest of its
-    # word when there is one (-oerrexit), else the next word; b ends the options after its word; long options take no value.
+    # word when there is one (-oerrexit), else the next word; b ends the options after its word; long options take no value;
+    # digits are option letters (-1c), a trailing - ends the options after its word (-c-), trailing whitespace is ignored ("-c ").
+    # A bare + is a no-op word in bash and dash and ends the options in zsh, like a bare -.
     vals, zsh = SHELLS[sh], sh == "zsh"
     j, c = 1, False  # c: a -c / +c was seen among the options
     while j < len(a):
         t = a[j]
-        if t in ("--", "-"): j += 1; break  # end of options: the next word is the script (with -c), else a script file
-        if re.fullmatch(r"[-+][A-Za-z]+", t):  # a short bundle (-oe, -eo, -ooe x y, +Oo), c may sit anywhere in it (-co, -oc)
+        if t in ("--", "-") or t == "+" and zsh: j += 1; break  # end of options: the next word is the script (with -c), else a script file
+        if t == "+": j += 1; continue
+        if re.fullmatch(r"[-+][A-Za-z0-9]*-?\s*" if zsh else r"[-+][A-Za-z]+", t):  # a short bundle (-oe, -eo, -ooe x y, +Oo), c may sit anywhere in it (-co, -oc)
             j, end = j + 1, False
             for k in range(1, len(t)):
                 if t[k] == "c": c = True
-                elif t[k] == "b" and zsh: end = True
+                elif zsh and t[k] in "b-": end = True
+                elif zsh and t[k].isspace(): break
                 elif t[k] in vals:
                     if zsh and k < len(t) - 1: break  # zsh: the rest of the word is the option name
                     j += 1
