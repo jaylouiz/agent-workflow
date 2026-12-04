@@ -91,7 +91,7 @@ ENV_ALL = ENV_LONG + ("--ignore-environment", "--null", "--block-signal", "--def
                       "--list-signal-handling", "--debug", "--help", "--version")  # every GNU env long option (BSD env has none)
 def long_opt(n, names):  # the long option a word names: getopt_long takes an exact name or any unique prefix (--spl, review of #163)
     if n in names: return n
-    m = [o for o in names if o.startswith(n)]
+    m = sorted({o for o in names if o.startswith(n)})  # a name listed twice is one option (script --com, review of #170)
     return m[0] if len(m) == 1 else None  # ambiguous or unknown: the tool errors out; read as a flag, so the words after it stay scanned
 def env_long(n): return long_opt(n, ENV_ALL)
 HV = ("--help", "--version")
@@ -514,6 +514,9 @@ def scripts(a):  # the words a shell call may run as its script, the likeliest f
         # option with a c may be the command option (-NonInteractive -c), so the words after each are joined, the last first (review of #167)
         words = [" ".join(a[k + 1:]) for k in range(len(a) - 1, 0, -1) if isc(a[k], sh)] + words
     return enc + words
+def strtool(a):  # watch, flock, script (also behind busybox): a string handed on, which costs no shell level (review of #170)
+    w = os.path.basename(a[0]) if a else ""
+    return w in STRING or w in ("flock", "script") or w == "busybox" and a[1:2] and a[1] in STRING
 def merge_scan(text, depth=0):  # (has a real `gh pr merge`, another command follows one in the same call)
     try:
         ms, _ = clean_split(text)
@@ -527,9 +530,9 @@ def merge_scan(text, depth=0):  # (has a real `gh pr merge`, another command fol
         found = False
         if exe == "gh" and pr_merge(s):
             found = True
-        elif depth < 2:  # bash -c, bash -lc, bash -c --, ksh -c with a script argument
+        elif depth < 2 or strtool(s):  # bash -c, bash -lc, bash -c --, ksh -c with a script argument
             for sc in scripts(argv(s)):
-                h, chained = merge_scan(sc, depth + 1)
+                h, chained = merge_scan(sc, depth + (not strtool(s)))
                 if chained: return True, True
                 found = found or h
         if found:
@@ -628,7 +631,7 @@ def findings(segs, seps, env=None, cwd="", depth=0):
             yield "check-wait\tnone\t-\t"
         elif exe == "orca" and s[1:2] == ["orchestration"] and sep == "&" and s[2:3] == ["ask"]:
             yield "trailing-amp\tnone\t-\t"
-        elif depth < 2:  # bash -c, ksh -c with a script argument: the wrapped calls are checked as if written here (#96, #155)
+        elif depth < 2 or strtool(a):  # bash -c, ksh -c with a script argument: the wrapped calls are checked as if written here (#96, #155)
             d = ps_dir(a) if exe in PWSH else None  # pwsh -WorkingDirectory DIR runs the script in DIR (#166)
             if d is not None:
                 d = expand(d, env)
@@ -638,7 +641,7 @@ def findings(segs, seps, env=None, cwd="", depth=0):
                 except ValueError:
                     if k == 0: yield "unparsable\tnone\t-\t"  # only the likeliest script warns: the other words of a loose shell may be plain arguments (an apostrophe in one)
                     continue
-                for f in findings(*inner, env=dict(env), cwd=here, depth=depth + 1): yield f  # a copy: the script sees the outer assignments and cwd
+                for f in findings(*inner, env=dict(env), cwd=here, depth=depth + (not strtool(a))): yield f  # a copy: the script sees the outer assignments and cwd
         if not call.wrapped: cwd = track(s, env, cwd)  # env cd / nohup cd change no cwd of this shell
 # One view: prep() (comments, heredoc bodies and line continuations gone, quotes normalised) lexed by shlex. A command it
 # still cannot lex is reported as `unparsable` (the shell part warns; D2 on #36), never dropped silently.

@@ -1208,6 +1208,12 @@ for o in "-ExecutionPolicy Bypass" "-NonInteractive" "-ConfigurationName x" "-No
   expect 2 "pwsh $o -wd DIR: relative body file in DIR" "pwsh $o -wd $T/sub -c 'gh issue edit 1 --body-file rel.md'" /
   expect 0 "pwsh $o -wd DIR: good relative body file" "pwsh $o -wd $T/sub -c 'gh issue edit 1 --body-file good.md'" /
 done
+for f in "script --com=" "script --comm=" "script --comma="; do
+  expect 2 "$f'E' (a unique prefix of --command)" "$f'$E' /dev/null"
+done
+expect 2 "script /dev/null --comm 'E'" "script /dev/null --comm '$E'"
+expect 2 "script in bash -c in bash -c costs no level" "bash -c \"bash -c 'script -q /dev/null setsid -c gh pr create --fill'\""
+expect 2 "watch in bash -c in bash -c costs no level" "bash -c \"bash -c 'watch gh pr merge 5; echo x'\""
 expect 2 "BSD script FILE with a -c of the wrapped command" "script -q /dev/null setsid -c $E"
 expect 2 "BSD script FILE bash -c merge chain" "script -q /dev/null bash -c 'gh pr merge 5; echo x'"
 for f in "script -t -c" "script /dev/null -qc" "script /dev/null -q -c" "script /dev/null --quiet --command" "script -q /dev/null -c"; do

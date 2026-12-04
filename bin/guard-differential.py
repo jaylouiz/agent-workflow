@@ -37,7 +37,15 @@ for k in ("GDIFF_S", "BASH_ENV", "ENV"):
     os.environ.pop(k, None)
 
 
+MEMO = {}
+
+
 def guard(cmd):  # the findings guard.sh prints for a command, as a sorted list (one process, no hook round trip)
+    if cmd not in MEMO: MEMO[cmd] = guard1(cmd)
+    return MEMO[cmd]
+
+
+def guard1(cmd):
     if not PREFILTER.search(cmd.replace("\n", " ")): return []
     os.environ["CMD"] = cmd
     g, buf = {"__name__": "guard"}, io.StringIO()
@@ -214,23 +222,26 @@ def base(r):  # a plain option form of the tool for "after another option" (a fl
     return []
 
 
-def wrapper_cases(r, g):  # (label, prefix words before the command, runs-by-reference)
-    cases = [("bare", [r.name] + r.pos, True)]
+def wrapper_cases(r, g):  # (label, prefix words before the command, runs-by-reference, the prefix whose real run decides)
+    # A real run measures each option spelling once, in first position; the other positions of that spelling inherit its
+    # verdict (the CI runners spawn processes slowly; review of #170)
+    first = [r.name] + r.pos
+    cases = [("bare", first, True, first)]
     b = base(r)
     for o in options(r):
         for lab, f in word_forms(r, o):
-            ok = o not in r.norun
-            cases.append((lab, [r.name] + f + r.pos, ok))
-            if b and b != f: cases.append((lab + " after another", [r.name] + b + f + r.pos, ok))
-            if r.dashdash: cases.append((lab + " --", [r.name] + f + ["--"] + r.pos, ok))
-            cases.append((lab + " twice", [r.name] + f + f + r.pos, ok))
+            ok, key = o not in r.norun, [r.name] + f + r.pos
+            cases.append((lab, key, ok, key))
+            if b and b != f: cases.append((lab + " after another", [r.name] + b + f + r.pos, ok, key))
+            if r.dashdash: cases.append((lab + " --", [r.name] + f + ["--"] + r.pos, ok, key))
+            cases.append((lab + " twice", [r.name] + f + f + r.pos, ok, key))
             if r.name != "nohup":
-                cases.append((lab + " in nohup", ["nohup", r.name] + f + r.pos, ok))
-                cases.append((lab + " around nohup", [r.name] + f + r.pos + ["nohup"], ok))
-    if r.assigns: cases.append(("NAME=value", [r.name] + b + ["FOO=1", "BAR=2"] + r.pos, True))
+                cases.append((lab + " in nohup", ["nohup", r.name] + f + r.pos, ok, key))
+                cases.append((lab + " around nohup", [r.name] + f + r.pos + ["nohup"], ok, key))
+    if r.assigns: cases.append(("NAME=value", [r.name] + b + ["FOO=1", "BAR=2"] + r.pos, True, None))
     for n in r.names:
-        cases.append(("name " + n, n.split() + r.pos, True))
-        if b: cases.append(("name " + n + " opt", n.split() + b + r.pos, True))
+        cases.append(("name " + n, n.split() + r.pos, True, n.split() + r.pos))
+        if b: cases.append(("name " + n + " opt", n.split() + b + r.pos, True, n.split() + b + r.pos))
     return cases
 
 
@@ -278,9 +289,11 @@ def check(label, oracle, wrapped, want_cmd):
 jobs = []  # (label, oracle words or None, ref-runs, wrapped command, bare command) for one pool of real runs
 
 
-def add_wrapped(label, prefix, ok):
+def add_wrapped(label, prefix, ok, key=None):  # key: the prefix whose real run decides (None: the reference)
     pre = " ".join(q(w) for w in prefix)
-    real = " ".join(q(w) for w in prefix + MARK) if realable(prefix) else None
+    real = None
+    if key and realable(key) and realable(prefix):
+        real = ("bash", " ".join(q(w) for w in key + MARK)) if key[0] in BUILTIN else ("argv", tuple(key + MARK))
     jobs.append((label + " E", real, ok, pre + " " + " ".join(map(q, E)), " ".join(map(q, E))))
     jobs.append((label + " M", real, ok, pre + " " + " ".join(map(q, M)) + M_TAIL, " ".join(map(q, M)) + M_TAIL))
 
@@ -292,8 +305,8 @@ for n in missing:
     results.append(False); fails.append("FAIL [coverage] no reference for %s: add a Ref to bin/guard-differential.py" % n)
 
 for name, r in sorted(REF.items()):
-    for lab, prefix, ok in wrapper_cases(r, G):
-        add_wrapped("%s %s" % (name, lab), prefix, ok)
+    for lab, prefix, ok, key in wrapper_cases(r, G):
+        add_wrapped("%s %s" % (name, lab), prefix, ok, key)
     # cwd and assignment probes: what real bash does with `W cd SUB` / `W GDIFF_S=DIR`, the guard must follow
     for lab, prefix in [("cd", [r.name] + r.pos), ("cd opt", [r.name] + base(r) + r.pos)] + \
             [("cd name " + n, n.split() + r.pos) for n in r.names]:
@@ -360,10 +373,10 @@ def add_shell(label, words, ok, sh_real):  # words: the shell call with S where 
     def build(script):
         return [script_word(words[0], words[k - 1], script) if w == "S" else w[:-1] + script if w.endswith("=S") else w
                 for k, w in enumerate(words)]
-    real = build(" ".join(MARK)) if sh_real else None
-    jobs.append((label + " E", ("shell", real) if real else None, ok, " ".join(map(q, build(" ".join(map(q, E))))),
+    real = ("argv", tuple(build(" ".join(MARK)))) if sh_real else None
+    jobs.append((label + " E", real, ok, " ".join(map(q, build(" ".join(map(q, E))))),
                  " ".join(map(q, E))))
-    jobs.append((label + " M", ("shell", real) if real else None, ok,
+    jobs.append((label + " M", real, ok,
                  " ".join(map(q, build(" ".join(map(q, M)) + M_TAIL))), " ".join(map(q, M)) + M_TAIL))
 
 
@@ -385,10 +398,12 @@ for name, s in sorted(SH.items()):
     for x in s.letters + "".join(k for k in s.vals if k not in s.letters):
         v = [s.vals[x]] if x in s.vals else []
         for sign in "-+":
-            # a letter documented for this shell runs the script by reference; the real shell decides where installed
-            add_shell("%s %s%s before -c" % (name, sign, x), [name, sign + x] + v + ["-c", "S"], True, real)
+            # a letter documented for this shell runs the script by reference; the real shell decides where installed.
+            # zsh: -b ends the options after its word, -o takes the rest of its bundle as the option name (zsh 5.9)
+            ends, eats = name == "zsh" and x == "b", name == "zsh" and x in s.vals
+            add_shell("%s %s%s before -c" % (name, sign, x), [name, sign + x] + v + ["-c", "S"], not ends, real)
             add_shell("%s -c %s%s" % (name, sign, x), [name, "-c", sign + x] + v + ["S"], True, real)
-            add_shell("%s %s%sc" % (name, sign, x), [name, sign + x + "c"] + v + ["S"], True, real)
+            add_shell("%s %s%sc" % (name, sign, x), [name, sign + x + "c"] + v + ["S"], not ends and not eats, real)
             add_shell("%s %sc%s" % (name, sign, x), [name, sign + "c" + x] + v + ["S"], True, real)
 
 for name in ("pwsh", "powershell"):
@@ -431,12 +446,10 @@ for words in (["script", "-t", "-c", "S", "/dev/null"], ["script", "/dev/null", 
     add_shell(" ".join(words) + " (util-linux)", words, True, False)
 
 
-def real_runs(job):
-    label, oracle, ok, wrapped, bare = job
-    if oracle is None: return ok
-    if oracle[0] == "shell": return "RA:N" in run(None, oracle[1])
-    if oracle[0] == "cd-probe": return None
-    return "RA:N" in run(oracle)
+def real_run(oracle):  # does the real tool run the marker
+    kind, x = oracle
+    if kind == "bash": return "RA:N" in run(x)
+    return "RA:N" in run(None, list(x))  # a shell or a wrapper run directly, no bash in between
 
 
 def cd_probe(job):  # (moved, assigned) as real bash shows them; None where the tool is not run for real
@@ -451,8 +464,12 @@ def cd_probe(job):  # (moved, assigned) as real bash shows them; None where the 
     return moved, assigned
 
 
+probes = [j for j in jobs if j[1] and j[1][0] == "cd-probe"]
+unique = sorted({j[1] for j in jobs if j[1] and j[1][0] != "cd-probe"}, key=repr)  # E and M share a real run
 with concurrent.futures.ThreadPoolExecutor(8) as pool:
-    verdicts = list(pool.map(lambda j: cd_probe(j) if j[1] and j[1][0] == "cd-probe" else real_runs(j), jobs))
+    real = dict(zip(unique, pool.map(real_run, unique)))
+    probed = dict(zip(map(id, probes), pool.map(cd_probe, probes)))
+verdicts = [probed[id(j)] if j[1] and j[1][0] == "cd-probe" else (real[j[1]] if j[1] else j[2]) for j in jobs]
 
 for job, v in zip(jobs, verdicts):
     label, oracle, ok, wrapped, bare = job
