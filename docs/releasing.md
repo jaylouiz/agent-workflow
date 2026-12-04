@@ -20,9 +20,11 @@ Every change that makes the bump major has an entry under `### Breaking` that sa
 ## While working
 
 Each PR that changes what a user sees adds a line to `## [Unreleased]` in `CHANGELOG.md`, in the section it belongs
-to (`Breaking`, `Added`, `Changed`, `Fixed`, `Removed`). Internal refactors and test changes do not. Parallel PRs
-that each add a line merge without a conflict: `.gitattributes` gives `CHANGELOG.md` git's `union` driver, which keeps
-the added lines of both sides (it can leave a subsection heading twice; step 4 of the release cleans that up).
+to (`Breaking`, `Added`, `Changed`, `Fixed`, `Removed`). Internal refactors and test changes do not. `.gitattributes`
+gives `CHANGELOG.md` git's `union` driver, which keeps the added lines of both sides, so parallel PRs that each add a
+line merge cleanly in a local `git merge` (it can leave a subsection heading twice; step 4 of the release cleans that
+up). GitHub's own merge ignores the driver: two lines added at the same spot show the PR as conflicting there until
+`merge-pr.sh prep` pushes the union-merged head.
 
 ## Supported tool versions
 
