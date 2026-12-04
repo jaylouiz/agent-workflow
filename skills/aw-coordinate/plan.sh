@@ -63,8 +63,10 @@ review_state() { # review_state <body file>: none | unreviewed | open | complete
     END { if (!seen) print "none"; else if (open) print "open"; else if (!by) print "unreviewed"; else print "complete" }
   ' "$1"
 }
+SLUG=$(wf_repo_slug 2>/dev/null) || SLUG="" # this repo, read once: `owner/repo#<n>` of another repo is not ours (#145)
 closes() { # closes <body file> <n>: 0 when a line-leading Closes/Fixes/Resolves names #<n> of this repo
-  wf_pr_closes "$1" | grep -qx "$2" # the one rule, lib.sh (as merge-pr.sh issues_of)
+  # the one rule, lib.sh (as merge-pr.sh issues_of); grep reads it all: a `-q` exit could SIGPIPE the writer (pipefail)
+  wf_pr_closes "$1" "$SLUG" | grep -x -- "$2" >/dev/null
 }
 branch_of() { # branch_of <n>: a stage branch of the issue without a PR (local first, then origin), or nothing
   git for-each-ref --format='%(refname:short)' refs/heads refs/remotes/origin 2>/dev/null |
