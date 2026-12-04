@@ -209,6 +209,8 @@ def request(text, did):
             raise Bad("give `Overview: <link>` or the overview sections in this file, not both.")
         if [(s["n"], s["label"], s["keys"], s["recs"][0]) for s in secs] != [(q["n"], q["label"], [o["key"] for o in q["opts"]], rec(q)["key"]) for q in qs]:
             raise Bad("the question lines and the `### <n>. <label>:` sections do not match (same numbers, labels, letters and ★).")
+    if qs and any(re.search(r"(?i)\blook\b", q["label"]) for q in qs) and not (link or preview) and not (secs and all(s["alts"] for s in secs)):
+        raise Bad("a look choice needs something to look at: an image under every `### <n>. <label>:` section, or `Overview: <link>` / `Preview: <link>` to the round, options comment or hosted preview. Make the screenshots first.")
     out = [f"<!-- decision-request {did} -->"] + [f"<!-- choices {choice_line(q)} -->" for q in qs]
     out += [f"### Decision needed ({did})", question] + ([preview] if preview else [])
     if body:
@@ -216,7 +218,7 @@ def request(text, did):
     if open_q:
         out += ["", open_q, "", "---", f"Answer in a comment here, in your own words; with other decisions on this issue start it with `Decision {did}:`. The run picks it up at its next checkpoint."]
         return "\n".join(out) + "\n"
-    if link or secs:
+    if link or any(s["alts"] for s in secs):  # only claim screenshots that exist
         out += [f"Options with screenshots: {link or 'above in this comment'}"]
     out += [""]
     one = len(qs) == 1
