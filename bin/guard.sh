@@ -234,16 +234,26 @@ def gh_help(s, g):  # gh prints help and runs nothing: a real -h/--help, not a f
 def pr_merge(s):  # gh [-R repo] pr [-R repo] merge …, not a help call
     return gh_cmd(argv(s)) == ("pr", "merge") and not gh_help(s, ("pr", "merge"))
 END = ("fi", "done", "esac", "}", "end")
-SHELLS = ("bash", "sh", "zsh")
-def script(a):  # the script of a `bash|sh|zsh -c` call, else None. Mirrors bash 3.2 / /bin/sh option parsing (#96, #114)
+SHELLS = {"bash": "oO", "sh": "oO", "dash": "o", "zsh": "o"}  # the scanned shells and their option letters that take a value (#116)
+def script(a, sh):  # the script of a `<shell> -c` call, else None. Mirrors the option parsing of each shell, measured in test-guard.sh (#96, #114, #116):
+    # bash, sh (bash 3.2 posix; dash on Linux, which refuses every form where the two differ): every o / O takes its own next word.
+    # dash: o takes the next word; -O and long options are illegal (nothing runs). zsh: O is a plain flag, o takes the rest of its
+    # word when there is one (-oerrexit), else the next word; b ends the options after its word; long options take no value.
+    vals, zsh = SHELLS[sh], sh == "zsh"
     j, c = 1, False  # c: a -c / +c was seen among the options
     while j < len(a):
         t = a[j]
         if t in ("--", "-"): j += 1; break  # end of options: the next word is the script (with -c), else a script file
-        if re.fullmatch(r"[-+][A-Za-z]+", t):  # a short bundle: every o / O in it takes its own next word (-oe, -eo, -ooe x y, -Oe, +Oo), c may sit anywhere in it (-co, -oc)
-            c = c or "c" in t[1:]
-            j += 1 + sum(k in "oO" for k in t[1:])
-        elif t.startswith("--"): j += 2 if t in ("--rcfile", "--init-file") else 1  # bash long options before -c (--norc, --login, --rcfile FILE)
+        if re.fullmatch(r"[-+][A-Za-z]+", t):  # a short bundle (-oe, -eo, -ooe x y, +Oo), c may sit anywhere in it (-co, -oc)
+            j, end = j + 1, False
+            for k in range(1, len(t)):
+                if t[k] == "c": c = True
+                elif t[k] == "b" and zsh: end = True
+                elif t[k] in vals:
+                    if zsh and k < len(t) - 1: break  # zsh: the rest of the word is the option name
+                    j += 1
+            if end: break
+        elif t.startswith("--"): j += 2 if sh in ("bash", "sh") and t in ("--rcfile", "--init-file") else 1  # long options before -c (--norc, --login, --rcfile FILE)
         else: break
     return a[j] if c and j < len(a) else None  # a missing value or script: the shell errors out, nothing runs
 def merge_scan(text, depth=0):  # (has a real `gh pr merge`, another command follows one in the same call)
@@ -259,8 +269,8 @@ def merge_scan(text, depth=0):  # (has a real `gh pr merge`, another command fol
         found = False
         if exe == "gh" and pr_merge(s):
             found = True
-        elif exe in SHELLS and depth < 2 and script(argv(s)) is not None:  # bash -c '…', bash -lc '…', bash -c -- '…'
-            h, chained = merge_scan(script(argv(s)), depth + 1)
+        elif exe in SHELLS and depth < 2 and script(argv(s), exe) is not None:  # bash -c '…', bash -lc '…', bash -c -- '…'
+            h, chained = merge_scan(script(argv(s), exe), depth + 1)
             if chained: return True, True
             found = h
         if found:
@@ -352,8 +362,8 @@ def findings(segs, seps, env=None, cwd="", depth=0):
             yield "check-wait\tnone\t-\t"
         elif exe == "orca" and s[1:2] == ["orchestration"] and sep == "&" and s[2:3] == ["ask"]:
             yield "trailing-amp\tnone\t-\t"
-        elif exe in SHELLS and depth < 2 and script(a) is not None:  # bash -c '…': the wrapped calls are checked as if written here (#96)
-            try: inner = clean_split(script(a))
+        elif exe in SHELLS and depth < 2 and script(a, exe) is not None:  # bash -c '…': the wrapped calls are checked as if written here (#96)
+            try: inner = clean_split(script(a, exe))
             except ValueError: yield "unparsable\tnone\t-\t"
             else:
                 for f in findings(*inner, env=dict(env), cwd=cwd, depth=depth + 1): yield f  # a copy: the script sees the outer assignments and cwd

@@ -682,6 +682,73 @@ expect 0 "bash script file" "bash script.sh gh pr create"
 expect 0 "bash -c with no script" "bash -c"
 expect 2 "bash -c then a direct bad call" "bash -c 'echo hi'; gh issue edit 1 --body-file $T/empty.md"
 
+# #116: option rules per shell. `real` pins what the shell itself does with a form (S = the script), so each guard case
+# below rests on measured behaviour; skipped when the shell is missing. The guard must find the word a shell runs; a
+# form the shell refuses may parse any way (fail closed).
+real() { # real <yes|no> <shell> <args…>
+  local want=$1 sh=$2 a=() w out got; shift 2
+  command -v "$sh" >/dev/null || return 0
+  for w in "$@"; do if [ "$w" = S ]; then a+=("printf %s:%s RA N"); else a+=("$w"); fi; done
+  out=$(cd "$T" && ZDOTDIR=$T "$sh" "${a[@]}" </dev/null 2>&1); n=$((n + 1))
+  case $out in *RA:N*) got=yes ;; *) got=no ;; esac
+  [ "$got" = "$want" ] || { fail=$((fail + 1)); echo "FAIL [real: $sh $*] want runs=$want: $out"; }
+}
+E="gh issue edit 1 --body-file $T/empty.md"
+# zsh: -O / +O are plain flags
+real yes zsh -c -O S; real yes zsh -cO S; real yes zsh -Oc S; real yes zsh -c +O S; real yes zsh -O -c S
+expect 2 "zsh -c -O: -O is a plain flag in zsh" "zsh -c -O '$E'"
+expect 2 "zsh -cO: O after c in a bundle" "zsh -cO '$E'"
+expect 2 "zsh -Oc: O before c in a bundle" "zsh -Oc '$E'"
+expect 2 "zsh -c +O" "zsh -c +O '$E'"
+expect 2 "zsh -O -c: -O before -c" "zsh -O -c '$E'"
+expect 2 "/bin/zsh -c -O" "/bin/zsh -c -O '$E'"
+expect 2 "merge in zsh -c -O, chained" "zsh -c -O 'gh pr merge 5; echo x'"
+expect 2 "merge in zsh -c +O, chained" "zsh -c +O 'gh pr merge 5; echo x'"
+expect 0 "good body in zsh -c -O" "zsh -c -O 'gh issue edit 1 --body-file $T/plain.md'"
+expect 0 "zsh -c -O extglob: zsh runs extglob, not the gh call" "zsh -c -O extglob '$E'"
+# zsh: -o / +o take the rest of their word, else the next word
+real yes zsh -c -oerrexit S; real yes zsh -c -eoerrexit S; real yes zsh -c -o errexit S; real yes zsh -co errexit S
+real yes zsh -c +o errexit S; real yes zsh -c -eo errexit S; real yes zsh -c +Oo errexit S; real no zsh -c -oe errexit S
+expect 2 "zsh -c -oerrexit: value in the same word" "zsh -c -oerrexit '$E'"
+expect 2 "zsh -c -eoerrexit: value after e o" "zsh -c -eoerrexit '$E'"
+expect 2 "zsh -c -o errexit" "zsh -c -o errexit '$E'"
+expect 2 "zsh -co errexit: o last in the bundle takes the next word" "zsh -co errexit '$E'"
+expect 2 "zsh -c +o errexit" "zsh -c +o errexit '$E'"
+expect 2 "zsh -c -eo errexit" "zsh -c -eo errexit '$E'"
+expect 2 "zsh -c +Oo errexit: plain O, then o" "zsh -c +Oo errexit '$E'"
+expect 2 "merge in zsh -c -oerrexit, chained" "zsh -c -oerrexit 'gh pr merge 5; echo x'"
+expect 0 "zsh -c -o with no value: no crash" "zsh -c -o"
+expect 2 "a bad call before a value-starved zsh -c -o" "gh pr create --title x; zsh -c -o"
+# zsh: -b ends option processing after its word; long options take no value
+real yes zsh -c -b S; real yes zsh -cb S; real yes zsh --emacs -c S; real no zsh -c -b -e S
+real yes zsh -c -bo errexit S; real no zsh -c +b -e S
+expect 2 "zsh -c -bo errexit: o in the -b word still takes the next word" "zsh -c -bo errexit '$E'"
+expect 0 "zsh -c +b -e: +b ends the options too" "zsh -c +b -e '$E'"
+expect 2 "zsh -c -b" "zsh -c -b '$E'"
+expect 2 "zsh -cb" "zsh -cb '$E'"
+expect 0 "zsh -c -b -e: -e is the script after -b" "zsh -c -b -e '$E'"
+expect 2 "zsh --emacs -c: a long option takes no value" "zsh --emacs -c '$E'"
+# dash: scanned like bash; o takes the next word, -O and long options are illegal
+real yes dash -c S; real yes dash -c -o errexit S; real yes dash -co errexit S; real yes dash -c -oe errexit S
+real no dash -c -O S; real no dash -c -O extglob S
+expect 2 "dash -c" "dash -c '$E'"
+expect 2 "/bin/dash -c" "/bin/dash -c '$E'"
+expect 2 "dash -c -o errexit" "dash -c -o errexit '$E'"
+expect 2 "dash -co errexit" "dash -co errexit '$E'"
+expect 2 "dash -c -oe errexit" "dash -c -oe errexit '$E'"
+expect 2 "merge in dash -c, chained" "dash -c 'gh pr merge 5; echo x'"
+expect 0 "good body in dash -c" "dash -c 'gh issue edit 1 --body-file $T/plain.md'"
+expect 0 "dash -c -o with no value: no crash" "dash -c -o"
+# bash and sh keep their rules: every o / O takes the next word
+real yes bash -c -O extglob S; real yes bash -cO extglob S; real yes bash -Oc extglob S; real yes bash -c +O extglob S
+real no bash -c -O S; real no bash -cO S
+expect 2 "sh -cO extglob" "sh -cO extglob '$E'"
+expect 2 "bash -Oc extglob" "bash -Oc extglob '$E'"
+expect 2 "sh -c +O extglob" "sh -c +O extglob '$E'"
+expect 0 "bash -c -O: bash takes the script as -O's value, nothing runs" "bash -c -O '$E'"
+expect 0 "bash -cO: the same in a bundle" "bash -cO '$E'"
+expect 0 "an unknown shell is not scanned" "ksh -c '$E'"
+
 # #97: an inline body that is one $(cat file) / $(<file) is checked like --body-file, failing closed
 expect 2 "issue edit \$(cat empty)" "gh issue edit 1 --body \"\$(cat $T/empty.md)\""
 expect 2 "issue edit \$(cat blank)" "gh issue edit 1 --body \"\$(cat $T/blank.md)\""
