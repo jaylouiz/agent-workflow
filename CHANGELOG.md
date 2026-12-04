@@ -9,6 +9,7 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ### Changed
 
+- The coordination rules run `merge-pr.sh prep` of a long-verify repo with `run_in_background` (watched with Monitor), since a foreground call at the 600000 ms timeout moves to the background anyway.
 - A design round's local preview stays up between rounds: `decide.sh resolve` no longer stops it (it runs until the issue leaves Design or closes), design rounds run on a worktree the coordinator makes with `orca worktree create`, and a port another program took after it was handed out is never stopped (`spec.sh swap-port` gives the worker a fresh one, `proto-serve.sh port` moves a taken preview port) (#177).
 - The lead worker runs `merge-pr.sh review-check` on the pushed PR body before it reports READY, so a missing `## Review` section no longer reaches the coordinator.
 
