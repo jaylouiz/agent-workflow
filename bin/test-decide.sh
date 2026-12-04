@@ -143,13 +143,19 @@ thread "$T/needs.json" 'rec D2' 'req D3' 'D2: change it'
 eq "followup D2 targets the challenged record" "$(head -1 "$T/posted")" "<!-- decision-followup D2 -->"
 : >"$T/posted"; bash "$D" answer 7 "B" D3
 eq "answer D3 targets the named request" "$(head -1 "$T/posted")" "<!-- decision-answer D3 -->"
-# resolve stops the issue's prototype server (nothing registered: no-op)
+# resolve keeps the issue's prototype server: the owner looks at it while the next round runs (#177)
 PS=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'); mkdir -p "$T/ps-wt"
-DUMMY_SERVER="$DIR/dummy-server.py" WF_PROTO_CMD='python3 "$DUMMY_SERVER" "$PORT"' bash "$DIR/proto-serve.sh" start 7 "$T/ps-wt" "$PS" >/dev/null 2>&1
-eq "prototype server is up before resolve" "$([ -n "$(lsof -nP -tiTCP:"$PS" -sTCP:LISTEN 2>/dev/null)" ] && echo up)" up
-: >"$T/posted"; bash "$D" resolve 7 "go" D3 >/dev/null 2>&1
-eq "resolve stops the issue's prototype server" "$(lsof -nP -tiTCP:"$PS" -sTCP:LISTEN 2>/dev/null)" ""
-eq "resolve unregisters it" "$(grep -c . "$WF_PROTO_DIR/servers.tsv")" 0
+psstart() { DUMMY_SERVER="$DIR/dummy-server.py" WF_PROTO_CMD='python3 "$DUMMY_SERVER" "$PORT"' bash "$DIR/proto-serve.sh" start 7 "$T/ps-wt" "$PS" 2>&1; }
+psstart >/dev/null
+pspid=$(lsof -nP -tiTCP:"$PS" -sTCP:LISTEN 2>/dev/null | head -1)
+eq "prototype server is up before resolve" "$([ -n "$pspid" ] && echo up)" up
+: >"$T/posted"; rout=$(bash "$D" resolve 7 "go" D3 2>&1)
+eq "resolve keeps the issue's prototype server" "$(lsof -nP -tiTCP:"$PS" -sTCP:LISTEN 2>/dev/null | head -1)" "$pspid"
+eq "resolve keeps it registered" "$(grep -c . "$WF_PROTO_DIR/servers.tsv")" 1
+eq "resolve says nothing about the server" "$(printf '%s' "$rout" | grep -ci 'prototype\|server')" 0
+eq "the next round's start adopts it (no restart)" "$(psstart | grep -c 'already running')" 1
+eq "adopted: same server" "$(lsof -nP -tiTCP:"$PS" -sTCP:LISTEN 2>/dev/null | head -1)" "$pspid"
+bash "$DIR/proto-serve.sh" stop 7 >/dev/null 2>&1
 
 eq "a bad decision id is refused" "$(rc bash "$D" resolve 7 go x2)" 64
 eq "an unknown decision id is refused" "$(rc bash "$D" resolve 7 go D99)" 64

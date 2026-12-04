@@ -10,12 +10,15 @@
 #            of the lead, in the lead's worktree, reporting to the lead); reserves no port] [--port <p>: use the lead's port, reserve nothing]
 #           sprint = a sprint build of <issue> into the integration branch; harden = the hardening run of sprint tracker <issue>,
 #           needs --branch <the integration branch> (reference/sprint.md)
-#   spec.sh release-port <port> --ledger <dir>     drop a reservation when its worker settled (the dir must exist; says so on stderr when the port was not reserved there)
+#   spec.sh release-port <port> --ledger <dir>     drop a reservation when its worker settled, with the ports swapped from it (the dir must exist; says so on stderr when the port was not reserved there)
+#   spec.sh swap-port <port> --ledger <dir>        a worker's reserved <port> is held by a process outside its worktree (a listener that came up
+#                                                  after assignment): reserve the next free port under the same tag (`swap-of <first port>`) and print
+#                                                  it; the old line stays (its holder keeps it). Exit 3 no free port, 64 not reserved there.
 #
 # Assigns the first port in the project's WF_PORTS (.claude/issue-workflow.sh) that is neither listening nor
 # reserved in <ledger>/ports, records it there ("<port> #<n> <stage>") and ends the spec with `PORT=<port>`.
 # Pass --no-port only for stages that start no dev server (delta-review, or a review of a PR with no UI or layout change); a review of a UI or page-layout PR keeps its port so the reviewer can render findings.
-# Reserve and release run under one lock (<ledger>/ports.lock), so parallel settles and starts keep the file right.
+# Reserve, swap and release run under one lock (<ledger>/ports.lock), so parallel settles and starts keep the file right.
 # Exit: 3 no free port, 64 usage.
 set -uo pipefail
 DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -25,7 +28,7 @@ BIN="$DIR/../../bin" # the shared scripts (lib.sh, decide.sh, proto-serve.sh)
 die() { echo "spec.sh: $*" >&2; exit 64; }
 
 stage=${1:-}; n=${2:-}
-[ -n "$stage" ] && [ -n "$n" ] || { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 64; }
+[ -n "$stage" ] && [ -n "$n" ] || { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 64; }
 shift 2
 tier="Standard - default"; model=""; branch=""; pr=""; wt=""; ledger=""; extra=""; want_port=1; interactive=0; batch=""; runner=orca; helper=0; given_port=""; repo_arg=""
 while [ $# -gt 0 ]; do
@@ -50,7 +53,8 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$ledger" ] || die "--ledger <run ledger dir> is required (ledger.sh dir <run_id>)"
 # a release never creates the ledger: a wrong or relative --ledger (the caller's cwd is another repo) would free nothing in a stray dir
-[ "$stage" != release-port ] || [ -d "$ledger" ] || die "release-port: ledger dir $ledger does not exist (pass the run's absolute ledger path)"
+case "$stage" in release-port|swap-port) [ -d "$ledger" ] || die "$stage: ledger dir $ledger does not exist (pass the run's absolute ledger path)"
+  case "$n" in *[!0-9]*) die "$stage: not a port: $n" ;; esac ;; esac
 mkdir -p "$ledger"; touch "$ledger/ports"
 # absolute: a worker in a worktree has .git as a file, so a relative .git/agent-ledgers path breaks there
 ledger=$(cd "$ledger" && pwd -P)
@@ -85,12 +89,28 @@ unlock_ports() { [ $HELD = 0 ] || rm -f "$LOCK"; HELD=0; }
 if [ "$stage" = release-port ]; then
   lock_ports
   PTMP=$(mktemp "$ledger/ports.XXXXXX")
-  if grep -q "^$n " "$ledger/ports"; then
-    grep -v "^$n " "$ledger/ports" >"$PTMP"; mv "$PTMP" "$ledger/ports"; PTMP=""; echo "freed: $n"
+  if grep -q "^$n " "$ledger/ports"; then # the port and the ports swapped from it (swap-port, #177)
+    awk -v p="$n" '$1 != p && !($(NF - 1) == "swap-of" && $NF == p)' "$ledger/ports" >"$PTMP"; mv "$PTMP" "$ledger/ports"; PTMP=""; echo "freed: $n"
   else
     echo "spec.sh: release-port: no reservation for port $n in $ledger/ports (nothing freed)" >&2
   fi
   unlock_ports; exit 0
+fi
+free_ports() { # the ports of WF_PORTS nothing listens on (slow probes: run outside the lock)
+  local lo=${WF_PORTS%-*} hi=${WF_PORTS#*-} p
+  for ((p = lo; p <= hi; p++)); do lsof -ti "tcp:$p" -sTCP:LISTEN >/dev/null 2>&1 || echo "$p"; done
+}
+if [ "$stage" = swap-port ]; then # a reserved port a foreign process took after assignment: never stop it, take a fresh one
+  grep -q "^$n " "$ledger/ports" || die "swap-port: no reservation for port $n in $ledger/ports (nothing changed)"
+  wf_load; free=$(free_ports)
+  lock_ports
+  line=$(grep "^$n " "$ledger/ports" | head -1)
+  [ -n "$line" ] || { unlock_ports; die "swap-port: no reservation for port $n in $ledger/ports (nothing changed)"; }
+  case "$line" in *" swap-of "*) root=${line##* swap-of }; tag=${line#* }; tag=${tag% swap-of *} ;; *) root=$n; tag=${line#* } ;; esac
+  for p in $free; do grep -q "^$p " "$ledger/ports" && continue; port=$p; break; done
+  [ -n "${port:-}" ] || { unlock_ports; echo "spec.sh: swap-port: no free port in $WF_PORTS (reservations: $ledger/ports)" >&2; exit 3; }
+  echo "$port $tag swap-of $root" >>"$ledger/ports"
+  unlock_ports; echo "$port"; exit 0
 fi
 case "$stage" in lead|sprint|harden|design|review|delta-review|fix) ;; *) die "unknown stage '$stage'" ;; esac
 [ -z "$batch" ] || case "$stage" in lead|sprint) ;; *) die "--batch is for the lead and sprint stages only" ;; esac
@@ -113,10 +133,7 @@ wf_load
 if [ -z "$model" ]; then case $stage in review|delta-review) model=$WF_MODEL_STRONG ;; *) model=$WF_MODEL_DEFAULT ;; esac; fi
 port=$given_port
 if [ "$want_port" = 1 ]; then
-  lo=${WF_PORTS%-*}; hi=${WF_PORTS#*-}
-  free=""; for ((p = lo; p <= hi; p++)); do # the slow probes run outside the lock; the lock covers only check and append
-    lsof -ti "tcp:$p" -sTCP:LISTEN >/dev/null 2>&1 || free="$free $p"
-  done
+  free=$(free_ports) # the slow probes run outside the lock; the lock covers only check and append
   lock_ports
   for p in $free; do
     grep -q "^$p " "$ledger/ports" && continue

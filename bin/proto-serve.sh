@@ -11,17 +11,19 @@
 #        port; exit 1 when the server died at once (the log tail is printed) or came up on another port than <port>
 #        (stopped, not registered: the start command ignores the port).
 #   proto-serve.sh port <n>                     the preview port for issue <n>: the one it already has, else the first
-#                                               free one of WF_PROTO_PORTS (3111-3119), reserved at once (exit 3: none free)
+#                                               free one of WF_PROTO_PORTS (3111-3119), reserved at once (exit 3: none free);
+#                                               a reserved, not started port that another program now listens on moves on
 #   proto-serve.sh stop <n>                     drop issue <n> from its server; the last issue stops and unregisters it
 #   proto-serve.sh list                         issue(s), port, state, pid, worktree
-#   proto-serve.sh prune [--dry-run]            stop the servers of issues that are closed or no longer carry
-#                                               `needs-decision` (merge-pr.sh sweep runs it); a gh failure keeps them
+#   proto-serve.sh prune [--dry-run]            stop the servers of issues that are closed or have left Design (neither
+#                                               `needs-decision` nor `needs-design`; merge-pr.sh sweep runs it); a gh failure keeps them
 #   proto-serve.sh hosted <branch>              the hosted preview URL of a pushed proto branch, from the project's
 #                                               `wf_proto_preview_url` (waits while it builds); exit 2: none, use the local link
 #   proto-serve.sh unhost <branch>              remove that hosted preview (`wf_proto_preview_delete`; sweep.sh runs it
 #                                               with the branch); a project without one has nothing to remove
 #
-# A port from `port` is only reserved (worktree `-`): `start` fills it in, `prune` frees it once the issue is closed or leaves design.
+# A port from `port` is only reserved (worktree `-`): `start` fills it in. A server lives from the round's park until the
+# issue leaves Design or closes (`prune`); `decide.sh resolve` leaves it up, so the owner keeps the preview between rounds.
 # State: $WF_PROTO_DIR (default ~/.claude/proto-serve): servers.tsv (issues, repo, port, worktree, pid) and a log per
 # server (<first issue>.log). WF_PROTO_CMD is a setting of the project's .claude/issue-workflow.sh (an exported value
 # wins; tests use a dummy server): for a dev server that does not read PORT, e.g. `npm --prefix ui run dev -- --port {port}`.
@@ -128,7 +130,7 @@ cmd_start() {
   fi
   if [ -n "$(listener "$port")" ]; then # a server already runs there: register it as is (a fresh start would fight for the port)
     pid=$(listener "$port")
-    in_wt "$pid" "$wt" || { echo "proto-serve: port $port is used by another program (pid $pid, not running in $wt): pick another port" >&2; return 1; }
+    in_wt "$pid" "$wt" || { echo "proto-serve: port $port is used by another program (pid $pid, not running in $wt); never stop it: \`proto-serve.sh stop ${issues%%,*}\`, then \`proto-serve.sh port ${issues%%,*}\` for a free one" >&2; return 1; }
     if [ -n "$cur" ] && [ "$(echo "$cur" | cut -f4)" = "$wt" ]; then pid=$(echo "$cur" | cut -f5); alive "$pid" || pid=$(listener "$port"); fi
     reg_put "$issues" "$repo" "$port" "$wt" "$pid"
     echo "serving #$issues on port $port (already running, pid $pid, registered)"; return 0
@@ -152,13 +154,17 @@ cmd_start() {
 
 cmd_port() {
   [ $# -eq 1 ] && [[ $1 =~ ^[0-9]+$ ]] || die "usage: port <n>"
-  local here p lo hi issues repo port wt pid
+  local here p lo hi issues repo port wt pid moved=""
   here=$(wf_repo_slug 2>/dev/null) || here=""
   if [ -s "$REG" ]; then
     while IFS="$TAB" read -r issues repo port wt pid; do
-      case ",$issues," in *",$1,"*) [ -z "$here" ] || [ "$repo" = - ] || [ "$here" = "$repo" ] || continue; echo "$port"; return 0 ;; esac
+      case ",$issues," in *",$1,"*) [ -z "$here" ] || [ "$repo" = - ] || [ "$here" = "$repo" ] || continue
+        # only reserved, not started: a listener there now is someone else's (it came up after `port`, #177); move on
+        if [ "$wt" = - ] && [ "$issues" = "$1" ] && [ -n "$(listener "$port")" ]; then moved=$port; break; fi
+        echo "$port"; return 0 ;; esac
     done <"$REG"
   fi
+  [ -z "$moved" ] || { reg_drop "$moved"; echo "proto-serve: port $moved of #$1 is now used by another program: moved to a free one" >&2; }
   wf_load; lo=${WF_PROTO_PORTS%-*}; hi=${WF_PROTO_PORTS#*-}
   for ((p = lo; p <= hi; p++)); do
     awk -F'\t' -v p="$p" '$3 == p {f = 1} END {exit !f}' "$REG" 2>/dev/null && continue
@@ -205,21 +211,21 @@ cmd_prune() {
     [ -n "$port" ] || continue
     live=""
     for n in ${issues//,/ }; do
-      # waiting = open with `needs-decision` (a reserved port also while `needs-design`); an issue gh cannot read counts as waiting
+      # live = open with `needs-decision` or `needs-design` (in Design, between rounds too); an issue gh cannot read counts as live
       if st=$(gh issue view "$n" $([ "$repo" = - ] || echo "-R $repo") --json state,labels --jq '.state + (if any(.labels[]; .name == "needs-decision") then " waiting" else "" end) + (if any(.labels[]; .name == "needs-design") then " design" else "" end)' 2>/dev/null); then
         case " $st " in
           *" OPEN "*) case " $st " in
             *" waiting "*) live="${live:+$live,}$n" ;;
-            *" design "*) [ "$wt" != - ] || live="${live:+$live,}$n" ;;
+            *" design "*) live="${live:+$live,}$n" ;; # still in Design: the owner looks at it between rounds (#177)
           esac ;;
         esac
       else live="${live:+$live,}$n"; fi
     done
     [ "$live" != "$issues" ] || continue
     if [ -z "$live" ]; then
-      if [ $dry = 1 ]; then echo "would stop the server for #$issues (port $port): no longer waiting"; continue; fi
-      if [ "$wt" = - ]; then reg_drop "$port"; echo "released port $port of #$issues: no longer waiting"
-      elif kill_server "$port" "$pid" "$wt"; then reg_drop "$port"; echo "stopped the server for #$issues (port $port): no longer waiting"
+      if [ $dry = 1 ]; then echo "would stop the server for #$issues (port $port): no longer in Design"; continue; fi
+      if [ "$wt" = - ]; then reg_drop "$port"; echo "released port $port of #$issues: no longer in Design"
+      elif kill_server "$port" "$pid" "$wt"; then reg_drop "$port"; echo "stopped the server for #$issues (port $port): no longer in Design"
       else echo "proto-serve: could not stop the server on port $port" >&2; fi
     elif [ $dry = 0 ]; then
       reg_put "$live" "$repo" "$port" "$wt" "$pid"; echo "server on port $port keeps #$live"
