@@ -7,6 +7,8 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-04
+
 ### Changed
 
 - The coordination rules run `merge-pr.sh prep` of a long-verify repo as a background command that is awaited, never a foreground call that outruns its timeout.
