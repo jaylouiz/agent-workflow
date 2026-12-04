@@ -50,17 +50,18 @@ check "release drops reservation" '! grep -q "^$p1 " "$T/ledger/ports"'
 
 # #146: a coordinator settles several workers in one turn, so releases (and reserves) run in parallel: nothing may stay
 PL="$T/pl"; mkdir -p "$PL"; bad=0
+diag() { echo "      round $round: ports=[$(tr '\n' ';' <"$PL/ports")] err=[$(head -c 300 "$PL/err" 2>/dev/null | tr '\n' ';')] dir=[$(ls -A "$PL" | tr '\n' ' ')]" >&2; }
 for round in 1 2 3 4 5 6 7 8 9 10; do
   : >"$PL/ports"; for p in 39301 39302 39303 39304 39305 39306; do echo "$p #1 lead" >>"$PL/ports"; done
   for p in 39301 39302 39303 39304 39305 39306; do bash "$DIR/spec.sh" release-port $p --ledger "$PL" 2>>"$PL/err" & done; wait
-  [ ! -s "$PL/ports" ] && [ ! -s "$PL/err" ] || bad=$((bad + 1)); : >"$PL/err"
+  [ ! -s "$PL/ports" ] && [ ! -s "$PL/err" ] || { bad=$((bad + 1)); diag; }; : >"$PL/err"
 done
 check "parallel release-port: 10 rounds of 6 leave nothing and print no error" '[ $bad = 0 ]'
 check "release leaves no lock or tmp file behind" '[ ! -e "$PL/ports.lock" ] && [ -z "$(ls "$PL" | grep "^ports\." )" ]'
 : >"$PL/ports"; bad=0
 for round in 1 2 3 4 5; do
   : >"$PL/ports"; for i in 1 2 3 4; do WF_PORTS=39201-39208 bash "$DIR/spec.sh" lead 5$i --ledger "$PL" >/dev/null 2>&1 & done; wait
-  [ "$(awk '{print $1}' "$PL/ports" | sort -u | wc -l | tr -d ' ')" = 4 ] || bad=$((bad + 1))
+  [ "$(awk '{print $1}' "$PL/ports" | sort -u | wc -l | tr -d ' ')" = 4 ] || { bad=$((bad + 1)); diag; }
 done
 check "parallel reserves hand out distinct ports" '[ $bad = 0 ]'
 printf '39301 #1 lead\n' >"$PL/ports"; err=$(bash "$DIR/spec.sh" release-port 39399 --ledger "$PL" 2>&1 >/dev/null); rc=$?
@@ -76,7 +77,7 @@ for round in 1 2 3 4 5; do
   rm -rf "$PL/ports.lock" "$PL/ports.lock.take"; mkdir "$PL/ports.lock"; echo 999999 >"$PL/ports.lock/pid"
   : >"$PL/ports"; for p in 39301 39302 39303 39304 39305 39306; do echo "$p #1 lead" >>"$PL/ports"; done
   for p in 39301 39302 39303 39304 39305 39306; do bash "$DIR/spec.sh" release-port $p --ledger "$PL" 2>>"$PL/err" >/dev/null & done; wait
-  [ ! -s "$PL/ports" ] && [ ! -s "$PL/err" ] && [ ! -e "$PL/ports.lock" ] || bad=$((bad + 1)); : >"$PL/err"
+  [ ! -s "$PL/ports" ] && [ ! -s "$PL/err" ] && [ ! -e "$PL/ports.lock" ] || { bad=$((bad + 1)); diag; }; : >"$PL/err"
 done
 check "parallel waiters against a dead holder's lock: all freed, no error, lock gone" '[ $bad = 0 ]'
 # a waiter that gives up after the timeout goes on without the lock and never removes the live holder's lock
