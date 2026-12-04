@@ -1,6 +1,6 @@
 # issue-workflow profile: agent-workflow
 
-<!-- profile-template: 1 -->
+<!-- profile-template: 2 -->
 <!-- Facts the code cannot tell. Executable facts: `.claude/issue-workflow.sh`. Method: README.md; vocabulary: docs/vocabulary.md.
      No UI here (shell scripts and Markdown), so there is no Design quality, Pattern check, Design feedback, Screenshots,
      Prototype, Canvas or Components section: those steps do not apply. -->
@@ -50,7 +50,7 @@
 - runner: Orca; max workers: the default 3 (`WF_MAX_WORKERS`)
 - executable facts: `.claude/issue-workflow.sh` (risk globs, verify via `test.sh`, after-merge); no build, deploy check or PR-body check
 - merge gate: no pre-merge hook; CI as under "Verification". `merge-pr.sh prep` runs `wf_verify`; `merge-pr.sh after` fast-forwards the main checkout and reruns `install.sh` when `skills/*` dirs or `install.sh` changed.
-- release: `docs/releasing.md` says when one is due; the generic run-end step of `/aw-coordinate` applies (`bin/release.sh`, the user's go).
+- release: `docs/releasing.md` says when one is due; the generic run-end step of `/aw-coordinate` applies: when `## [Unreleased]` has entries, `bin/release.sh --dry-run` and a question in the final report; the release itself only on the user's go.
 
 ## Retro
 

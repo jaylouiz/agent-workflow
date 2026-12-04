@@ -1,6 +1,6 @@
 # issue-workflow profile: <project>
 
-<!-- profile-template: 1 -->
+<!-- profile-template: 2 -->
 
 <!-- Read by the agent-workflow skills; /aw-setup writes and updates it. Project facts only
      (docs/vocabulary.md "Generic vs project"): reference CLAUDE.md instead of copying it; delete a section that does not apply (a missing

@@ -7,7 +7,7 @@ pointer is followed only when the step needs it. Derived from the "the profile's
 | Stage | Sections it reads |
 |---|---|
 | Design | Labels, Sources, Jobs, Design quality, Copy, Default ACs, Screenshots, Prototype, Pattern check, Design feedback, Canvas, Risk areas, Decisions |
-| Specify | Sources, Jobs, Risk areas, Default ACs, Screenshots, Verification (sizing), Decisions |
+| Specify | Sources, Jobs, Risk areas, Default ACs, Screenshots, Verification (sizing, fast checks), Decisions |
 | Build | Branches, Components, Design quality, Pattern check, Design feedback, Copy (Build line), Screenshots, Verification, Pull requests, Evals, Sprint (a sprint build or hardening only) |
 | Orchestrate | Labels, Orchestration, Decisions, Pull requests, Risk areas, Design quality, Sprint (a sprint run only) |
 | Inbox | Labels |
