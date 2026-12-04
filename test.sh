@@ -14,7 +14,7 @@ fail_fast=0
 for a in "$@"; do
   case "$a" in
     --fail-fast) fail_fast=1 ;;
-    -h | --help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n "2,11p" "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "test.sh: unknown argument: $a" >&2; exit 64 ;;
   esac
 done
@@ -25,7 +25,7 @@ if [ "${TEST_ONE:-}" ]; then
   s=$SECONDS; one=$TEST_ONE; out=$TEST_OUT
   unset TEST_ONE TEST_OUT TEST_JOBS  # a suite that runs test.sh itself (a fixture) must not inherit the worker mode
   bash "$one" >"$out.out" 2>&1; echo $? >"$out.rc"
-  echo $((SECONDS - s)) >"$out.sec"
+  echo $((SECONDS - s)) >"$out.sec.tmp"; mv "$out.sec.tmp" "$out.sec"
   exit 0
 fi
 
@@ -44,7 +44,9 @@ if [ "$jobs" -gt 1 ]; then  # workers in the background; the loop below prints e
   for f in $suites; do i=$((i + 1)); printf '%s %s\n' "$i" "$f"; done >"$R/list"
   TEST_REPO=$PWD xargs -P "$jobs" -L 1 sh -c 'TEST_OUT="$0/$1" TEST_ONE="$2" exec bash "$TEST_REPO/test.sh"' "$R" <"$R/list" >/dev/null &
   xpid=$!
-  trap 'kill "$xpid" 2>/dev/null; rm -rf "$R"; exit 130' INT TERM
+  # background jobs of a non-interactive shell ignore SIGINT: stop xargs and every suite below it by hand
+  tree() { echo "$1"; for c in $(pgrep -P "$1" 2>/dev/null); do tree "$c"; done; }
+  trap 'kill $(tree "$xpid") 2>/dev/null; rm -rf "$R"; exit 130' INT TERM
 fi
 for f in $suites; do
   n=$((n + 1))
