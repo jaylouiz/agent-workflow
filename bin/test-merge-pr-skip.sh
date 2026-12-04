@@ -43,11 +43,11 @@ remote() { git -C "$R/origin.git" rev-parse refs/heads/feat/7-x; }
 has() { printf '%s\n' "$out" | grep -c -- "$1"; }
 pass='[{"name":"test","bucket":"pass"}]'
 
-# 1. disjoint base change (a new file plus a union-merged CHANGELOG line): merged and verified locally, nothing pushed
-main_commit eval 'echo c >c; printf "# Changelog\n\n## [Unreleased]\n\n- base line\n- old line\n" >CHANGELOG.md'
+# 1. disjoint base change (a new file): merged and verified locally, nothing pushed
+main_commit eval 'echo c >c'
 printf '%s' "$pass" >"$T/checks"; head0=$(remote); prep
 eq "skip: ready on the pushed head's passing CI" "$rc:$(has '^ready: gh pr merge 7 --merge$')" "0:1"
-eq "skip: the reason is printed, union file named" "$(has "^skip CI round: origin/main touched none of the PR's files (2 base file(s); union-merged: CHANGELOG.md): merged tree verified locally, not pushed; GitHub merges head ${head0:0:7}, whose CI decides$")" 1
+eq "skip: the reason is printed" "$(has "^skip CI round: origin/main touched none of the PR's files (1 base file(s)): merged tree verified locally, not pushed; GitHub merges head ${head0:0:7}, whose CI decides$")" 1
 eq "skip: verify ran on the merged tree (base file c present)" "$(printf '%s\n' "$out" | grep '^verify-ok' | grep -c ' c ')" 1
 eq "skip: wf_prep_check ran on the merged tree, not the reset head" "$(has '^prep-check on ')$(printf '%s\n' "$out" | grep -c "^prep-check on $head0")" "10"
 eq "skip: nothing pushed, worktree back on the pushed head" "$(remote):$(git -C "$R/wt" rev-parse HEAD)" "$head0:$head0"
@@ -132,5 +132,24 @@ main_commit eval 'echo l1 >package-lock.json; echo g >g'
 prep
 eq "reset fails: falls back to the push" "$(has '^no CI skip: reset to .* failed'):$(git -C "$R/origin.git" merge-base --is-ancestor main feat/7-x && echo pushed)" "1:pushed"
 sed -i.bak '$d' "$R/main/.claude/issue-workflow.sh"; rm -f "$R/main/.claude/issue-workflow.sh.bak"
+
+prep >/dev/null
+
+# 10. a merge=union path both sides touch (#157): GitHub merges without the driver, so the PR would conflict there; no
+# skip, the union-merged head is pushed and carries both lines
+main_commit eval 'printf "# Changelog\n\n## [Unreleased]\n\n- base line\n- old line\n" >CHANGELOG.md'
+prep
+eq "union overlap: no skip, reason names the union path" "$(has '^no CI skip: base and PR both touch CHANGELOG.md (merge=union: GitHub merges without it)$'):$(has '^skip CI round')" "1:0"
+eq "union overlap: the merged head is pushed" "$(git -C "$R/origin.git" merge-base --is-ancestor main feat/7-x && echo pushed)" "pushed"
+cl=$(git -C "$R/origin.git" show feat/7-x:CHANGELOG.md)
+eq "union overlap: the pushed CHANGELOG keeps both lines, no conflict markers" "$(grep -c -e '^- pr line$' -e '^- base line$' <<<"$cl"):$(grep -c '^<<<<<<<' <<<"$cl")" "2:0"
+printf '%s' "$pass" >"$T/checks"; prep; eq "union overlap: rerun is ready" "$rc:$(has '^ready:')" "0:1"
+
+# 11. a union path and an ordinary path both touched (an identical new file on both sides merges cleanly): both named
+# (case 9 leaves an allowed local lockfile in the worktree: committed by name, not add -A)
+(cd "$R/wt" && echo same >m && printf "# Changelog\n\n## [Unreleased]\n\n- pr line 2\n- base line\n- pr line\n- old line\n" >CHANGELOG.md && q add m CHANGELOG.md && q commit -qm pr && q push -q origin feat/7-x 2>/dev/null)
+main_commit eval 'echo same >m; printf "# Changelog\n\n## [Unreleased]\n\n- base line 2\n- base line\n- old line\n" >CHANGELOG.md'
+prep
+eq "mixed overlap: no skip, both named" "$(has '^no CI skip: base and PR both touch m, CHANGELOG.md (merge=union: GitHub merges without it)$'):$(git -C "$R/origin.git" merge-base --is-ancestor main feat/7-x && echo pushed)" "1:pushed"
 
 fx_done merge-pr-skip

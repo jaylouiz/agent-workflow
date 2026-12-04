@@ -35,7 +35,7 @@
 #        WF_REGEN_GLOBS files changed; a verify that only touched a file, same bytes, is recorded unless the file lies outside
 #        WF_REGEN_GLOBS, #133), push when it merged or the head was unpushed,
 #        except for the CI skip (#94, WF_PREP_SKIP_DISJOINT=1 by default): behind, nothing unpushed, a clean merge, the base
-#        change (merge base..base, --no-renames, `merge=union` paths not counted) disjoint from the PR's files and none under
+#        change (merge base..base, --no-renames, a `merge=union` path too: GitHub merges without the driver, #157) disjoint from the PR's files and none under
 #        .github/, verify (+ build, wf_prep_check) passed on the merged tree: reset to the pushed head, push nothing
 #        ("skip CI round: ..."; else "no CI skip: <reason>"), and that head's CI decides below; wait until GitHub reports the commit as the PR head
 #        and, for 10 min after prep first saw that head, every check of other apps than Actions the old head had (by name),
@@ -384,9 +384,11 @@ outside_snap() { # outside_snap <wt>: "<blob hash|deleted> <path>" per tracked f
 }
 
 skip_ci_check() { # skip_ci_check <wt> <pre-merge head> <base ref>: whether the base change touched none of the PR's files (#94).
-  # Both sides from their merge base, `--no-renames` (a rename is its old and its new path, a delete its path); a path
-  # git merges with `merge=union` (e.g. CHANGELOG.md) is no overlap. Exit 0 printing "<k> base file(s)[; union-merged:
-  # <paths>]"; exit 1 printing why not (an overlap, a base change under .github/: the old head's CI ran other workflows).
+  # Both sides from their merge base, `--no-renames` (a rename is its old and its new path, a delete its path). A path
+  # git merges with `merge=union` (e.g. CHANGELOG.md) is an overlap too (#157): GitHub merges without the driver, so two
+  # added lines at one spot conflict there although the local merge is clean; the push carries the union-merged file.
+  # Exit 0 printing "<k> base file(s)"; exit 1 printing why not (an overlap, a base change under .github/: the old
+  # head's CI ran other workflows).
   local wt=$1 pre=$2 ref=$3 mb bf pf both f union="" hard=""
   mb=$(git -C "$wt" merge-base "$pre" "$ref") || { echo "no merge base of the head and $ref"; return 1; }
   bf=$(git -C "$wt" diff --name-only --no-renames -z "$mb" "$ref" | tr '\0' '\n' | LC_ALL=C sort -u | { grep . || :; })
@@ -398,8 +400,11 @@ skip_ci_check() { # skip_ci_check <wt> <pre-merge head> <base ref>: whether the 
     [ -n "$f" ] || continue
     if [ "$(git -C "$wt" check-attr merge -- "$f" | sed 's/.*: merge: //')" = union ]; then union="$union$f"$'\n'; else hard="$hard$f"$'\n'; fi
   done <<<"$both"
-  [ -z "$hard" ] || { echo "base and PR both touch $(printf '%s' "$hard" | short_list)"; return 1; }
-  printf '%s base file(s)%s\n' "$(grep -c . <<<"$bf")" "${union:+; union-merged: $(printf '%s' "$union" | short_list)}"
+  [ -z "$hard$union" ] || {
+    echo "base and PR both touch $({ printf '%s' "$hard"; printf '%s' "$union" | sed 's/$/ (merge=union: GitHub merges without it)/'; } | short_list)"
+    return 1
+  }
+  printf '%s base file(s)\n' "$(grep -c . <<<"$bf")"
 }
 
 changelog_misplaced() { # changelog_misplaced <wt> <base ref>: "<heading> | <line>" per non-blank line the PR adds to
