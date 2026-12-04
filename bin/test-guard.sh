@@ -948,5 +948,9 @@ expect 0 "grep mentions issue comment" "grep -n 'gh issue comment' file.md"
 out=$(printf '' | bash "$DIR/guard.sh" 2>&1); rc=$?; n=$((n + 1)); [ $rc = 0 ] || { fail=$((fail + 1)); echo "FAIL [empty input] got $rc: $out"; }
 out=$(echo '{"tool_name":"Edit","tool_input":{}}' | bash "$DIR/guard.sh" 2>&1); rc=$?; n=$((n + 1)); [ $rc = 0 ] || { fail=$((fail + 1)); echo "FAIL [non-bash] got $rc: $out"; }
 
+# lint: the python block sits in shell single quotes, so a lone apostrophe (even in a comment) breaks the whole hook; quoted pairs per line are fine
+bad=$(awk '/^findings=\$\(CMD=/{on=1; next} on && /^\047\)$/{on=0} on{c=gsub(/\047/,"&"); if(c%2) print NR": "$0}' "$DIR/guard.sh")
+n=$((n + 1)); [ -z "$bad" ] || { fail=$((fail + 1)); echo "FAIL [guard.sh python block: odd apostrophe count] $bad"; }
+
 echo "guard: $((n - fail))/$n passed"
 [ $fail = 0 ]
