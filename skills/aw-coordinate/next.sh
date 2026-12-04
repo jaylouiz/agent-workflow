@@ -142,6 +142,8 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$ledger" ] || die "--ledger <run ledger dir> is required"
 [ "$cmd" = start ] || [ -n "$dispatch" ] || die "settle: --dispatch <id> is required"
+# settle never creates the ledger: a relative or wrong --ledger would free the port in a stray dir and report success (#146)
+[ "$cmd" != settle ] || [ -d "$ledger" ] || die "settle: ledger dir $ledger does not exist (pass the run's absolute ledger path)"
 mkdir -p "$ledger"; touch "$ledger/queue"
 wf_load
 max=${max:-${WF_MAX_WORKERS:-3}}
@@ -157,8 +159,12 @@ settle() {
   orca_o release worker-release --dispatch "$dispatch" --json
   echo "released: $dispatch ($(grep -oE 'already_released|release_pending|release_unknown|released|retained' "$TMP/out" | head -1))"
   if [ -n "$port" ]; then
-    bash "$DIR/spec.sh" release-port "$port" --ledger "$ledger" >/dev/null || fail port "spec.sh release-port $port"
-    echo "port freed: $port"
+    if grep -q "^$port " "$ledger/ports" 2>/dev/null; then
+      bash "$DIR/spec.sh" release-port "$port" --ledger "$ledger" >/dev/null || fail port "spec.sh release-port $port"
+      echo "port freed: $port"
+    else
+      echo "port: no reservation for $port in $ledger/ports (nothing freed; is this the run's ledger?)"
+    fi
   fi
 }
 

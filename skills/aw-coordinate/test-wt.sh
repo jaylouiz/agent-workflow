@@ -75,6 +75,38 @@ eq "take over: the old worktree is gone" "$([ -d "$T/wts/a1" ] && echo yes)" ""
 eq "take over: same commit" "$(git -C "$T/wts/a2" rev-parse HEAD)" "$head"
 eq "take over: on the branch" "$(git -C "$T/wts/a2" branch --show-current)" feat/7-x
 
+# #142: the harness locks an agent's worktree and may keep the lock past the agent. A Claude Code lock goes (clean and
+# pushed worktree only); a lock somebody else set, or no reason, stays and the takeover is refused with exit 3.
+(cd "$T/other" && q checkout -q -b feat/50-lock && echo l >l50 && q add l50 && q commit -q -m l50 && q push -q origin feat/50-lock)
+q -C "$T/main" fetch -q origin
+agent l1; (cd "$T/wts/l1" && q switch -q -c feat/50-lock --track origin/feat/50-lock)
+q -C "$T/main" worktree lock --reason "claude agent agent-ab12 (pid 4242)" "$T/wts/l1"
+agent l2
+out=$(wt "$T/wts/l2" init feat/50-lock); rc=$?
+eq "claude lock: taken over, exit 0" "$rc" 0
+has "claude lock: names the old worktree" "taken over from $T/wts/l1"
+eq "claude lock: the old worktree is gone" "$([ -d "$T/wts/l1" ] && echo yes)" ""
+eq "claude lock: on the branch" "$(git -C "$T/wts/l2" branch --show-current)" feat/50-lock
+q -C "$T/main" worktree remove --force "$T/wts/l2"; q -C "$T/main" branch -D feat/50-lock worktree-l1 worktree-l2 >/dev/null 2>&1
+for reason in "mine, keep it" ""; do
+  agent l3; (cd "$T/wts/l3" && q switch -q -c feat/50-lock --track origin/feat/50-lock)
+  if [ -n "$reason" ]; then q -C "$T/main" worktree lock --reason "$reason" "$T/wts/l3"; else q -C "$T/main" worktree lock "$T/wts/l3"; fi
+  agent l4
+  out=$(wt "$T/wts/l4" init feat/50-lock); rc=$?
+  eq "other lock '$reason': exit 3" "$rc" 3
+  has "other lock '$reason': says it is locked" "is locked"
+  eq "other lock '$reason': worktree and lock stay" "$([ -d "$T/wts/l3" ] && git -C "$T/main" worktree list --porcelain | grep -c '^locked')" 1
+  eq "other lock '$reason': this worktree unchanged" "$(git -C "$T/wts/l4" branch --show-current)" worktree-l4
+  q -C "$T/main" worktree unlock "$T/wts/l3"; q -C "$T/main" worktree remove --force "$T/wts/l3"; q -C "$T/main" worktree remove --force "$T/wts/l4"; q -C "$T/main" branch -D feat/50-lock worktree-l3 worktree-l4 >/dev/null 2>&1
+done
+# a locked worktree with unpushed work: refused before any unlock, the lock stays
+agent l5; (cd "$T/wts/l5" && q switch -q -c feat/50-lock --track origin/feat/50-lock && echo u >u5)
+q -C "$T/main" worktree lock --reason "claude agent agent-cd34 (pid 1)" "$T/wts/l5"
+agent l6
+out=$(wt "$T/wts/l6" init feat/50-lock); rc=$?
+eq "claude lock, dirty worktree: exit 3, still locked" "$rc:$(git -C "$T/main" worktree list --porcelain | grep -c '^locked')" "3:1"
+q -C "$T/main" worktree unlock "$T/wts/l5"; q -C "$T/main" worktree remove --force "$T/wts/l5"; q -C "$T/main" worktree remove --force "$T/wts/l6"; q -C "$T/main" branch -D feat/50-lock worktree-l5 worktree-l6 >/dev/null 2>&1
+
 # the branch only on origin (another machine, or the harness removed the worktree and the local branch went with a sweep)
 (cd "$T/other" && q checkout -q -b fix/9-z && echo z >z && q add z && q commit -q -m z && q push -q origin fix/9-z)
 agent a3

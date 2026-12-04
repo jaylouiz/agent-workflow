@@ -48,6 +48,29 @@ check "reservation recorded" 'grep -q "^$p1 #7 lead" "$T/ledger/ports"'
 bash "$DIR/spec.sh" release-port "$p1" --ledger "$T/ledger"
 check "release drops reservation" '! grep -q "^$p1 " "$T/ledger/ports"'
 
+# #146: a coordinator settles several workers in one turn, so releases (and reserves) run in parallel: nothing may stay
+PL="$T/pl"; mkdir -p "$PL"; bad=0
+for round in 1 2 3 4 5 6 7 8 9 10; do
+  : >"$PL/ports"; for p in 39301 39302 39303 39304 39305 39306; do echo "$p #1 lead" >>"$PL/ports"; done
+  for p in 39301 39302 39303 39304 39305 39306; do bash "$DIR/spec.sh" release-port $p --ledger "$PL" 2>>"$PL/err" & done; wait
+  [ ! -s "$PL/ports" ] && [ ! -s "$PL/err" ] || bad=$((bad + 1)); : >"$PL/err"
+done
+check "parallel release-port: 10 rounds of 6 leave nothing and print no error" '[ $bad = 0 ]'
+check "release leaves no lock or tmp file behind" '[ ! -e "$PL/ports.lock" ] && [ -z "$(ls "$PL" | grep "^ports\." )" ]'
+: >"$PL/ports"; bad=0
+for round in 1 2 3 4 5; do
+  : >"$PL/ports"; for i in 1 2 3 4; do WF_PORTS=39201-39208 bash "$DIR/spec.sh" lead 5$i --ledger "$PL" >/dev/null 2>&1 & done; wait
+  [ "$(awk '{print $1}' "$PL/ports" | sort -u | wc -l | tr -d ' ')" = 4 ] || bad=$((bad + 1))
+done
+check "parallel reserves hand out distinct ports" '[ $bad = 0 ]'
+printf '39301 #1 lead\n' >"$PL/ports"; err=$(bash "$DIR/spec.sh" release-port 39399 --ledger "$PL" 2>&1 >/dev/null); rc=$?
+check "release of an unreserved port: exit 0, says nothing was freed, file untouched" '[ $rc = 0 ] && printf "%s" "$err" | grep -q "no reservation for port 39399" && grep -q "^39301 " "$PL/ports"'
+err=$(bash "$DIR/spec.sh" release-port 39301 --ledger "$T/no-such-ledger" 2>&1); rc=$?
+check "release against a missing ledger dir: exit 64, no dir created" '[ $rc = 64 ] && [ ! -e "$T/no-such-ledger" ] && printf "%s" "$err" | grep -q "does not exist"'
+mkdir -p "$PL/ports.lock"; echo 999999 >"$PL/ports.lock/pid"
+SECONDS=0; bash "$DIR/spec.sh" release-port 39301 --ledger "$PL" 2>/dev/null; rc=$?
+check "a lock left by a dead process does not block" '[ $rc = 0 ] && [ $SECONDS -lt 5 ] && [ ! -s "$PL/ports" ]'
+
 out3=$(bash "$DIR/spec.sh" review 9 --pr 42 --wt /x/wt --model opus --no-port --ledger "$T/ledger" 2>&1)
 check "review writes only ## Review" 'printf "%s" "$out3" | grep -qF "write only the \`## Review\` section"'
 check "review has by line" 'printf "%s" "$out3" | grep -qF "by: opus"'

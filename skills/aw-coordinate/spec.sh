@@ -10,11 +10,12 @@
 #            of the lead, in the lead's worktree, reporting to the lead); reserves no port] [--port <p>: use the lead's port, reserve nothing]
 #           sprint = a sprint build of <issue> into the integration branch; harden = the hardening run of sprint tracker <issue>,
 #           needs --branch <the integration branch> (reference/sprint.md)
-#   spec.sh release-port <port> --ledger <dir>     drop a reservation when its worker settled
+#   spec.sh release-port <port> --ledger <dir>     drop a reservation when its worker settled (the dir must exist; says so on stderr when the port was not reserved there)
 #
 # Assigns the first port in the project's WF_PORTS (.claude/issue-workflow.sh) that is neither listening nor
 # reserved in <ledger>/ports, records it there ("<port> #<n> <stage>") and ends the spec with `PORT=<port>`.
 # Pass --no-port only for stages that start no dev server (delta-review, or a review of a PR with no UI or layout change); a review of a UI or page-layout PR keeps its port so the reviewer can render findings.
+# Reserve and release run under one lock (<ledger>/ports.lock), so parallel settles and starts keep the file right.
 # Exit: 3 no free port, 64 usage.
 set -uo pipefail
 DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -48,12 +49,38 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$ledger" ] || die "--ledger <run ledger dir> is required (ledger.sh dir <run_id>)"
+# a release never creates the ledger: a wrong or relative --ledger (the caller's cwd is another repo) would free nothing in a stray dir
+[ "$stage" != release-port ] || [ -d "$ledger" ] || die "release-port: ledger dir $ledger does not exist (pass the run's absolute ledger path)"
 mkdir -p "$ledger"; touch "$ledger/ports"
 # absolute: a worker in a worktree has .git as a file, so a relative .git/agent-ledgers path breaks there
 ledger=$(cd "$ledger" && pwd -P)
 
+# Every read-modify-write of <ledger>/ports runs under one lock (#146): a coordinator settles several workers in one turn,
+# and parallel releases (shared tmp, last mv wins) left stale entries; parallel reserves could pick the same port.
+# mkdir is the portable atomic lock; a holder that is gone (pid file) is taken over; after ~10 s it proceeds with a warning.
+LOCK="$ledger/ports.lock"
+lock_ports() {
+  local i=0 pid
+  while ! mkdir "$LOCK" 2>/dev/null; do
+    pid=$(cat "$LOCK/pid" 2>/dev/null)
+    if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then rm -rf "$LOCK"; continue; fi
+    i=$((i + 1))
+    if [ $i -gt 100 ]; then echo "spec.sh: ports lock $LOCK still held after 10 s: going on without it" >&2; return 0; fi
+    sleep 0.1
+  done
+  echo $$ >"$LOCK/pid"; trap 'rm -rf "$LOCK"' EXIT
+}
+unlock_ports() { rm -rf "$LOCK"; trap - EXIT; }
+
 if [ "$stage" = release-port ]; then
-  grep -v "^$n " "$ledger/ports" >"$ledger/ports.tmp"; mv "$ledger/ports.tmp" "$ledger/ports"; exit 0
+  lock_ports
+  tmp=$(mktemp "$ledger/ports.XXXXXX")
+  if grep -q "^$n " "$ledger/ports"; then
+    grep -v "^$n " "$ledger/ports" >"$tmp"; mv "$tmp" "$ledger/ports"
+  else
+    rm -f "$tmp"; echo "spec.sh: release-port: no reservation for port $n in $ledger/ports (nothing freed)" >&2
+  fi
+  unlock_ports; exit 0
 fi
 case "$stage" in lead|sprint|harden|design|review|delta-review|fix) ;; *) die "unknown stage '$stage'" ;; esac
 [ -z "$batch" ] || case "$stage" in lead|sprint) ;; *) die "--batch is for the lead and sprint stages only" ;; esac
@@ -76,6 +103,7 @@ wf_load
 if [ -z "$model" ]; then case $stage in review|delta-review) model=$WF_MODEL_STRONG ;; *) model=$WF_MODEL_DEFAULT ;; esac; fi
 port=$given_port
 if [ "$want_port" = 1 ]; then
+  lock_ports
   lo=${WF_PORTS%-*}; hi=${WF_PORTS#*-}
   for ((p = lo; p <= hi; p++)); do
     grep -q "^$p " "$ledger/ports" && continue
@@ -84,6 +112,7 @@ if [ "$want_port" = 1 ]; then
   done
   [ -n "$port" ] || { echo "spec.sh: no free port in $WF_PORTS (reservations: $ledger/ports)" >&2; exit 3; }
   echo "$port #$n $stage" >>"$ledger/ports"
+  unlock_ports
 fi
 
 proto=""

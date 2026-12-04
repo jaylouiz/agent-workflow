@@ -9,6 +9,7 @@
 #   - it is checked out here already: nothing to do
 #   - another worktree holds it (an earlier stage of the issue): that worktree is removed and the branch taken over,
 #     only when it is clean and everything on the branch is on origin; else exit 3 and nothing is changed
+#     (a Claude Code lock on it, reason `claude …`, is dropped first: the harness may keep it past the agent; another lock stays: exit 3)
 #   - a local branch, or only origin/<branch>: switched to (fast-forwarded to origin/<branch> when behind)
 #   - nowhere: created from the fetched default branch (origin/HEAD, else origin/main)
 # The branch the harness made is deleted when it has no commits of its own.
@@ -70,7 +71,18 @@ if [ -n "$other" ]; then
   [ -z "$(git -C "$other" status --porcelain 2>/dev/null)" ] || die "busy: $other ($b) has uncommitted or untracked changes: nothing changed" 3
   has "refs/remotes/origin/$b" || die "busy: $b in $other was never pushed: nothing changed" 3
   [ "$(git rev-list --count "origin/$b..$b")" = 0 ] || die "busy: $b in $other has commits that are not on origin: nothing changed" 3
-  git worktree remove "$other" >/dev/null 2>&1 || die "busy: git worktree remove $other failed: nothing changed" 3
+  if ! git worktree remove "$other" >/dev/null 2>&1; then
+    # Claude Code locks the worktree of every agent it starts and may keep the lock past the agent's end (worktrees.md,
+    # "Worktree locks"): the earlier stage is over, so that lock goes; a lock somebody else set (other reason, none) stays
+    lock=$(git worktree list --porcelain | awk -v w="$other" '/^worktree /{c = (substr($0, 10) == w)} c && /^locked/{print; exit}')
+    case "$lock" in
+      "locked claude"*)
+        git worktree unlock "$other" >/dev/null 2>&1 && git worktree remove "$other" >/dev/null 2>&1 ||
+          die "busy: git worktree remove $other failed after unlocking its Claude Code lock ($lock): nothing changed" 3 ;;
+      locked*) die "busy: $other is locked (${lock#locked }): not a Claude Code lock, so it stays; nothing changed" 3 ;;
+      *) die "busy: git worktree remove $other failed: nothing changed" 3 ;;
+    esac
+  fi
   from="taken over from $other"
 fi
 

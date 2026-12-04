@@ -7,6 +7,11 @@ under **Breaking**, first in its release: `install.sh --update` prints those ent
 
 ## [Unreleased]
 
+### Fixed
+
+- Parallel `next.sh settle --port` / `spec.sh release-port` calls no longer leave stale port reservations (#146): reserve and release of `<ledger>/ports` run under one lock; a release of a port that was not reserved, or against a ledger dir that does not exist, now says so instead of reporting `port freed`.
+- `wt.sh init` takes a branch over from an earlier stage's worktree even when Claude Code's agent lock is still on it (#142); a lock set by anyone else still stops it (exit 3).
+
 ## [2.3.0] - 2026-12-02
 
 ### Added
