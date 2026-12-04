@@ -99,6 +99,14 @@ check "spaced args: worker-start arg kept whole" 'grep -q -- "--agent claude --n
 NEXT queue --ledger "$T/ledger" "#8 lead" lead 8 --tier "a	b" >/dev/null 2>&1; rc=$?
 check "queue rejects a tab in an arg (exit 64, not queued)" '[ $rc = 64 ] && [ ! -s "$T/ledger/queue" ]'
 
+# #146: a port without a reservation is said so (wrong ledger visible); a ledger dir that does not exist is refused, not created
+reset
+out=$(NEXT settle --dispatch ctx_aaa111 --port 39201 --ledger "$T/ledger" 2>"$T/err"); rc=$?
+check "settle: unreserved port is named, not reported freed" '[ $rc = 0 ] && printf "%s" "$out" | grep -q "no reservation for 39201" && ! printf "%s" "$out" | grep -q "port freed"'
+rm -rf "$T/state/calls"; : >"$T/state/calls"
+out=$(NEXT settle --dispatch ctx_aaa111 --port 39201 --ledger "$T/ghost" 2>&1); rc=$?
+check "settle: missing ledger dir exits 64, creates nothing, calls no orca" '[ $rc = 64 ] && [ ! -e "$T/ghost" ] && [ ! -s "$T/state/calls" ]'
+
 # not settled: nothing released, exit 2
 reset
 echo dispatched >"$T/state/dispatch_status"
